@@ -1,8 +1,20 @@
+# Owner note, 2026-12-01 (from ccez-keeps): emoji
+
+"Not enough emojis on keyboard like no thumbs up. Idk what that plus
+button does in the emoji menu." This reverses 2026-11-15's "just faces":
+the panel has the faces tab, then 👍 hands, ❤️ hearts and symbols,
+🐱 nature, 🍕 food, ⚽ things to do, 💡 objects (`data/faces.json`; kaomoji
+still first in chat apps). The bare "+" is gone: while a face is copied
+(one short line with a symbol in it, not a link, a word or a key) the tab
+starts with "+ (ツ)", and a tap adds that face there. Checked on the
+emulator (Android 16): the tabs render, 👍 types, a copied kaomoji shows
+"+ …" and joins the tab, a copied "salut !" shows no "+".
+
 # Owner notes, 2026-11-15 (from ccez-keeps)
 
 - Kaomoji: ⌫ right after one deletes all of it; a tap on one buzzes; it
   gets a space on each side. Add your own and remove any.
-- Faces panel: just faces (no 👍 ❤️ 🐱 🍕 ⚽ tabs), more of them (😵‍💫);
+- Faces panel: just faces (no 👍 ❤️ 🐱 🍕 ⚽ tabs; back since 2026-12-01), more of them (😵‍💫);
   `:pizza` in a field shows 🍕 in the suggestions; the clipboard row stays
   as it was when the panel opens; the ⏎ icon there is too small.
 - Settings: First/Earlier/Later/Remove show under the language tapped

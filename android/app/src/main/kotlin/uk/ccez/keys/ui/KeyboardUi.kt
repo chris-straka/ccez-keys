@@ -459,6 +459,23 @@ internal object Faces {
         else put(ctx, "hidden", (hidden(ctx) + face).distinct())
         put(ctx, "recent", list(ctx, "recent") - face)
     }
+
+    /** The face on the clipboard, if what's copied could be one (never a sensitive copy or a key). */
+    fun copied(ctx: Context): String? {
+        val clip = runCatching { ctx.getSystemService(android.content.ClipboardManager::class.java)?.primaryClip }.getOrNull() ?: return null
+        if (android.os.Build.VERSION.SDK_INT >= 33 &&
+            clip.description.extras?.getBoolean(android.content.ClipDescription.EXTRA_IS_SENSITIVE) == true) return null
+        val t = clip.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(ctx)?.toString()?.trim().orEmpty()
+        return t.takeIf { looksLikeFace(it) && !uk.ccez.keys.core.looksSecret(it) }
+    }
+
+    /**
+     * One short line with a symbol in it, not a link: 👍, (ツ), :-) and <3
+     * are faces; "salut !", "c.-à-d." and a sentence aren't.
+     */
+    fun looksLikeFace(t: String): Boolean =
+        t.isNotEmpty() && t.length <= 40 && '\n' !in t && "://" !in t &&
+            t.any { !it.isLetterOrDigit() && !it.isWhitespace() && it !in ".,!?'\"-:;" }
 }
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -508,6 +525,23 @@ private fun FacePanel(ui: UiState, typist: Typist) {
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
+            // A face copied (from a page, a message) joins this tab: "+ (ツ)" while one is
+            // copied and not in the tab yet (owner, 2026-12-01: a bare + said nothing).
+            val copied = remember(change, tab, ui.clip) { Faces.copied(ctx) }?.takeIf { it !in items }
+            if (group != null && copied != null) {
+                Text(
+                    "+ $copied",
+                    color = Colors.accent,
+                    fontSize = 16.sp,
+                    maxLines = 1,
+                    modifier = Modifier.clip(RoundedCornerShape(8.dp)).background(Colors.key)
+                        .combinedClickableCompat {
+                            Faces.add(ctx, group.first(), copied)
+                            change++
+                        }
+                        .padding(horizontal = 10.dp, vertical = 5.dp),
+                )
+            }
             items.forEach { f ->
                 val emoji = f.codePointCount(0, f.length) <= 4 && f.any { Character.isSurrogate(it) || it.code > 0x2000 } && !f.any { it.isLetterOrDigit() && it.code < 0x2000 }
                 Text(
@@ -526,27 +560,6 @@ private fun FacePanel(ui: UiState, typist: Typist) {
                             onLongClick = { typist.holdBuzz(); holding = f },
                         )
                         .padding(horizontal = if (emoji) 4.dp else 9.dp, vertical = if (emoji) 2.dp else 8.dp),
-                )
-            }
-            // +: a face copied (from a page, a message) joins this tab.
-            if (group != null) {
-                Text(
-                    "+",
-                    color = Colors.accent,
-                    fontSize = 18.sp,
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier.clip(RoundedCornerShape(8.dp)).background(Colors.key)
-                        .combinedClickableCompat {
-                            val clip = ctx.getSystemService(android.content.ClipboardManager::class.java)?.primaryClip
-                            val t = clip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(ctx)?.toString()?.trim().orEmpty()
-                            if (t.isNotEmpty() && t.length <= 40 && '\n' !in t) {
-                                Faces.add(ctx, group.first(), t)
-                                change++
-                            } else {
-                                typist.holdBuzz()
-                            }
-                        }
-                        .padding(horizontal = 14.dp, vertical = 5.dp),
                 )
             }
         }
