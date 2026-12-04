@@ -96,15 +96,8 @@ mod app {
 
     struct FallbackTray {
         _tray: TrayIcon,
-        pause_id: tray_icon::menu::MenuId,
-        pause: MenuItem,
-        off_id: tray_icon::menu::MenuId,
         off_here: CheckMenuItem,
-        lang_id: tray_icon::menu::MenuId,
         languages: MenuItem,
-        login_id: tray_icon::menu::MenuId,
-        login: CheckMenuItem,
-        quit_id: tray_icon::menu::MenuId,
         front: Cell<bool>,
     }
 
@@ -351,7 +344,7 @@ mod app {
             app.view.toast(mtm, &note);
         }
         app.view.tick_toast();
-        let most = if app.paused.get() || !app.awake.load(Ordering::Relaxed) { 0 } else { app.prefs.borrow().words_on_screen };
+        let most = if !app.awake.load(Ordering::Relaxed) { 0 } else { app.prefs.borrow().words_on_screen };
         let (while_video, while_typing) = {
             let p = app.prefs.borrow();
             app.floaters.hide_in_shots.set(p.words_hide_shots);
@@ -381,77 +374,21 @@ mod app {
         app.ask_in_flight.store(!p.complete, Ordering::Relaxed);
     }
 
-    thread_local! {
-        /// Per app, where its content keeps turning up (the spot thread's own).
-        static BUSY: std::cell::RefCell<crate::idle::Busy> = std::cell::RefCell::new(crate::idle::Busy::default());
-        /// The videos known in each app (the spot thread's own).
-        static VIDEOS: std::cell::RefCell<crate::idle::Videos> = std::cell::RefCell::new(crate::idle::Videos::default());
-        /// A video in the front window was playing at the last look (for the log).
-        static PLAYING: Cell<bool> = const { Cell::new(false) };
-        /// When each app's accessibility was last asked for again (spots).
-        static WOKE: std::cell::RefCell<std::collections::HashMap<i32, Instant>> = std::cell::RefCell::new(std::collections::HashMap::new());
-    }
-
-    /// Where idle words can go: room in the front window its content leaves,
-    /// and screen no other app's window covers. And whether a video in that
-    /// window is playing (one that doesn't hold the display awake: Claude's).
+    /// Where words can go: only where no window is, on the bare desktop
+    /// (owner, 2026-12-04: words over what's on screen is "not what I want";
+    /// finding room inside a window through Accessibility kept missing text).
+    /// With no window under a word, no video is either: a playing one is told
+    /// by the display held awake (idle::video).
     fn spots(screen: crate::model::Rect) -> (Vec<crate::model::Rect>, bool) {
-        let pid = NSWorkspace::sharedWorkspace().frontmostApplication().map(|a| a.processIdentifier()).unwrap_or(0);
-        let mut look = ax::content_frames(pid, 4000, std::time::Duration::from_millis(250));
-        let app = NSWorkspace::sharedWorkspace().frontmostApplication().and_then(|a| a.bundleIdentifier()).map(|b| b.to_string()).unwrap_or_default();
-        // A window whose text the walk didn't see (Chromium's accessibility
-        // off, or switched itself off again a while after it was asked) is
-        // taken whole: a word goes only where there is known to be no text
-        // (owner, 2026-11-18: words over a Claude chat). Asked again, not
-        // more than every 10 s, so the next look can see it.
-        if let Some(w) = look.window
-            && !ax::layout_known(look.texts, look.complete)
-        {
-            look.content.push(w);
-            let again = WOKE.with_borrow_mut(|m| {
-                let due = m.get(&pid).is_none_or(|t: &Instant| t.elapsed() > std::time::Duration::from_secs(10));
-                if due {
-                    m.insert(pid, Instant::now());
-                }
-                due
-            });
-            if again && !QUIET.contains(&app.as_str()) {
-                ax::wake(pid);
-            }
-        }
-        // Its videos: content however big, playing or not.
-        let videos = VIDEOS.with_borrow_mut(|v| v.look(&app, &look.videos, Instant::now()));
-        look.content.extend(videos.iter().map(|v| v.0));
-        // ccez-llm in front (its app, or llm.ccez.uk in a browser): no words
-        // on screen; it's reading with its own cards already (owner,
-        // 2026-11-13). No spots: those up go at once.
-        if crate::idle::words_stay_off(&app, look.url.as_deref()) {
-            return (Vec::new(), false);
-        }
-        let free = crate::idle::free_spots(screen, look.window, &look.content, &crate::idle::windows(pid), 8, 6);
-        // Spots this app keeps filling lately: skipped too.
-        let all = crate::idle::free_cells(screen, &[], 8, 6);
-        let playing = videos.iter().find(|v| v.1).map(|v| v.0);
-        if PLAYING.replace(playing.is_some()) != playing.is_some() {
-            match playing {
-                Some(f) => log("info", &format!("video playing in {app} ({}x{})", f.w as i64, f.h as i64)),
-                None => log("info", "video stopped"),
-            }
-        }
-        let playing = playing.is_some();
-        (BUSY.with_borrow_mut(|b| b.look(&app, &all, &free)), playing)
+        let me = std::process::id() as i32;
+        (crate::idle::free_cells(screen, &crate::idle::windows(me), 8, 6), false)
     }
 
-    /// Whether a word at `r` (top-left coordinates) has anything under it:
-    /// the app whose window is on top there, hit-tested at five points. The
-    /// desktop (no window) is clear; None: that app didn't answer in time.
+    /// Whether a word at `r` (top-left coordinates) has any app's window
+    /// under it now (opened, moved or grown there): it goes at once.
     fn under(r: crate::model::Rect) -> Option<bool> {
         let me = std::process::id() as i32;
-        let (cx, cy) = (r.x + r.w / 2.0, r.y + r.h / 2.0);
-        match crate::idle::owner_at(cx, cy, me) {
-            Some((pid, win)) => ax::content_under(pid, &ax::sample_points(r), Some(win)),
-            None => Some(false),
-        }
+        Some(crate::idle::windows(me).iter().any(|w| w.x < r.x + r.w && r.x < w.x + w.w && w.y < r.y + r.h && r.y < w.y + w.h))
     }
 
     /// Lets this app set the cursor while it isn't the front app (the
@@ -822,9 +759,10 @@ mod app {
         }
         let awake = Arc::new(AtomicBool::new(true));
         let front_quiet = Arc::new(AtomicBool::new(false));
-        let ax_paused = Arc::new(AtomicBool::new(false));
         let ask_in_flight = Arc::new(AtomicBool::new(false));
         let prefs = crate::prefs::Prefs::load(&dirs());
+        // "Translate as I type" is kept across restarts and updates.
+        let ax_paused = Arc::new(AtomicBool::new(prefs.paused));
         let chat_swap_on = Arc::new(AtomicBool::new(prefs.chat_swap));
         let ax_field: Arc<Mutex<Option<crate::model::Field>>> = Arc::default();
         let ax_signal: Arc<(Mutex<AxWake>, Condvar)> = Arc::default();
@@ -845,7 +783,7 @@ mod app {
             meanings: crate::meaning::Meanings::new_with_wake(&dirs(), wake.clone()),
             langs,
             flags: flags(),
-            paused: Cell::new(false),
+            paused: Cell::new(prefs.paused),
             prefs: RefCell::new(prefs),
             typing_in: RefCell::default(),
             preview: RefCell::new(crate::preview::Preview::new(Instant::now())),
@@ -898,8 +836,8 @@ mod app {
         // 2026-11-13: it ran on the main run loop beside the 0.15 s tick).
         let started = crate::chatswap::start(
             {
-                let (on, paused, front) = (app.chat_swap_on.clone(), app.ax_paused.clone(), app.chat_front.clone());
-                move || on.load(Ordering::Relaxed) && !paused.load(Ordering::Relaxed) && front.load(Ordering::Relaxed)
+                let (on, front) = (app.chat_swap_on.clone(), app.chat_front.clone());
+                move || on.load(Ordering::Relaxed) && front.load(Ordering::Relaxed)
             },
             {
                 let swapper = app.langs.first().map(|to| crate::chatswap::Swapper::start_with_wake(to.clone(), app.swapped.clone(), log, wake.clone()));
@@ -1161,6 +1099,11 @@ mod app {
                 let next = !app.paused.get();
                 app.paused.set(next);
                 app.ax_paused.store(next, Ordering::Relaxed);
+                {
+                    let mut p = app.prefs.borrow_mut();
+                    p.paused = next;
+                    p.save(&dirs());
+                }
                 let (lock, cvar) = &*app.ax_signal;
                 lock.lock().unwrap().dirty = true;
                 cvar.notify_all();
@@ -1265,75 +1208,55 @@ mod app {
         Ok(false)
     }
 
-    fn append_nodes(menu: &Menu, nodes: &[crate::menu_ipc::Node], refs: &mut FallbackRefs) {
+    /// A menu or a submenu: where `append_nodes` puts items.
+    trait AddItem {
+        fn add(&self, item: &dyn tray_icon::menu::IsMenuItem);
+    }
+    impl AddItem for Menu {
+        fn add(&self, item: &dyn tray_icon::menu::IsMenuItem) {
+            let _ = self.append(item);
+        }
+    }
+    impl AddItem for Submenu {
+        fn add(&self, item: &dyn tray_icon::menu::IsMenuItem) {
+            let _ = self.append(item);
+        }
+    }
+
+    fn append_nodes(menu: &dyn AddItem, nodes: &[crate::menu_ipc::Node], refs: &mut FallbackRefs) {
         for n in nodes {
             match n {
                 crate::menu_ipc::Node::Action { id, title, .. } => {
                     let item = MenuItem::with_id(id.as_str(), title, true, None);
-                    if id == "pause" {
-                        refs.pause = Some((item.id().clone(), item.clone()));
-                    } else if id == "languages" {
-                        refs.languages = Some((item.id().clone(), item.clone()));
-                    } else if id == "quit" {
-                        refs.quit = Some(item.id().clone());
+                    if id == "languages" {
+                        refs.languages = Some(item.clone());
                     }
-                    let _ = menu.append(&item);
+                    menu.add(&item);
                 }
                 crate::menu_ipc::Node::Check { id, title, checked, .. } | crate::menu_ipc::Node::Radio { id, title, checked, .. } => {
                     let item = CheckMenuItem::with_id(id.as_str(), title, true, *checked, None);
                     if id == "off_in" {
-                        refs.off = Some((item.id().clone(), item.clone()));
-                    } else if id == "login" {
-                        refs.login = Some((item.id().clone(), item.clone()));
+                        refs.off = Some(item.clone());
                     }
-                    let _ = menu.append(&item);
+                    menu.add(&item);
                 }
                 crate::menu_ipc::Node::Submenu { title, items } => {
                     let sub = Submenu::new(title, true);
-                    append_nodes_sub(&sub, items, refs);
-                    let _ = menu.append(&sub);
+                    append_nodes(&sub, items, refs);
+                    menu.add(&sub);
                 }
-                crate::menu_ipc::Node::Sep => {
-                    let _ = menu.append(&PredefinedMenuItem::separator());
-                }
-                crate::menu_ipc::Node::Info { title } => {
-                    let _ = menu.append(&MenuItem::new(title, false, None));
-                }
+                crate::menu_ipc::Node::Sep => menu.add(&PredefinedMenuItem::separator()),
+                crate::menu_ipc::Node::Info { title } => menu.add(&MenuItem::new(title, false, None)),
             }
         }
     }
 
-    fn append_nodes_sub(sub: &Submenu, nodes: &[crate::menu_ipc::Node], refs: &mut FallbackRefs) {
-        for n in nodes {
-            match n {
-                crate::menu_ipc::Node::Action { id, title, .. } => {
-                    let _ = sub.append(&MenuItem::with_id(id.as_str(), title, true, None));
-                }
-                crate::menu_ipc::Node::Check { id, title, checked, .. } | crate::menu_ipc::Node::Radio { id, title, checked, .. } => {
-                    let _ = sub.append(&CheckMenuItem::with_id(id.as_str(), title, true, *checked, None));
-                }
-                crate::menu_ipc::Node::Submenu { title, items } => {
-                    let child = Submenu::new(title, true);
-                    append_nodes_sub(&child, items, refs);
-                    let _ = sub.append(&child);
-                }
-                crate::menu_ipc::Node::Sep => {
-                    let _ = sub.append(&PredefinedMenuItem::separator());
-                }
-                crate::menu_ipc::Node::Info { title } => {
-                    let _ = sub.append(&MenuItem::new(title, false, None));
-                }
-            }
-        }
-    }
-
+    /// The fallback menu's items changed in place (the front app's "Off in",
+    /// the missing translation languages); a change of shape rebuilds it.
     #[derive(Default)]
     struct FallbackRefs {
-        pause: Option<(tray_icon::menu::MenuId, MenuItem)>,
-        off: Option<(tray_icon::menu::MenuId, CheckMenuItem)>,
-        languages: Option<(tray_icon::menu::MenuId, MenuItem)>,
-        login: Option<(tray_icon::menu::MenuId, CheckMenuItem)>,
-        quit: Option<tray_icon::menu::MenuId>,
+        off: Option<CheckMenuItem>,
+        languages: Option<MenuItem>,
     }
 
     fn build_fallback_tray(mtm: MainThreadMarker, app: &App) -> Option<FallbackTray> {
@@ -1354,27 +1277,9 @@ mod app {
             button.setImage(Some(&menu_bar_image()));
         }
         let _ = tray.set_tooltip(Some("ccez-keys"));
-        let (pause_id, pause) = refs.pause?;
-        let (lang_id, languages) = refs.languages?;
-        let (login_id, login) = refs.login?;
-        let quit_id = refs.quit?;
-        let (off_id, off_here) = refs.off.unwrap_or_else(|| {
-            let dummy = CheckMenuItem::with_id("off_in", "Off in this app", false, false, None);
-            (dummy.id().clone(), dummy)
-        });
-        Some(FallbackTray {
-            _tray: tray,
-            pause_id,
-            pause,
-            off_id,
-            off_here,
-            lang_id,
-            languages,
-            login_id,
-            login,
-            quit_id,
-            front: Cell::new(has_front),
-        })
+        let languages = refs.languages?;
+        let off_here = refs.off.unwrap_or_else(|| CheckMenuItem::with_id("off_in", "Off in this app", false, false, None));
+        Some(FallbackTray { _tray: tray, off_here, languages, front: Cell::new(has_front) })
     }
 
     fn rebuild_fallback_tray(mtm: MainThreadMarker, app: &App) {
@@ -1445,7 +1350,7 @@ mod app {
     }
 
     fn needs_ui_timer(app: &App) -> bool {
-        (app.awake.load(Ordering::Relaxed) && !app.paused.get() && app.prefs.borrow().words_on_screen > 0)
+        (app.awake.load(Ordering::Relaxed) && app.prefs.borrow().words_on_screen > 0)
             || app.floaters.has_activity()
             || app.view.is_shown()
             || app.view.card_open.get()
@@ -1483,7 +1388,7 @@ mod app {
                         .map(|b| (b.clone(), job.front_name.unwrap_or(b)));
                     let state = menu_state(app, front);
                     let items: Vec<serde_json::Value> = crate::menu_ipc::build_menu(&state).iter().map(crate::menu_ipc::Node::to_json).collect();
-                    serde_json::json!({ "v": crate::menu_ipc::PROTOCOL_VERSION, "ok": true, "items": items })
+                    serde_json::json!({ "v": crate::menu_ipc::PROTOCOL_VERSION, "ok": true, "items": items, "version": crate::update::own_version() })
                 }
                 "act" => match apply_action(mtm, app, &job.id, job.arg.as_deref()) {
                     Ok(quit) => {
@@ -1528,12 +1433,11 @@ mod app {
                             t.off_here.set_checked(q);
                         }
                         let title = if missing.is_empty() {
-                            "ⓘ Translation languages…".to_string()
+                            "Translation languages…".to_string()
                         } else {
-                            format!("ⓘ Translation languages… ({} missing)", missing.join(" "))
+                            format!("Translation languages… ({} missing)", missing.join(" "))
                         };
                         t.languages.set_text(title);
-                        let _ = (&t.pause_id, &t.pause, &t.off_id, &t.lang_id, &t.login_id, &t.login, &t.quit_id);
                     }
                     *app.last_tray_front.borrow_mut() = front;
                     *app.last_missing.borrow_mut() = missing;

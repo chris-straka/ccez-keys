@@ -180,18 +180,28 @@ pub fn build_menu(s: &MenuState) -> Vec<Node> {
     words_items.push(Node::Check { id: "words.video".into(), title: "While a video plays".into(), checked: s.words_video, arg: None });
     words_items.push(Node::Check { id: "words.shots".into(), title: "Hide in screenshots".into(), checked: s.words_hide_shots, arg: None });
 
-    let mut items = vec![
-        Node::Action { id: "pause".into(), title: if s.paused { "Resume" } else { "Pause" }.into(), arg: None },
-        Node::Sep,
+    let langs_title = if s.missing_flags.is_empty() {
+        "Translation languages…".to_string()
+    } else {
+        format!("Translation languages… ({} missing)", s.missing_flags.join(" "))
+    };
+    let settings = vec![
         Node::Submenu { title: "Languages shown".into(), items: shown_items },
         Node::Check { id: "readings".into(), title: "Readings over Japanese and Chinese".into(), checked: s.readings, arg: None },
         Node::Check { id: "selection".into(), title: "Preview selected text".into(), checked: s.selection, arg: None },
         Node::Check { id: "copy_click".into(), title: "Copy a word when clicked".into(), checked: s.copy_click, arg: None },
         Node::Check { id: "speak".into(), title: "Say a word when clicked".into(), checked: s.speak, arg: None },
-        Node::Submenu { title: "Words on screen".into(), items: words_items },
         Node::Check { id: "chat_swap".into(), title: "⌥⏎ in ChatGPT and Claude: into my language".into(), checked: s.chat_swap, arg: None },
+        Node::Sep,
+        Node::Action { id: "languages".into(), title: langs_title, arg: None },
     ];
 
+    // What's switched often on top, each saying what it is (owner,
+    // 2026-12-04: "Pause" wasn't the word for it); settings in a submenu.
+    // ccez-clip shows this between its history and its own Open at login,
+    // updates and Quit, which then cover both apps (it drops `login` and
+    // `quit` from here).
+    let mut items = vec![Node::Check { id: "pause".into(), title: "Translate as I type".into(), checked: !s.paused, arg: None }];
     if let Some((bundle, name, is_quiet)) = &s.front
         && !bundle.is_empty()
         && bundle != "uk.ccez.clip"
@@ -204,14 +214,10 @@ pub fn build_menu(s: &MenuState) -> Vec<Node> {
             arg: Some(bundle.clone()),
         });
     }
-
-    let langs_title = if s.missing_flags.is_empty() {
-        "ⓘ Translation languages…".to_string()
-    } else {
-        format!("ⓘ Translation languages… ({} missing)", s.missing_flags.join(" "))
-    };
+    items.push(Node::Submenu { title: "Words on screen".into(), items: words_items });
     items.push(Node::Sep);
-    items.push(Node::Action { id: "languages".into(), title: langs_title, arg: None });
+    items.push(Node::Submenu { title: "Translation settings".into(), items: settings });
+    items.push(Node::Sep);
     items.push(Node::Check { id: "login".into(), title: "Open at login".into(), checked: s.login_on, arg: None });
     items.push(Node::Sep);
     items.push(Node::Action { id: "quit".into(), title: "Quit ccez-keys".into(), arg: None });
@@ -311,14 +317,30 @@ mod tests {
     fn builds_menu_with_custom_presets_and_off_in() {
         let items = build_menu(&sample_state());
         assert!(items.iter().any(|n| matches!(n, Node::Check { id, title, checked: false, arg: Some(a) } if id == "off_in" && title == "Off in Antigravity" && a == "com.google.antigravity")));
-        assert!(items.iter().any(|n| matches!(n, Node::Action { id, title, .. } if id == "languages" && title == "ⓘ Translation languages… (🇫🇷 missing)")));
+        let Some(Node::Submenu { items: settings, .. }) = items.iter().find(|n| matches!(n, Node::Submenu { title, .. } if title == "Translation settings")) else {
+            panic!("missing Translation settings submenu");
+        };
+        assert!(settings.iter().any(|n| matches!(n, Node::Action { id, title, .. } if id == "languages" && title == "Translation languages… (🇫🇷 missing)")));
         let Some(Node::Submenu { items: words, .. }) = items.iter().find(|n| matches!(n, Node::Submenu { title, .. } if title == "Words on screen")) else {
             panic!("missing Words on screen submenu");
         };
         assert!(words.iter().any(|n| matches!(n, Node::Radio { id, checked: true, .. } if id == "words.count=5")));
         let json: Vec<Value> = items.iter().map(Node::to_json).collect();
         assert_eq!(json[0]["id"], "pause");
-        assert_eq!(json[0]["title"], "Pause");
+        assert_eq!(json[0]["kind"], "check");
+        assert_eq!(json[0]["title"], "Translate as I type");
+        assert_eq!(json[0]["checked"], true);
+        // Login and Quit last, for ccez-clip to fold into its own.
+        let n = json.len();
+        assert_eq!((json[n - 3]["id"].as_str(), json[n - 1]["id"].as_str()), (Some("login"), Some("quit")));
+    }
+
+    #[test]
+    fn translate_as_i_type_is_unticked_when_paused() {
+        let mut s = sample_state();
+        s.paused = true;
+        let items = build_menu(&s);
+        assert!(matches!(&items[0], Node::Check { id, checked: false, .. } if id == "pause"));
     }
 
     #[test]

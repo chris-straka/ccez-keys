@@ -203,13 +203,6 @@ mod sys {
         d.objectForKey(&NSString::from_str("PreventUserIdleDisplaySleep")).is_some_and(|n| n.integerValue() > 0)
     }
 
-    /// The app whose window is on top at a point (top-left coordinates),
-    /// with that window; not `skip_pid`'s (this app's words), not the
-    /// desktop. The window list comes front to back.
-    pub fn owner_at(x: f64, y: f64, skip_pid: i32) -> Option<(i32, Rect)> {
-        windows_with_pids(skip_pid).into_iter().find(|(_, r)| x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h)
-    }
-
     /// The on-screen windows of apps (not the desktop, menu bar or Dock), in
     /// screen points from the top-left of the primary screen.
     pub fn windows(skip_pid: i32) -> Vec<Rect> {
@@ -253,7 +246,7 @@ mod sys {
 }
 
 #[cfg(target_os = "macos")]
-pub use sys::{idle, input_idle, owner_at, video, windows};
+pub use sys::{idle, input_idle, video, windows};
 
 #[cfg(test)]
 mod tests {

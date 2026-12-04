@@ -12,7 +12,9 @@ pub struct Prefs {
     pub off: Vec<String>,
     /// Quiet-by-default apps turned back on.
     pub on: Vec<String>,
-    /// Paused from the menu or settings (Linux and Windows keep it here).
+    /// "Translate as I type" off: no preview while typing or for a
+    /// selection, and the typed field isn't read. Words on screen and ⌥⏎ have
+    /// their own switches.
     pub paused: bool,
     /// "Open at login" was set on the first start (on, as decided); after
     /// that it's the owner's, from the menu.
@@ -23,7 +25,8 @@ pub struct Prefs {
     pub copy_click: bool,
     /// A word clicked (on screen or in the preview) is said aloud.
     pub speak: bool,
-    /// Learning words on screen at once, in its empty spots (0: none).
+    /// Learning words on screen at once, where no window is (0: none, the
+    /// default since 2026-12-04: the owner wants them off unless asked for).
     pub words_on_screen: usize,
     /// Once every word on screen is answered, none come for this long
     /// (seconds; 0: off, a word answered is replaced at once).
@@ -51,7 +54,7 @@ impl Default for Prefs {
             selection: true,
             copy_click: true,
             speak: true,
-            words_on_screen: 4,
+            words_on_screen: 0,
             words_break: 0,
             words_langs: 0,
             words_typing: true,

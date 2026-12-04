@@ -45,6 +45,11 @@ fn me() -> Option<(PathBuf, String)> {
     Some((app, v))
 }
 
+/// This app's version, when it runs from its bundle.
+pub fn own_version() -> Option<String> {
+    me().map(|(_, v)| v)
+}
+
 /// One look for a newer release; true when this app was replaced (and should quit).
 pub fn check(log: &dyn Fn(&str, &str), relaunch: bool) -> bool {
     let Some((app, mine)) = me() else { return false };

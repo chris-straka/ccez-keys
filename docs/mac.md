@@ -59,42 +59,45 @@ https://claude.ai/artifact/BMPuXSqMHX8s5msaQwv6NV
   (meanings.json, 500); the dictionary's alone while the model isn't there.
   Built; on the owner's Mac the model is still downloading ("not ready"), so
   its answers are unchecked.
-- The menu's "ⓘ Translation languages…" opens System Settings' Language &
+- The menu's "Translation languages…" (in Translation settings) opens System Settings' Language &
   Region page (Translation Languages is there) and names any language the
   Mac couldn't translate into.
 
-## Words never cover text (owner, 2026-11-18)
+## The menu, and words only where no window is (owner, 2026-12-04)
 
-"The random words that popup on screen can overlap the text I'm reading
-which should NEVER happen." Two rules, each tested (`float.rs`, `ax.rs`,
-`idle.rs`):
+"The random words appearing on screen [should be] disabled by default. And
+the words are overlapping the content on my screen which is not what I
+want. Pause is not the right word for it." So:
 
-- **Placed only where there is known to be no text.** A front window whose
-  text the walk didn't see is taken whole: a walk stopped early, or one
-  with no text in it. Claude's chat was the case: Chromium apps share their
-  page only after `wake`, and switch it off again by themselves a while
-  later, so the walk saw three icons and called all 317 spots free. The
-  window is asked again (at most every 10 s) and words go into it once its
-  text shows. The walk skips what's scrolled out of the window, so a long
-  page doesn't use up its 4000 elements and 250 ms.
-- **Gone the moment text comes under it.** Every 0.3 s the spot thread
-  hit-tests five points under each word (Accessibility's
-  `AXUIElementCopyElementAtPosition`, in the app whose window is on top
-  there), which follows scrolling at once; text, a link, a heading, a
-  paragraph's group or any control under it takes the word off with no
-  fade, and its spot rests. An app that doesn't answer in time counts on
-  the second look running. A word open under the pointer is left alone.
-- `ccez-keys-mac --guard-demo x y w h [noguard]` puts one word up in a spot
-  and runs that look (without `noguard`); `--look <pid>` prints the walk's
-  text count and whether it's trusted. `CCEZ_KEYS_DEBUG_UNDER=1` prints what
-  each look found under a word.
-- The blue frame round Claude's chat in the owner's report is Claude's own
-  focus outline (that area has the keyboard focus); this app draws no
-  outlines.
+- **Words on screen are off by default** (prefs `words_on_screen` 0), and
+  were turned off on the owner's Mac.
+- **Words go only where no window is**: the bare desktop, cells no app's
+  window touches (`idle::free_cells` with `idle::windows`). A window that
+  opens, moves or grows over a word takes it off at once (the 0.3 s look
+  under each word now asks only whether any window is there). With windows
+  filling the screen, no word comes. This replaced placing words in a
+  window's empty parts through Accessibility (2026-11-13 to 11-18), which
+  kept missing text (Chromium apps share their page only after a wake, and
+  switch it off again).
+- **"Translate as I type"** (a tick, first in the menu) replaces Pause /
+  Resume, and is kept across restarts (prefs `paused`). Off, it stops only
+  the typing and selection preview and the reading of the typed field.
+  Words on screen and ⌥⏎ have their own switches and no longer stop with it.
+- **The menu** (`menu_ipc::build_menu`): Translate as I type, Off in <front
+  app>, Words on screen ▸, then Translation settings ▸ (Languages shown,
+  readings, selected text, copy and say on click, ⌥⏎, Translation
+  languages…), then Open at login and Quit. ccez-clip shows it on a right
+  click on the feather and from ⚙ in its popup, with its own Clipboard
+  history ▸ after Translation settings, and one Open at login, Check for
+  updates, both versions and one Quit for both apps (it drops `login` and
+  `quit` from this menu). The menu reply carries `version`.
 
 ## Words on screen and videos (2026-11-12)
 
-Learning words (float.rs) go only where the front window has no content.
+Since 2026-12-04 words go only where no window is (above), and a video
+playing counts only when something holds the display awake. What follows
+is how a front window's videos were seen while words could go inside
+windows (idle.rs `Videos`, still printed by `--look`).
 "While a video plays" off: they leave while one plays.
 
 - A video is playing when something holds the display awake (browsers do),
