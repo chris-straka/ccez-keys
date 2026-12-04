@@ -30,16 +30,18 @@ unsafe extern "C" {
 unsafe extern "C" {
     fn CFMachPortCreateRunLoopSource(alloc: Ref, port: Ref, order: isize) -> Ref;
     fn CFRunLoopGetMain() -> Ref;
+    fn CFRunLoopGetCurrent() -> Ref;
+    fn CFRunLoopRun();
     fn CFRunLoopAddSource(rl: Ref, source: Ref, mode: Ref);
     static kCFRunLoopCommonModes: Ref;
 }
 
 struct Tap {
     port: Ref,
-    on: Box<dyn Fn() -> bool>,
-    fire: Box<dyn Fn()>,
+    on: Box<dyn Fn() -> bool + Send>,
+    fire: Box<dyn Fn() + Send>,
     /// ⇧⌘3, 4, 5 or 6 pressed (a screenshot coming); the key goes on.
-    shot: Box<dyn Fn()>,
+    shot: Box<dyn Fn() + Send>,
 }
 
 /// ⇧⌘ with 3, 4, 5 or 6: macOS's screenshot keys.
@@ -114,22 +116,30 @@ pub fn scroll_tap(on: impl Fn() -> bool + 'static, step: impl Fn(f64, bool) + 's
     true
 }
 
-/// Starts watching for ⌥⏎ on the main run loop: `on` says whether it applies
-/// now (the app in front, the switch); `fire` does the swap.
-pub fn start(on: impl Fn() -> bool + 'static, fire: impl Fn() + 'static, shot: impl Fn() + 'static) -> bool {
-    let tap = Box::leak(Box::new(Tap { port: std::ptr::null(), on: Box::new(on), fire: Box::new(fire), shot: Box::new(shot) }));
-    // Session tap, at the head, able to drop events; key downs.
-    let port = unsafe { CGEventTapCreate(1, 0, 0, 1 << 10, callback, tap as *mut Tap as *mut c_void) };
-    if port.is_null() {
-        return false;
-    }
-    tap.port = port;
-    unsafe {
-        let source = CFMachPortCreateRunLoopSource(std::ptr::null(), port, 0);
-        CFRunLoopAddSource(CFRunLoopGetMain(), source, kCFRunLoopCommonModes);
-        CGEventTapEnable(port, true);
-    }
-    true
+/// Starts watching for ⌥⏎ on a run loop of its own (every key-down passes
+/// through it: on the main one it waited on the app's Accessibility reads):
+/// `on` says whether it applies now (the app in front, the switch); `fire`
+/// does the swap; `shot` runs before a screenshot key goes on. All three run
+/// on the tap's thread.
+pub fn start(on: impl Fn() -> bool + Send + 'static, fire: impl Fn() + Send + 'static, shot: impl Fn() + Send + 'static) -> bool {
+    let (tx, rx) = std::sync::mpsc::channel();
+    let spawned = std::thread::Builder::new().name("chat-swap tap".into()).spawn(move || {
+        let tap = Box::leak(Box::new(Tap { port: std::ptr::null(), on: Box::new(on), fire: Box::new(fire), shot: Box::new(shot) }));
+        // Session tap, at the head, able to drop events; key downs.
+        let port = unsafe { CGEventTapCreate(1, 0, 0, 1 << 10, callback, tap as *mut Tap as *mut c_void) };
+        let _ = tx.send(!port.is_null());
+        if port.is_null() {
+            return;
+        }
+        tap.port = port;
+        unsafe {
+            let source = CFMachPortCreateRunLoopSource(std::ptr::null(), port, 0);
+            CFRunLoopAddSource(CFRunLoopGetCurrent(), source, kCFRunLoopCommonModes);
+            CGEventTapEnable(port, true);
+            CFRunLoopRun();
+        }
+    });
+    spawned.is_ok() && rx.recv().unwrap_or(false)
 }
 
 /// The swaps' own translator: started at launch and kept running, its

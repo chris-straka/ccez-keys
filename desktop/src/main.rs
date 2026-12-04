@@ -133,6 +133,9 @@ mod app {
         awake: Arc<AtomicBool>,
         front_quiet: Arc<AtomicBool>,
         ax_paused: Arc<AtomicBool>,
+        /** ChatGPT or Claude in front, and the ⌥⏎ switch: read by the key tap on its own thread. */
+        chat_front: Arc<AtomicBool>,
+        chat_swap_on: Arc<AtomicBool>,
         ask_in_flight: Arc<AtomicBool>,
         ax_field: Arc<Mutex<Option<crate::model::Field>>>,
         ax_signal: Arc<(Mutex<AxWake>, Condvar)>,
@@ -164,6 +167,25 @@ mod app {
                 }
             });
         }
+    }
+
+    extern "C" fn on_shot(_ctx: *mut std::ffi::c_void) {
+        APP_REF.with(|c| {
+            if let Some(app) = c.get() {
+                app.floaters.screenshot();
+            }
+        });
+    }
+
+    /// The words on screen hidden for a screenshot, from the key tap's
+    /// thread: waits for the main thread to do it, as the tap did when it
+    /// ran there, so the picture is taken without them.
+    fn screenshot_on_main() {
+        unsafe extern "C" {
+            static _dispatch_main_q: u8;
+            fn dispatch_sync_f(queue: *const u8, context: *mut std::ffi::c_void, work: extern "C" fn(*mut std::ffi::c_void));
+        }
+        unsafe { dispatch_sync_f(&_dispatch_main_q as *const u8, std::ptr::null_mut(), on_shot) };
     }
 
     fn wake_main() {
@@ -213,9 +235,11 @@ mod app {
     fn sync_front_app(app: &App) {
         let Some(a) = NSWorkspace::sharedWorkspace().frontmostApplication() else {
             app.front_quiet.store(false, Ordering::Relaxed);
+            app.chat_front.store(false, Ordering::Relaxed);
             return;
         };
         let bundle = a.bundleIdentifier().map(|s| s.to_string()).unwrap_or_default();
+        app.chat_front.store(crate::chatswap::APPS.contains(&bundle.as_str()), Ordering::Relaxed);
         let pid = a.processIdentifier();
         if bundle != "uk.ccez.keys.mac" && bundle != "uk.ccez.clip" && !bundle.is_empty() {
             let name = a.localizedName().map(|s| s.to_string()).unwrap_or_else(|| bundle.clone());
@@ -800,6 +824,8 @@ mod app {
         let front_quiet = Arc::new(AtomicBool::new(false));
         let ax_paused = Arc::new(AtomicBool::new(false));
         let ask_in_flight = Arc::new(AtomicBool::new(false));
+        let prefs = crate::prefs::Prefs::load(&dirs());
+        let chat_swap_on = Arc::new(AtomicBool::new(prefs.chat_swap));
         let ax_field: Arc<Mutex<Option<crate::model::Field>>> = Arc::default();
         let ax_signal: Arc<(Mutex<AxWake>, Condvar)> = Arc::default();
         let ipc_queue: crate::menu_ipc::Queue = Arc::default();
@@ -820,7 +846,7 @@ mod app {
             langs,
             flags: flags(),
             paused: Cell::new(false),
-            prefs: RefCell::new(crate::prefs::Prefs::load(&dirs())),
+            prefs: RefCell::new(prefs),
             typing_in: RefCell::default(),
             preview: RefCell::new(crate::preview::Preview::new(Instant::now())),
             floaters: crate::float::Floaters::new(engine.clone(), awake.clone(), wake.clone(), spots, crate::idle::video, under),
@@ -828,6 +854,8 @@ mod app {
             awake,
             front_quiet,
             ax_paused,
+            chat_front: Arc::default(),
+            chat_swap_on,
             ask_in_flight,
             ax_field,
             ax_signal,
@@ -865,8 +893,14 @@ mod app {
         cursor_in_background();
 
         // ⌥⏎ in ChatGPT and Claude: the message box into the first learning language.
+        // The tap has its own thread and reads only atomics, so a key-down
+        // never waits on the main thread's Accessibility reads (review,
+        // 2026-11-13: it ran on the main run loop beside the 0.15 s tick).
         let started = crate::chatswap::start(
-            move || app.prefs.borrow().chat_swap && !app.paused.get() && frontmost().is_some_and(|b| crate::chatswap::APPS.contains(&b.as_str())),
+            {
+                let (on, paused, front) = (app.chat_swap_on.clone(), app.ax_paused.clone(), app.chat_front.clone());
+                move || on.load(Ordering::Relaxed) && !paused.load(Ordering::Relaxed) && front.load(Ordering::Relaxed)
+            },
             {
                 let swapper = app.langs.first().map(|to| crate::chatswap::Swapper::start_with_wake(to.clone(), app.swapped.clone(), log, wake.clone()));
                 move || {
@@ -875,9 +909,10 @@ mod app {
                     }
                 }
             },
-            // A screenshot key: the words on screen get out of the picture.
-            move || {
-                app.floaters.screenshot();
+            // A screenshot key: the words on screen get out of the picture,
+            // on the main thread, before the key goes on to macOS.
+            || {
+                screenshot_on_main();
                 wake_main();
             },
         );
@@ -1171,6 +1206,7 @@ mod app {
             "chat_swap" => {
                 let mut p = app.prefs.borrow_mut();
                 p.chat_swap = !p.chat_swap;
+                app.chat_swap_on.store(p.chat_swap, Ordering::Relaxed);
                 p.save(&dirs());
             }
             "off_in" => {
