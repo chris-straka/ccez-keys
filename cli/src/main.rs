@@ -133,9 +133,12 @@ fn serial() -> Result<String, String> {
     if let Ok(s) = std::env::var("KEYS_SERIAL") {
         return Ok(s);
     }
-    let out = Command::new(adb()).arg("devices").output().map_err(|_| "phone not reachable: adb didn't run".to_string())?;
-    let text = String::from_utf8_lossy(&out.stdout);
-    let devices: Vec<&str> = text.lines().skip(1).filter(|l| l.ends_with("\tdevice")).map(|l| l.split('\t').next().unwrap_or("")).collect();
+    let mut devices = adb_devices()?;
+    // adb finds a paired phone on the Wi-Fi by itself on most Macs, not all
+    // (the owner's laptop, 2026-12-11): then the system's Bonjour finds it.
+    if devices.is_empty() && connect_over_wifi() {
+        devices = adb_devices()?;
+    }
     // Each one's own serial number: the same phone over USB and over
     // wireless debugging is two devices with one number.
     let seen: Vec<(String, Option<String>)> = if devices.len() > 1 {
@@ -144,6 +147,63 @@ fn serial() -> Result<String, String> {
         devices.iter().map(|d| (d.to_string(), None)).collect()
     };
     pick_phone(&seen)
+}
+
+/// The devices adb lists as ready.
+fn adb_devices() -> Result<Vec<String>, String> {
+    let out = Command::new(adb()).arg("devices").output().map_err(|_| "phone not reachable: adb didn't run".to_string())?;
+    let text = String::from_utf8_lossy(&out.stdout);
+    Ok(text.lines().skip(1).filter(|l| l.ends_with("\tdevice")).map(|l| l.split('\t').next().unwrap_or("").to_string()).collect())
+}
+
+const ADB_WIFI: &str = "_adb-tls-connect._tcp";
+
+/// What a Bonjour lookup prints in the time given (`dns-sd` never ends by itself).
+fn dns_sd(args: &[&str], wait: std::time::Duration) -> String {
+    let Ok(mut child) = Command::new("/usr/bin/dns-sd").args(args).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::null()).spawn() else {
+        return String::new();
+    };
+    std::thread::sleep(wait);
+    let _ = child.kill();
+    child.wait_with_output().map(|o| String::from_utf8_lossy(&o.stdout).to_string()).unwrap_or_default()
+}
+
+/// The phones with wireless debugging on that `dns-sd -B` found.
+fn wifi_names(browse: &str) -> Vec<String> {
+    let mark = format!("{ADB_WIFI}.");
+    let mut names: Vec<String> = browse
+        .lines()
+        .filter(|l| l.contains(" Add "))
+        .filter_map(|l| l.split_once(&mark).map(|(_, name)| name.trim().to_string()))
+        .filter(|n| !n.is_empty())
+        .collect();
+    names.dedup();
+    names
+}
+
+/// host:port from `dns-sd -L`'s "can be reached at host.local.:port".
+fn wifi_address(resolve: &str) -> Option<String> {
+    let rest = resolve.split_once("can be reached at ")?.1;
+    let (host, port) = rest.split_whitespace().next()?.rsplit_once(':')?;
+    let port: u16 = port.parse().ok()?;
+    Some(format!("{}:{port}", host.trim_end_matches('.')))
+}
+
+/// Looks for a phone with wireless debugging on this network and has adb
+/// connect to it; true when one connected. Only a phone already paired
+/// with this Mac connects. Not with a stand-in adb (tests).
+fn connect_over_wifi() -> bool {
+    if std::env::var("KEYS_ADB").is_ok_and(|v| !v.is_empty()) {
+        return false;
+    }
+    let wait = std::time::Duration::from_millis(1200);
+    let mut connected = false;
+    for name in wifi_names(&dns_sd(&["-B", ADB_WIFI, "local."], wait)) {
+        let Some(address) = wifi_address(&dns_sd(&["-L", &name, ADB_WIFI, "local."], wait)) else { continue };
+        let out = Command::new(adb()).args(["connect", &address]).output();
+        connected |= out.is_ok_and(|o| String::from_utf8_lossy(&o.stdout).starts_with("connected to"));
+    }
+    connected
 }
 
 fn getprop(device: &str, prop: &str) -> Option<String> {
@@ -357,7 +417,17 @@ fn restore(file: &std::path::Path) -> Result<String, String> {
 
 #[cfg(test)]
 mod tests {
-    use super::pick_phone;
+    use super::{pick_phone, wifi_address, wifi_names};
+
+    #[test]
+    fn a_phone_on_the_wifi_is_found_by_name_and_address() {
+        let browse = "Browsing for _adb-tls-connect._tcp.local.\nDATE: ---Fri 11 Dec 2026---\n16:17:18.592  ...STARTING...\nTimestamp     A/R    Flags  if Domain               Service Type         Instance Name\n16:17:18.593  Add        2  14 local.               _adb-tls-connect._tcp. adb-ABC123-xyz\n16:17:19.001  Rmv        0  14 local.               _adb-tls-connect._tcp. adb-GONE-abc\n";
+        assert_eq!(wifi_names(browse), ["adb-ABC123-xyz"]);
+        assert!(wifi_names("Browsing for _adb-tls-connect._tcp.local.\n").is_empty());
+        let resolve = "Lookup adb-ABC123-xyz._adb-tls-connect._tcp.local.\n16:20:01.100  adb-ABC123-xyz._adb-tls-connect._tcp.local. can be reached at Android-1234.local.:44383 (interface 14)\n";
+        assert_eq!(wifi_address(resolve).as_deref(), Some("Android-1234.local:44383"));
+        assert_eq!(wifi_address("Lookup adb-ABC123-xyz._adb-tls-connect._tcp.local.\n"), None);
+    }
 
     fn d(serial: &str, number: Option<&str>) -> (String, Option<String>) {
         (serial.to_string(), number.map(str::to_string))

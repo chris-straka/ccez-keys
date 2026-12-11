@@ -78,5 +78,6 @@ app not yet allowed shows ccez-keys' Allow screen once when opened.
 token.
 
 The phone: the one adb sees; the same phone over USB and wireless
-debugging is picked by itself, USB first. `scripts/key-test.sh` runs it
+debugging is picked by itself, USB first. When adb sees none, `keys` looks
+for a paired phone on the Wi-Fi itself (Bonjour) and connects adb to it. `scripts/key-test.sh` runs it
 all against stand-ins with fake keys.
