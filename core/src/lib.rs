@@ -272,7 +272,8 @@ impl Engine {
         env!("CARGO_PKG_VERSION").into()
     }
 
-    /// A language's word list (data/words/<lang>.txt). Returns how many words.
+    /// A language's word list (data/words/<lang>.txt, then its -extra.txt and
+    /// data/joined/<lang>.txt). Returns how many words.
     pub fn load_words(&self, lang: String, text: String) -> u32 {
         let lex = words::Lexicon::from_ranked(&text);
         let user: typing::UserWords = fs::read_to_string(self.user_path(&lang)).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
@@ -280,6 +281,7 @@ impl Engine {
         let keys = self.layouts.neighbours(&lang);
         let mut l = typing::Lang::new(lex, user);
         l.fixes = typing::fixes(&lang);
+        l.joins = typing::Joins::parse(&lang, &text);
         let mut s = self.lock();
         s.langs.insert(lang.clone(), l);
         s.keys.insert(lang, keys);
@@ -789,6 +791,31 @@ impl Engine {
             ccez_lang_core::ai::Message { role: "user".into(), content: text, carry: None },
         ];
         self.quick(&key, &m).map(|t| t.trim().trim_matches('"').to_string())
+    }
+
+    /// `text` (written in `from`) in each of `to` at once, one request for
+    /// all (a rare word's line: owner, 2026-12-10, "too many DeepSeek
+    /// requests"): the translations in `to`'s order, "" for any missing.
+    /// Blocks: call off the main thread.
+    pub fn translate_ai_many(&self, text: String, from: String, to: Vec<String>, polite: bool, key: String) -> Result<Vec<String>, KeysError> {
+        if to.len() == 1 {
+            return self.translate_ai(text, from, to[0].clone(), polite, key).map(|t| vec![t]);
+        }
+        let name = |l: &str| ccez_lang_core::correction::language_name(l).to_string();
+        let names: Vec<String> = to.iter().map(|l| format!("{} ({l})", name(l))).collect();
+        let system = format!(
+            "Translate the user's message from {} into each of these languages, the way a native speaker would text it, {}: {}. Reply with one line per language, in that order, each starting with its code and a colon, codes: {}. No quotes, no notes.",
+            name(&from),
+            if polite { "politely (vous, Sie, usted, です/ます)" } else { "casually, as to a friend (tu, du, tú, plain form)" },
+            names.join(", "),
+            to.join(", "),
+        );
+        let m = vec![
+            ccez_lang_core::ai::Message { role: "system".into(), content: system, carry: None },
+            ccez_lang_core::ai::Message { role: "user".into(), content: text, carry: None },
+        ];
+        let answer = self.quick(&key, &m)?;
+        Ok(ai::split_by_code(&answer, &to))
     }
 
     /// What `word` means in `context` (the strip's sentence), as ccez-lang

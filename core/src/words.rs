@@ -252,7 +252,8 @@ impl Lexicon {
         let mut rank = 0u32;
         for line in text.lines() {
             let line = line.trim();
-            if line.is_empty() || line.starts_with('#') {
+            // `~` lines say how words join (typing::Joins), not words.
+            if line.is_empty() || line.starts_with('#') || line.starts_with('~') {
                 continue;
             }
             rank += 1;

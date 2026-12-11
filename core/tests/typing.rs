@@ -10,9 +10,28 @@ fn engine(langs: &[&str]) -> std::sync::Arc<Engine> {
         let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../data/words/");
         let mut text = std::fs::read_to_string(format!("{root}{l}.txt")).unwrap();
         if let Ok(extra) = std::fs::read_to_string(format!("{root}{l}-extra.txt")) {
+            text += "\n";
             text += &extra;
         }
+        // As the app loads them: the joined words after.
+        if let Ok(joined) = std::fs::read_to_string(format!("{root}../joined/{l}.txt")) {
+            text += "\n";
+            text += &joined;
+        }
         assert!(e.load_words(l.to_string(), text) > 20000);
+    }
+    e
+}
+
+/// As the app loads them: with the words likely next (data/next), which
+/// say when a left-out space is put back.
+fn engine_with_next(langs: &[&str]) -> std::sync::Arc<Engine> {
+    let e = engine(langs);
+    for l in langs {
+        let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../data/next/");
+        if let Ok(next) = std::fs::read_to_string(format!("{root}{l}.txt")) {
+            e.load_next(l.to_string(), next);
+        }
     }
     e
 }
@@ -390,4 +409,50 @@ fn letters_typed_in_front_of_a_word() {
     assert!(w.iter().all(|x| x.starts_with("dict") && x.ends_with('n')), "{w:?}");
     let w = e.suggest_around("fr".into(), "mais".into(), "on".into(), 3);
     assert_eq!(w.first().map(String::as_str), Some("maison"));
+}
+
+#[test]
+fn french_words_typed_as_one() {
+    // Owner, 2026-12-10: "Donnezmoi" got nothing on Français.
+    let e = engine_with_next(&["en", "fr", "de", "es"]);
+    assert_eq!(fix(&e, "fr", "Donnezmoi").as_deref(), Some("Donnez-moi"));
+    assert_eq!(fix(&e, "fr", "dismoi").as_deref(), Some("dis-moi"));
+    assert_eq!(fix(&e, "fr", "envoyezmoi").as_deref(), Some("envoyez-moi"));
+    assert_eq!(fix(&e, "fr", "peutetre").as_deref(), Some("peut-être"));
+    assert_eq!(fix(&e, "fr", "apresmidi").as_deref(), Some("après-midi"));
+    assert_eq!(fix(&e, "fr", "lhomme").as_deref(), Some("l'homme"));
+    assert_eq!(fix(&e, "fr", "estce").as_deref(), Some("est-ce"));
+    assert_eq!(fix(&e, "fr", "jesuis").as_deref(), Some("je suis"));
+    assert_eq!(fix(&e, "fr", "beaucoupde").as_deref(), Some("beaucoup de"));
+    // Offered, not put in: not known to go together.
+    let s = e.suggest("fr".into(), "quilfait".into());
+    assert_eq!(s.correction, None);
+    assert_eq!(s.words.first().map(String::as_str), Some("qu'il fait"));
+}
+
+#[test]
+fn words_typed_as_one_in_other_languages() {
+    let e = engine_with_next(&["en", "it", "pt", "ru", "id", "ro"]);
+    assert_eq!(fix(&e, "it", "dellacqua").as_deref(), Some("dell'acqua"));
+    assert_eq!(fix(&e, "it", "unaltra").as_deref(), Some("un'altra"));
+    assert_eq!(fix(&e, "pt", "chamase").as_deref(), Some("chama-se"));
+    assert_eq!(fix(&e, "pt", "disselhe").as_deref(), Some("disse-lhe"));
+    assert_eq!(fix(&e, "ru", "чтото").as_deref(), Some("что-то"));
+    assert_eq!(fix(&e, "ru", "ктонибудь").as_deref(), Some("кто-нибудь"));
+    assert_eq!(fix(&e, "id", "anakanak").as_deref(), Some("anak-anak"));
+    assert_eq!(fix(&e, "ro", "spunemi").as_deref(), Some("spune-mi"));
+}
+
+#[test]
+fn real_words_are_not_split() {
+    let e = engine_with_next(&["en", "fr", "it", "ru", "de"]);
+    // Forms the lists lack, real words all the same.
+    for (l, w) in [("fr", "levais"), ("fr", "mâchez"), ("fr", "coupai"), ("fr", "épervier"), ("fr", "assombrit"), ("ru", "понаблюдать"), ("ru", "повернуться")] {
+        let got = fix(&e, l, w);
+        assert!(got.as_deref().is_none_or(|g| !g.contains([' ', '-', '\''])), "{w} → {got:?}");
+    }
+    // An apostrophe only drops a vowel: "dallle" is dalle typed badly.
+    assert_ne!(fix(&e, "it", "dallle").as_deref(), Some("dall'le"));
+    // German writes words together: no space put back.
+    assert_eq!(fix(&e, "de", "Haustür"), None);
 }

@@ -2,8 +2,6 @@ package uk.ccez.keys.learn
 
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -54,7 +52,25 @@ data class CardView(
     val asking: Boolean = false,
     /** The article the sentence gives it ("une livre": la), over the dictionary's. */
     val article: String? = null,
+    /** Opened from the word to review (else from the strip's line). */
+    val review: Boolean = false,
 )
+
+/**
+ * Whether the card is still about a word on show: the word to review it
+ * was opened from, or a word of the strip's line. When that moves on (a
+ * grade brings the next word, typing changes the line) the card goes
+ * (owner, 2026-12-10: 정부's card stayed up over "le faucon").
+ */
+internal fun cardCurrent(c: CardView, strip: StripView?, review: Review.Face?): Boolean =
+    if (c.review) {
+        review != null && review.lang == c.lang && review.word == c.word
+    } else {
+        strip != null && (
+            (strip.lang == c.lang && strip.words.any { it.text == c.word }) ||
+                strip.more.any { seg -> seg.lang == c.lang && seg.words.any { it.text == c.word } }
+            )
+    }
 
 /**
  * The definite article the word before shows ("une livre" → la, "un livre"
@@ -129,6 +145,8 @@ class Strip(private val ui: UiState) {
 
     private var polite = false
     private var refineJob: Job? = null
+    /** Wordings and glosses asked for and not yet back: never asked twice at once. */
+    private val asking: MutableSet<String> = java.util.Collections.synchronizedSet(HashSet())
     /**
      * AI wordings already fetched: (from, to, polite, text) → translation. Kept
      * on disk, so going back to a sentence (or the keyboard restarting) never
@@ -162,10 +180,21 @@ class Strip(private val ui: UiState) {
 
     /** `ai`: the AI may reword it (never in a field that asks for no learning). */
     private var ai = true
+    /** The last word is done (a space after it, or a word as it stands): the AI may be asked. */
+    private var settled = true
+    /** No space after the last word yet: the AI waits longer. */
+    private var midWord = false
 
-    fun update(sentence: String, typingLang: String, allowed: Boolean, polite: Boolean = false, ai: Boolean = true) {
+    /**
+     * `settled`: the sentence doesn't end in a word still being typed that
+     * isn't one yet ("Je voudrais un caf"): the AI waits for it (owner,
+     * 2026-12-10: "too many DeepSeek requests").
+     */
+    fun update(sentence: String, typingLang: String, allowed: Boolean, polite: Boolean = false, ai: Boolean = true, settled: Boolean = true, midWord: Boolean = false) {
         this.polite = polite
         this.ai = ai
+        this.settled = settled
+        this.midWord = midWord
         // Nothing to translate (romaji on English, a stray letter): no line
         // (owner, 2026-11-12: "Surunara m" came back as "SURUNARA M").
         // A language swiped to holds for its sentence only.
@@ -360,8 +389,11 @@ class Strip(private val ui: UiState) {
      * replaces ML Kit's literal one. True when the AI will be asked.
      */
     private fun refine(key: String, source: String, from: String, to: String, all: List<String>): Boolean {
+        // Already on its way (a redraw, the same sentence again): its answer redraws the line.
+        if (key in asking) return true
+        // Not sent yet: the sentence moved on, so no need.
         refineJob?.cancel()
-        if (!ai || !app.flag("learning.refine") || synchronized(refined) { refined.containsKey(key) }) return false
+        if (!ai || !app.flag("learning.refine") || !settled || synchronized(refined) { refined.containsKey(key) }) return false
         // Sentences, and single uncommon words ("gerrymandering": ML Kit made it a verb).
         // A common word or two keeps ML Kit's plain translation (owner, 2026-11-08:
         // "worth" became a whole phrase).
@@ -375,23 +407,31 @@ class Strip(private val ui: UiState) {
         val also = if (rare) (1 until minOf(all.size, 5)).map { all[(index + it) % all.size] } else emptyList()
         val aiKey = Secrets.get(app) ?: return false
         val polite = polite
+        val wait = if (midWord) LONG_PAUSE else 1200L
         refineJob = app.scope.launch {
-            delay(1200)
-            // The other languages asked alongside (one wait, one change on the line).
-            val others = also.filter { lang -> synchronized(refined) { !refined.containsKey("$from|$lang|$polite|${bare(source)}") } }.map { lang ->
-                async { lang to runCatching { uk.ccez.keys.Stats.ai.incrementAndGet(); engine.translateAi(source, from, lang, polite, aiKey) }.getOrNull()?.trim()?.takeIf { it.isNotEmpty() } }
+            delay(wait)
+            if (synchronized(refined) { refined.containsKey(key) } || !asking.add(key)) return@launch
+            // Sent from here on: the answer is kept and shown even if typing goes on
+            // (a request can't be called back; going back to the sentence finds it).
+            withContext(kotlinx.coroutines.NonCancellable) {
+                // The other languages asked alongside, in the same request (one wait, one change on the line).
+                val others = also.filter { lang -> synchronized(refined) { !refined.containsKey("$from|$lang|$polite|${bare(source)}") } }
+                val langs = listOf(to) + others
+                uk.ccez.keys.Stats.ai.incrementAndGet()
+                val got = runCatching { engine.translateAiMany(source, from, langs, polite, aiKey) }
+                    .onFailure { app.log("warn", "refine-failed", "error" to it.message) }
+                    .getOrNull().orEmpty()
+                asking.remove(key)
+                val t = got.firstOrNull()?.trim()?.takeIf { it.isNotBlank() }
+                if (t == null) {
+                    // Offline or failed: ML Kit's wording stays, without the pulse.
+                    withContext(Dispatchers.Main) { ui.strip?.takeIf { it.pending && it.source == source }?.let { ui.strip = it.copy(pending = false) } }
+                    return@withContext
+                }
+                remember(key, t)
+                langs.zip(got).drop(1).forEach { (lang, v) -> v.trim().takeIf { it.isNotEmpty() }?.let { remember("$from|$lang|$polite|${bare(source)}", it) } }
+                if (ui.strip?.lang == to && this@Strip.source == source) redraw()
             }
-            val t = runCatching { uk.ccez.keys.Stats.ai.incrementAndGet(); engine.translateAi(source, from, to, polite, aiKey) }
-                .onFailure { app.log("warn", "refine-failed", "error" to it.message) }
-                .getOrNull()?.takeIf { it.isNotBlank() }
-            if (t == null) {
-                // Offline or failed: ML Kit's wording stays, without the pulse.
-                withContext(Dispatchers.Main) { ui.strip?.takeIf { it.pending && it.source == source }?.let { ui.strip = it.copy(pending = false) } }
-                return@launch
-            }
-            remember(key, t)
-            others.awaitAll().forEach { (lang, v) -> if (v != null) remember("$from|$lang|$polite|${bare(source)}", v) }
-            if (ui.strip?.lang == to && this@Strip.source == source) redraw()
         }
         return true
     }
@@ -404,8 +444,9 @@ class Strip(private val ui: UiState) {
             val card = engine.wordCard(lang, word, "")
             val meaning = if (card?.meanings.isNullOrEmpty()) Translator.translate(word, lang, defaultLang()) else null
             val reading = card?.reading?.takeIf { it.isNotEmpty() && it != word }.orEmpty()
-            val view = CardView(lang, word, card?.lemma.orEmpty(), card, meaning, reading, null, null, asking = false, article = Review.article(word, card?.article.orEmpty()))
-            withContext(Dispatchers.Main) { ui.card = view }
+            val view = CardView(lang, word, card?.lemma.orEmpty(), card, meaning, reading, null, null, asking = false, article = Review.article(word, card?.article.orEmpty()), review = true)
+            // Only if that word is still the one to review.
+            withContext(Dispatchers.Main) { if (ui.review?.let { it.lang == lang && it.word == word } == true) ui.card = view }
         }
     }
 
@@ -433,9 +474,14 @@ class Strip(private val ui: UiState) {
             val before = (at - 1 downTo 0).map { line[it] }.firstOrNull { it.word }?.text.orEmpty()
             val article = articleFrom(lang, before, card?.lemma?.ifEmpty { null } ?: w.text)
             val view = CardView(lang, w.text, w.lemma, card, meaning, reading, here, note, asking = known == null && aiKey != null, article = article)
-            withContext(Dispatchers.Main) { ui.card = view }
-            if (known != null || aiKey == null) return@launch
-            val got = runCatching { uk.ccez.keys.Stats.ai.incrementAndGet(); engine.gloss(context, w.text, aiKey) }.getOrNull()?.takeIf { it.isNotBlank() }
+            // Only if the word is still on the line (typing may have moved it on meanwhile).
+            val shown = withContext(Dispatchers.Main) { cardCurrent(view, ui.strip, null).also { if (it) ui.card = view } }
+            if (!shown) return@launch
+            // Asked once, even if the card is closed and opened again before the answer.
+            if (known != null || aiKey == null || !asking.add(key)) return@launch
+            val got = try {
+                runCatching { uk.ccez.keys.Stats.ai.incrementAndGet(); engine.gloss(context, w.text, aiKey) }.getOrNull()?.takeIf { it.isNotBlank() }
+            } finally { asking.remove(key) }
             if (got != null) remember(key, got)
             withContext(Dispatchers.Main) {
                 ui.card?.takeIf { it.lang == lang && it.word == w.text }?.let { c ->
@@ -472,6 +518,9 @@ class Strip(private val ui: UiState) {
 
 /** Languages tried for the lead on each refresh, at most (each one a translation). */
 private const val SEARCH = 4
+
+/** The pause before the AI is asked about text whose last word has no space after it yet (ms). */
+internal const val LONG_PAUSE = 2500L
 
 /**
  * Whether [now] is the sentence [before] typed on (or a little taken back):

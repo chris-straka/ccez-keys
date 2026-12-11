@@ -107,3 +107,31 @@ pub fn ask_start(typed: &str, question: &str) -> Vec<ChatMessage> {
         .map(|m| ChatMessage { role: m.role, text: m.content, carry: None })
         .collect()
 }
+
+/// An answer of "code: text" lines as the texts for `codes`, in order ("" for one missing).
+pub fn split_by_code(answer: &str, codes: &[String]) -> Vec<String> {
+    let mut found: std::collections::HashMap<String, String> = std::collections::HashMap::new();
+    for line in answer.lines() {
+        let Some((code, text)) = line.split_once(':') else { continue };
+        let code = code.trim().trim_matches(|c: char| !c.is_alphanumeric() && c != '-').to_lowercase();
+        let text = text.trim().trim_matches('"').trim();
+        if !text.is_empty() {
+            found.entry(code).or_insert_with(|| text.to_string());
+        }
+    }
+    codes.iter().map(|c| found.remove(&c.to_lowercase()).unwrap_or_default()).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn one_answer_split_by_language() {
+        let codes = vec!["fr".to_string(), "de".to_string(), "ja".to_string()];
+        let got = split_by_code("fr: le faucon\n**de**: der Falke\n", &codes);
+        assert_eq!(got, vec!["le faucon".to_string(), "der Falke".to_string(), String::new()]);
+        // A colon inside the text stays.
+        assert_eq!(split_by_code("ja: 時間: 三時", &codes[2..]), vec!["時間: 三時".to_string()]);
+    }
+}

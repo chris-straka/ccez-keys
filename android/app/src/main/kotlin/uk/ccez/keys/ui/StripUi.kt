@@ -322,6 +322,13 @@ fun BoxScope.CardOverlay(c: CardView, ui: UiState, typist: Typist) {
                     Modifier.padding(start = 8.dp, bottom = 2.dp).size(32.dp).clip(RoundedCornerShape(16.dp)).combinedClickable(onClick = { Speaker.say(ctx, head, c.lang) }),
                     contentAlignment = Alignment.Center,
                 ) { Icon(Icons.sound, "Listen", tint = Colors.muted, modifier = Modifier.size(18.dp)) }
+                // Copy the word (owner, 2026-12-10: "No way to copy the words"); a tick a moment after.
+                var copied by remember(head) { mutableStateOf(false) }
+                androidx.compose.runtime.LaunchedEffect(copied) { if (copied) { kotlinx.coroutines.delay(1200); copied = false } }
+                Box(
+                    Modifier.padding(bottom = 2.dp).size(32.dp).clip(RoundedCornerShape(16.dp)).combinedClickable(onClick = { if (typist.copyText(head)) copied = true }),
+                    contentAlignment = Alignment.Center,
+                ) { Icon(if (copied) Icons.check else Icons.copy, "Copy", tint = if (copied) Colors.accent else Colors.muted, modifier = Modifier.size(17.dp)) }
                 Spacer(Modifier.weight(1f))
                 Row(horizontalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.align(Alignment.Top)) {
                     card?.pos.orEmpty().take(2).forEach { p ->
@@ -575,7 +582,7 @@ private fun Sources(l: uk.ccez.keys.learn.Line) {
  * One of the owner's Learning words, on an empty field (the keyboard just
  * opened): flag, the word with its article (furigana or pinyin over it), its
  * meaning, then easy, medium and hard as faces (hold easy: Known). Tap the
- * word: its card. Swipe: another word.
+ * word: its card; hold it: copied. Swipe: another word.
  */
 @Composable
 fun ReviewRow(f: uk.ccez.keys.learn.Review.Face, typist: Typist) {
@@ -592,7 +599,8 @@ fun ReviewRow(f: uk.ccez.keys.learn.Review.Face, typist: Typist) {
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Row(
-            Modifier.weight(1f).clipToBounds().combinedClickable(onClick = { typist.reviewOpen() }),
+            // Tap: its card. Hold: copied.
+            Modifier.weight(1f).clipToBounds().combinedClickable(onClick = { typist.reviewOpen() }, onLongClick = { typist.copyText(f.word) }),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             MutedFlag(f.flag, 15)

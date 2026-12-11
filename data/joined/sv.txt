@@ -1,0 +1,10 @@
+# ccez-keys sv joined words: built by keys-joined from 56878 Tatoeba sentences (tatoeba.org, CC BY 2.0 FR).
+tv-spel	4498
+e-postadress	7060
+T-shirt	7060
+ID-kort	7644
+cd-skiva	8945
+ip-adress	8945
+PIN-kod	8945
+sj-ljud	8945
+USB-minnet	8945

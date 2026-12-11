@@ -17,6 +17,13 @@ ccez-keys is MIT (LICENSE). It ships data from:
 `keys-next` from [Tatoeba](https://tatoeba.org)'s sentences (CC BY 2.0 FR).
 Tatoeba's stock names (Tom, Mary and others) are left out.
 
+## Joined words
+
+`data/joined/<lang>.txt`: words written with a hyphen or an apostrophe
+(donnez-moi, peut-être, dell'acqua, что-то), which wordfreq splits apart,
+and the pieces each language joins to any word, counted by `keys-joined`
+from [Tatoeba](https://tatoeba.org)'s sentences (CC BY 2.0 FR).
+
 
 ## Desktop app (Linux and Windows)
 

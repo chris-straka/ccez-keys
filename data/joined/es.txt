@@ -1,0 +1,23 @@
+# ccez-keys es joined words: built by keys-joined from 444181 Tatoeba sentences (tatoeba.org, CC BY 2.0 FR).
+e-mail	7268
+Al-Sayib	9164
+Coca-Cola	10810
+espacio-tiempo	15152
+Al-lah	15695
+best-seller	18310
+e-mails	18310
+ping-pong	18310
+Wi-Fi	18310
+tic-toc	18572
+X-Men	18572
+Al-Qaeda	19526
+cincuenta-cincuenta	19526
+correo-e	19526
+guau-guau	19526
+Hanna-Barbera	19526
+inglés-japonés	19526
+japonés-inglés	19526
+na'vi	19526
+Notre-Dame	19526
+Saint-Exupéry	19526
+walkie-talkie	19526

@@ -18,6 +18,10 @@ path = "src/words.rs"
 name = "keys-next"
 path = "src/next.rs"
 
+[[bin]]
+name = "keys-joined"
+path = "src/joined.rs"
+
 [dependencies]
 flate2 = "1"
 # keys-next: words in Japanese, Chinese and Thai sentences (no spaces between them).

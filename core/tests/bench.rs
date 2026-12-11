@@ -34,9 +34,18 @@ fn engine(langs: &[&str]) -> std::sync::Arc<Engine> {
         let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../data/words/");
         let mut text = std::fs::read_to_string(format!("{root}{l}.txt")).unwrap();
         if let Ok(extra) = std::fs::read_to_string(format!("{root}{l}-extra.txt")) {
+            text += "\n";
             text += &extra;
         }
+        // As the app loads them: the joined words after.
+        if let Ok(joined) = std::fs::read_to_string(format!("{root}../joined/{l}.txt")) {
+            text += "\n";
+            text += &joined;
+        }
         e.load_words(l.to_string(), text);
+        if let Ok(next) = std::fs::read_to_string(format!("{root}../next/{l}.txt")) {
+            e.load_next(l.to_string(), next);
+        }
     }
     e
 }
@@ -188,4 +197,49 @@ fn autocorrect_bench() {
     let out = std::env::temp_dir().join("ccez-keys-bench-fails.txt");
     std::fs::write(&out, fails.join("\n")).unwrap();
     println!("\nexamples: {}", out.display());
+}
+
+/// Two words typed as one, per language: a word the language writes with a
+/// hyphen or an apostrophe typed without it ("donnezmoi", "dellacqua"),
+/// from data/joined; and two words that go together typed with no space
+/// ("jesuis"), from data/next. How many space puts right.
+///
+///     cargo test --release --test bench joined_bench -- --ignored --nocapture
+#[test]
+#[ignore]
+fn joined_bench() {
+    let only = std::env::var("BENCH_LANGS").ok();
+    let langs: Vec<&str> = match &only { Some(l) => l.split(',').collect(), None => LANGS.to_vec() };
+    let e = engine(&langs);
+    let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../data/");
+    println!("\nlang  marks  space   (fixed, of up to 300 each: a joined word typed without its marks; two words that follow each other typed with no space)");
+    for &lang in &langs {
+        let joined: Vec<String> = std::fs::read_to_string(format!("{root}joined/{lang}.txt"))
+            .unwrap_or_default()
+            .lines()
+            .filter(|l| !l.starts_with(['#', '~']))
+            .filter_map(|l| l.split('\t').next())
+            .filter(|w| w.chars().next().is_some_and(char::is_lowercase))
+            .take(300)
+            .map(str::to_string)
+            .collect();
+        let marks = joined
+            .iter()
+            .filter(|w| {
+                let typed: String = w.chars().filter(|c| *c != '-' && *c != '\'').collect();
+                e.suggest(lang.into(), typed).correction.is_some_and(|c| c == **w)
+            })
+            .count();
+        let pairs: Vec<(String, String)> = std::fs::read_to_string(format!("{root}next/{lang}.txt"))
+            .unwrap_or_default()
+            .lines()
+            .filter(|l| !l.starts_with('#'))
+            .filter_map(|l| l.split_once('\t').map(|(a, b)| (a.to_string(), b.split(' ').next().unwrap_or("").to_string())))
+            .filter(|(a, b)| a.chars().all(char::is_alphabetic) && b.chars().all(char::is_alphabetic) && !b.is_empty())
+            .take(300)
+            .collect();
+        let space = pairs.iter().filter(|(a, b)| e.suggest(lang.into(), format!("{a}{b}")).correction.is_some_and(|c| c.to_lowercase() == format!("{a} {b}").to_lowercase())).count();
+        let pct = |n: usize, of: usize| if of == 0 { "    -".to_string() } else { format!("{:5.1}%", 100.0 * n as f32 / of as f32) };
+        println!("{lang:4} {} {}  ({} joined, {} pairs)", pct(marks, joined.len()), pct(space, pairs.len()), joined.len(), pairs.len());
+    }
 }

@@ -167,8 +167,11 @@ class Typist(private val service: KeysService, private val ui: UiState) : Keyboa
 
     /** When the typist last did something here (a key, a pick): selection news soon after is ours. */
     private var actedAt = 0L
+    /** The last key was delete: the text is being taken back, the AI not asked about it yet. */
+    private var deleting = false
     private fun acted(keepReview: Boolean = false) {
         actedAt = SystemClock.uptimeMillis()
+        deleting = false
         ui.remove = null
         if (keepReview) return
         // Typing: the word to review gives way to the translation strip.
@@ -275,11 +278,11 @@ class Typist(private val service: KeysService, private val ui: UiState) : Keyboa
     /** The word to review: its card. */
     fun reviewOpen() = ui.review?.let { strip.openWord(it.lang, it.word) }
     /** Known (everywhere), then the next word. */
-    fun reviewKnown() = ui.review?.let { f -> ui.review = null; uk.ccez.keys.learn.Review.known(service, f.lang, f.word); buzz(HapticFeedbackConstants.CONFIRM); review(f.lang to f.word) }
+    fun reviewKnown() = ui.review?.let { f -> ui.review = null; ui.card = null; uk.ccez.keys.learn.Review.known(service, f.lang, f.word); buzz(HapticFeedbackConstants.CONFIRM); review(f.lang to f.word) }
     /** Easy, medium or hard, then the next word. (The word goes at once: a second tap can't count twice.) */
-    fun reviewGrade(g: uk.ccez.keys.core.Grade) = ui.review?.let { f -> ui.review = null; uk.ccez.keys.learn.Review.grade(service, f.lang, f.word, g); buzz(HapticFeedbackConstants.CONFIRM); review(f.lang to f.word) }
+    fun reviewGrade(g: uk.ccez.keys.core.Grade) = ui.review?.let { f -> ui.review = null; ui.card = null; uk.ccez.keys.learn.Review.grade(service, f.lang, f.word, g); buzz(HapticFeedbackConstants.CONFIRM); review(f.lang to f.word) }
     /** Another word (a swipe). */
-    fun reviewNext() = ui.review?.let { f -> ui.review = null; review(f.lang to f.word) }
+    fun reviewNext() = ui.review?.let { f -> ui.review = null; ui.card = null; review(f.lang to f.word) }
 
     /** After a recovered error: the word as typed so far, and a clean slate. */
     fun recover() {
@@ -431,6 +434,7 @@ class Typist(private val service: KeysService, private val ui: UiState) : Keyboa
 
     override fun onRepeat(key: Key, heldMs: Long) {
         acted(keepReview = deletingNothing())
+        deleting = true
         deleteWord()
         buzz(HapticFeedbackConstants.CLOCK_TICK)
     }
@@ -470,6 +474,7 @@ class Typist(private val service: KeysService, private val ui: UiState) : Keyboa
 
     private fun handleKey(key: Key) {
         acted(keepReview = key.kind == KeyKind.BACKSPACE && deletingNothing())
+        deleting = key.kind == KeyKind.BACKSPACE
         ui.tools = false
         swiped = null
         if (key.kind != KeyKind.BACKSPACE) romajiSwitch = null
@@ -1134,14 +1139,21 @@ class Typist(private val service: KeysService, private val ui: UiState) : Keyboa
         if (converting() && (conv.isNotEmpty() || romaji.isNotEmpty())) {
             // The strip too, while Japanese or Chinese is still being converted.
             val typed = if (password) "" else sentence()
-            strip.update(typed, lang, allowed = stripHere(typed), polite = polite(), ai = aiField)
+            // Kana or pinyin not yet converted: the AI waits for the words.
+            strip.update(typed, lang, allowed = stripHere(typed), polite = polite(), ai = aiField, settled = false)
             showConv()
             return
         }
         val sentence = if (password) "" else sentence()
         val plain = stripHere(sentence)
-        strip.update(sentence, lang, allowed = plain, polite = polite(), ai = aiField)
-        tips.update(sentence, lang, allowed = plain && aiField, ended = sentence.trimEnd().lastOrNull()?.let { it in ".!?。！？" } == true)
+        // When the AI may be asked (owner, 2026-12-10: "too many DeepSeek requests"):
+        // not while text is being deleted, nor over a last word still being typed
+        // that isn't one yet ("caf" of café); a last word with no space after it
+        // only after a longer pause ("rest" may become "restaurant").
+        val midWord = ic?.getTextBeforeCursor(1, 0)?.lastOrNull()?.let(::isWordChar) == true
+        val settled = !deleting && (!midWord || prevWord(0).let { w -> w.isEmpty() || engine.knowsWord(lang, w) })
+        strip.update(sentence, lang, allowed = plain, polite = polite(), ai = aiField, settled = settled, midWord = midWord)
+        tips.update(sentence, lang, allowed = plain && aiField, ended = sentence.trimEnd().lastOrNull()?.let { it in ".!?。！？" } == true, settled = settled, midWord = midWord)
         if (password) { ui.bar = Bar.Buttons; return }
         updateWords()
         ui.face = if (ui.chatApp && app.flag("buttons.face")) uk.ccez.keys.learn.Kaomoji.suggest(service, sentence, uk.ccez.keys.ui.Faces.recent(service)) else null
@@ -1377,11 +1389,22 @@ class Typist(private val service: KeysService, private val ui: UiState) : Keyboa
      * no-learning field; a password field has no strip, checked here too.
      */
     fun copyWord(word: String) {
-        if (password || noLearn || word.isBlank() || !app.flag("learning.copy_click")) return
-        val cm = service.getSystemService(android.content.ClipboardManager::class.java) ?: return
-        runCatching { cm.setPrimaryClip(android.content.ClipData.newPlainText("word", word)) }.onFailure { return }
+        if (!app.flag("learning.copy_click")) return
+        copyText(word, buzz = false)
+    }
+
+    /**
+     * A word copied on purpose (the card's copy button, a word to review
+     * held): whatever `learning.copy_click` says. True when it was.
+     */
+    fun copyText(word: String, buzz: Boolean = true): Boolean {
+        if (password || noLearn || word.isBlank()) return false
+        val cm = service.getSystemService(android.content.ClipboardManager::class.java) ?: return false
+        runCatching { cm.setPrimaryClip(android.content.ClipData.newPlainText("word", word)) }.onFailure { return false }
         // Android 13 and later show the copy themselves.
         if (Build.VERSION.SDK_INT < 33) android.widget.Toast.makeText(service, "Copied", android.widget.Toast.LENGTH_SHORT).show()
+        if (buzz) buzz(HapticFeedbackConstants.CONFIRM)
+        return true
     }
 
 

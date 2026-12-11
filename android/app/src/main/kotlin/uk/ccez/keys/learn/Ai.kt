@@ -127,6 +127,11 @@ data class Tip(val sentence: String, val lang: String, val fix: Fix)
  * Corrections while a learning language is typed: when the typist pauses
  * or ends a sentence, the AI checks it (once per sentence) and a violet note
  * shows the fix the way ccez-llm does. Typing on folds it away.
+ *
+ * Asked once per wording (an end mark or a space added isn't a new one),
+ * never while the same is already being asked, and never over a last word
+ * still being typed that isn't one yet (owner, 2026-12-10: "too many
+ * DeepSeek requests").
  */
 class Tips(private val ui: UiState) {
     private val app = App.instance
@@ -134,25 +139,48 @@ class Tips(private val ui: UiState) {
     private val seen = object : LinkedHashMap<String, Fix?>(32, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Fix?>?) = size > 64
     }
+    private val asking: MutableSet<String> = java.util.Collections.synchronizedSet(HashSet())
+    /** The sentence typed now: an answer for another one isn't shown. */
+    @Volatile private var current = ""
 
-    fun update(sentence: String, lang: String, allowed: Boolean, ended: Boolean) {
+    fun update(sentence: String, lang: String, allowed: Boolean, ended: Boolean, settled: Boolean = true, midWord: Boolean = false) {
         job?.cancel()
+        current = sentence
         val tip = ui.tip
         if (tip != null && tip.sentence != sentence) ui.tip = null
         val e = app.engine
         val learning = lang != app.text("languages.default") && lang in app.strings("languages.learning")
         if (!allowed || !learning || !app.flag("ai.tips") || sentence.split(' ').count { it.isNotBlank() } < 3) return
         val key = Secrets.get(app) ?: return
-        synchronized(seen) { if (seen.containsKey(sentence)) { seen[sentence]?.let { ui.tip = Tip(sentence, lang, it) }; return } }
+        val asked = wording(lang, sentence)
+        synchronized(seen) { if (seen.containsKey(asked)) { seen[asked]?.let { ui.tip = Tip(sentence, lang, withEnd(it, sentence)) }; return } }
+        if (!settled || asked in asking) return
         job = app.scope.launch {
-            delay(if (ended) 300 else 1500)
-            val fix = runCatching { uk.ccez.keys.Stats.ai.incrementAndGet(); e.correct(lang, sentence, key) }
-                .onFailure { app.log("warn", "correction-failed", "error" to it.message) }
-                .getOrElse { return@launch }
-            synchronized(seen) { seen[sentence] = fix }
-            if (fix != null) withContext(Dispatchers.Main) { ui.tip = Tip(sentence, lang, fix) }
+            delay(if (ended) 300 else if (midWord) LONG_PAUSE else 1500)
+            if (!asking.add(asked)) return@launch
+            // Sent: kept whatever typing does next (it can't be called back).
+            withContext(kotlinx.coroutines.NonCancellable) {
+                val fix = runCatching { uk.ccez.keys.Stats.ai.incrementAndGet(); e.correct(lang, sentence, key) }
+                    .onFailure { app.log("warn", "correction-failed", "error" to it.message) }
+                asking.remove(asked)
+                val f = fix.getOrElse { return@withContext }
+                synchronized(seen) { seen[asked] = f }
+                if (f != null) withContext(Dispatchers.Main) { if (current == sentence) ui.tip = Tip(sentence, lang, f) }
+            }
         }
     }
+
+    /** What's asked about: the sentence without its end marks and spaces ("Je suis là." is "Je suis là"). */
+    private fun wording(lang: String, sentence: String) = lang + "|" + bareEnd(sentence)
+}
+
+private fun bareEnd(t: String) = t.trim().trimEnd { it.isWhitespace() || it in ".!?…。！？" }
+
+/** A fix found before the sentence got its end mark, given the mark ("Je suis la" fixed, then "."). */
+internal fun withEnd(fix: Fix, sentence: String): Fix {
+    val tail = sentence.trim().removePrefix(bareEnd(sentence))
+    if (tail.isEmpty() || fix.text.trimEnd().endsWith(tail.trim())) return fix
+    return fix.copy(text = fix.text.trimEnd() + tail, parts = fix.parts + uk.ccez.keys.core.FixPart(uk.ccez.keys.core.FixKind.SAME, tail))
 }
 
 /**

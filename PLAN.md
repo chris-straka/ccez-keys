@@ -1,3 +1,42 @@
+# Owner notes, 2026-12-10 (from ccez-keeps): done
+
+- "No auto correct in other languages for ccez keys." (Français,
+  "Donnezmoi" got nothing.) Done. Every list lacked the words written with
+  a hyphen (wordfreq splits them): no donnez-moi, peut-être, après-midi,
+  что-то, anak-anak in any language. `keys-joined` now counts them from
+  Tatoeba into `data/joined/<lang>.txt` (calibrated to the lists' ranks),
+  with the pieces each language joins to any word ("-moi", "l'", "dell'",
+  "-нибудь"; not one it also writes unmarked, like Russian "по"). Two words
+  typed as one are put right: donnezmoi → donnez-moi, dellacqua →
+  dell'acqua, chamase → chama-se; a left-out space comes back where the
+  second word is known to follow the first (jesuis → je suis), never in
+  German, Dutch, the Nordic languages, Hungarian or Turkish; otherwise the
+  two words are only offered (quilfait: "qu'il fait" first in the bar).
+  `joined_bench`: with the marks left out, 0% fixed before, 75-98% now
+  (fr 79%); with the space left out, 0% before, about 70% now. The typo
+  benchmark barely moves (within 1 point; Ukrainian half-typed words 2
+  points lower, joined words now among the completions); real words the lists lack
+  (800 a language from Tatoeba) are split 0-2 times in 800.
+- "No way to copy the words, and you can move onto the next word while
+  still showing the old one." Done. The card has a copy button (a tick a
+  moment after); hold the word to review to copy it; a strip word is
+  still copied on tap. A card closes once its word leaves (a grade brings
+  the next word to review, the line changes); one still loading doesn't
+  open over a word gone. Checked on the emulator: "le faucon"'s card,
+  copied, then a grade: "le marteau" with no card left over.
+- "I think my keyboard might be sending too many DeepSeek requests."
+  Measured on the emulator against a stand-in for DeepSeek (same delay),
+  six messages typed with pauses, French and English: 27 requests before,
+  13 after (strip wordings 18 → 8, corrections 9 → 5). What went: a rare
+  word's line asked once per language (5 requests, now 1 for all), asks
+  over a last word still being typed ("dem", "restau", "din"), asks while
+  deleting, and a request asked again while the same was on its way (a
+  redraw, a cursor move) or for the same sentence with a full stop added.
+  A last word with no space after it waits 2.5 s instead of 1.2-1.5 s. A
+  request sent is never thrown away now: its answer is kept for when the
+  sentence comes back. Corrections, the strip's wordings, card glosses and
+  Ask all stay.
+
 # Owner note, 2026-12-01 (from ccez-keeps): emoji
 
 "Not enough emojis on keyboard like no thumbs up. Idk what that plus

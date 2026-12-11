@@ -1,0 +1,3 @@
+# ccez-keys no joined words: built by keys-joined from 18899 Tatoeba sentences (tatoeba.org, CC BY 2.0 FR).
+e-post	5055
+tur-retur	5055

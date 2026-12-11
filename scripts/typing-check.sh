@@ -54,6 +54,9 @@ check en "so i dont " "So I don't " "i and dont"
 keys set typing.numbers true >/dev/null
 check fr "pi 3.14" "Pi 3.14" "a full stop between digits takes no space"
 keys set typing.numbers false >/dev/null
+# Two words typed as one (owner, 2026-12-10: "Donnezmoi" got nothing).
+check fr "donnezmoi " "Donnez-moi " "a hyphen put back"
+check fr "jesuis " "Je suis " "a space put back"
 # One clearly French word switches to French.
 check en "chez " "Chez " "chez typed on English"
 now=$(keys status | python3 -c 'import json,sys; print(json.load(sys.stdin)["current"])')

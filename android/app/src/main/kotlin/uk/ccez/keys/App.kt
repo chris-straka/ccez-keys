@@ -75,7 +75,9 @@ class App : Application() {
             return
         }
         val extra = runCatching { assets.open("words/$lang-extra.txt").bufferedReader().readText() }.getOrDefault("")
-        val n = engine.loadWords(lang, text + "\n" + extra)
+        // Words written with a hyphen or an apostrophe (donnez-moi), and how the language joins words.
+        val joined = runCatching { assets.open("joined/$lang.txt").bufferedReader().readText() }.getOrDefault("")
+        val n = engine.loadWords(lang, text + "\n" + extra + "\n" + joined)
         // The words likely next (from Tatoeba), where there are some.
         runCatching { assets.open("next/$lang.txt").bufferedReader().readText() }.getOrNull()?.let { engine.loadNext(lang, it) }
         log("info", "words", "lang" to lang, "count" to n.toLong(), "ms" to (System.nanoTime() - started) / 1_000_000)

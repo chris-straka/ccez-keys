@@ -45,11 +45,48 @@ pub struct Lang {
     /// Words always put right, whatever the other languages say (lower case →
     /// right): "im" → I'm in English, though "im" is German.
     pub fixes: HashMap<String, String>,
+    /// How two words typed as one are written ("donnezmoi" → donnez-moi).
+    pub joins: Joins,
+}
+
+/// How the language writes two words that go together, for two typed as
+/// one: the pieces it joins to any word with a hyphen or an apostrophe
+/// (data/joined/<lang>.txt's `~` lines, counted from Tatoeba: French "-moi"
+/// and "l'", Italian "dell'", Russian "-то"), a word said twice
+/// (Indonesian "anak-anak"), and a space left out ("jesuis" → je suis).
+#[derive(Default)]
+pub struct Joins {
+    /// Folded ("-moi", "-la") → as written ("-moi", "-là"; the first listed wins).
+    pub after: HashMap<String, String>,
+    /// Folded ("l'", "dell'") → as written.
+    pub before: HashMap<String, String>,
+    pub twice: bool,
+    /// A left-out space is put back. Not where words are written together
+    /// (German, Dutch, the Nordic languages, Hungarian, Turkish), nor in
+    /// scripts without spaces.
+    pub space: bool,
+}
+
+impl Joins {
+    /// `~` lines of a word list; `lang` for whether a space may be put back.
+    pub fn parse(lang: &str, text: &str) -> Self {
+        let mut j = Joins { space: !matches!(lang, "de" | "nl" | "sv" | "no" | "da" | "fi" | "hu" | "tr" | "ja" | "zh" | "th" | "ko" | "ar" | "fa" | "he" | "hy" | "hi"), ..Default::default() };
+        for l in text.lines().filter_map(|l| l.trim().strip_prefix('~')) {
+            if l == "x-x" {
+                j.twice = true;
+            } else if l.starts_with(['-', '\'']) {
+                j.after.entry(fold(l)).or_insert_with(|| l.to_string());
+            } else if l.ends_with(['-', '\'']) {
+                j.before.entry(fold(l)).or_insert_with(|| l.to_string());
+            }
+        }
+        j
+    }
 }
 
 impl Lang {
     pub fn new(lex: Lexicon, user: UserWords) -> Self {
-        let mut lang = Lang { lex, user, next: HashMap::new(), fixes: HashMap::new() };
+        let mut lang = Lang { lex, user, next: HashMap::new(), fixes: HashMap::new(), joins: Joins::default() };
         let trusted: Vec<(String, u32)> = lang.user.words.iter().chain(&lang.user.used).filter(|(_, n)| **n >= ACCEPT).map(|(w, n)| (w.clone(), *n)).collect();
         for (w, n) in trusted {
             lang.lex.insert(&w, user_logf(n));
@@ -239,6 +276,9 @@ pub fn suggest_in(lang: &Lang, others: &[&Lang], typed: &str, ctx: &Context, key
     // A fix taken back (backspace after it) teaches the word as typed: trusted from then on.
     let taught = lang.user.words.get(typed).or_else(|| lang.user.used.get(typed)).is_some_and(|n| *n >= ACCEPT);
     let fix = lang.fixes.get(&typed.to_lowercase()).filter(|_| !taught).map(|f| with_case(typed, f));
+    // Two words typed as one ("Donnezmoi", "jesuis"), when it's no word anywhere.
+    let joined = if own.is_none() && !typed_known && n >= 3 { join(lang, typed, keys) } else { None };
+    let best = scored.first().map(|c| c.score);
     let mut words: Vec<String> = fix.iter().cloned().collect();
     for (_, word) in &ranked {
         if words.len() == 4 {
@@ -249,15 +289,148 @@ pub fn suggest_in(lang: &Lang, others: &[&Lang], typed: &str, ctx: &Context, key
             words.push(w);
         }
     }
+    // Offered when about as likely as the best single word, or there's none.
+    if let Some(j) = &joined
+        && best.is_none_or(|b| j.score > b - JOIN_MARGIN)
+        && !words.iter().any(|x| x.to_lowercase() == j.word.to_lowercase())
+    {
+        // First when likelier than the best single word, else after it.
+        let at = usize::from(fix.is_some()) + usize::from(best.is_some_and(|b| j.score <= b));
+        words.insert(at.min(words.len()), j.word.clone());
+        words.truncate(4);
+    }
     // A word taught by taking a fix back is left as typed, by the fix table and autocorrect alike.
     let correction = if !autocorrect || leave_alone(typed) || taught {
         None
     } else if let Some(f) = fix {
         Some(f).filter(|f| f != typed)
     } else {
-        correct(typed, n, own, other, &scored)
+        // A word written with a hyphen or an apostrophe is put in for one typed
+        // without only when the marks are all that differ ("donnezmoi", "jai"):
+        // "épervier" stays, though "l'épervier" is one letter away.
+        let marks = |w: &str| w.contains(['-', '\'', '’']);
+        let bare = |w: &str| fold(w).replace(['-', '\''], "");
+        let fixable: Vec<Scored> = if marks(typed) {
+            scored.clone()
+        } else {
+            let t = fold(typed);
+            scored.iter().filter(|c| !marks(c.word) || bare(c.word) == t).cloned().collect()
+        };
+        let single = correct(typed, n, own, other, &fixable);
+        let mid_word = scored.first().is_some_and(|c| c.completion && c.word.chars().count() >= n + 2);
+        match &joined {
+            // Over a fix to one word only when far likelier ("jesuis": je suis, not Jésus).
+            Some(j) if j.sure && !mid_word && (single.is_none() || best.is_some_and(|b| j.score >= b + JOIN_MARGIN)) => Some(j.word.clone()),
+            // Two words far likelier, though not sure enough to put in: left as typed
+            // ("quilfait" isn't "quittait"), the two words first in the bar.
+            Some(j) if best.is_some_and(|b| j.score >= b + JOIN_MARGIN) => None,
+            _ => single,
+        }
     };
     Suggestions { words, correction, typed_known }
+}
+
+/// Two words typed as one, as the language writes them.
+struct Joined {
+    /// In the typed word's capitals.
+    word: String,
+    /// As `Scored::score`: how common both are, less the join's cost.
+    score: f32,
+    /// Common enough to put in on space, not only to offer.
+    sure: bool,
+}
+
+/// A space left out costs this much (an edit is 1.0); a hyphen or an
+/// apostrophe [MARK]'s 0.3, plus [PIECE] for the piece itself.
+const SPACE_COST: f32 = 0.5;
+const JOIN_COST: f32 = 0.3;
+const PIECE: f32 = 1.5;
+/// How much likelier two words must be than the one-word fix to replace it.
+const JOIN_MARGIN: f32 = 1.0;
+
+/// A piece of the typed word as the lists write it (accents, capitals, a
+/// left-out apostrophe: "quil" is qu'il), with how common: the commonest
+/// spelling of it, less what a left-out mark costs.
+fn spelled(lang: &Lang, piece: &str, keys: &Neighbours) -> Option<(String, f32)> {
+    let by = |a: &(String, f32), b: &(String, f32)| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal);
+    let exact = lang.lex.same_folded(piece).filter(|e| !lang.removed(&e.word)).map(|e| (e.word.to_string(), e.logf)).max_by(by);
+    if piece.chars().count() < 3 {
+        return exact;
+    }
+    // A rare word as typed loses to a common one with its mark ("quil": qu'il).
+    let marked = lang.lex
+        .search(piece, JOIN_COST, 0, keys)
+        .into_iter()
+        .filter(|c| c.cost > 0.0)
+        .map(|c| (&lang.lex.entries[c.id as usize], c.cost))
+        .filter(|(e, _)| !lang.removed(&e.word))
+        .map(|(e, cost)| (e.word.to_string(), e.logf - EDIT_WEIGHT * cost))
+        .max_by(by);
+    exact.into_iter().chain(marked).max_by(by)
+}
+
+/// The likeliest way to read `typed` (letters only) as two words: a word
+/// and a piece the language joins to any word ("donnez" + "-moi", "l'" +
+/// "ami"), a word twice ("anak-anak"), or two words with a space between
+/// ("je suis").
+fn join(lang: &Lang, typed: &str, keys: &Neighbours) -> Option<Joined> {
+    let j = &lang.joins;
+    if !typed.chars().all(char::is_alphabetic) || (j.after.is_empty() && j.before.is_empty() && !j.twice && !j.space) {
+        return None;
+    }
+    let common = -(10_000f32).ln();
+    let listed = -(30_000f32).ln();
+    let very_common = -(3_000f32).ln();
+    // A one-letter word on its own only when it's among the commonest ("à", "a", "y").
+    let short_ok = |piece: &str, logf: f32| piece.chars().count() >= 2 || logf > -(100f32).ln();
+    let mut best: Option<Joined> = None;
+    let mut keep = |word: String, score: f32, sure: bool| {
+        if best.as_ref().is_none_or(|b| score > b.score) {
+            best = Some(Joined { word: with_case(typed, &word), score, sure });
+        }
+    };
+    for (i, _) in typed.char_indices().skip(1) {
+        let (a, b) = typed.split_at(i);
+        let (fa, fb) = (fold(a), fold(b));
+        let wa = spelled(lang, a, keys);
+        let wb = spelled(lang, b, keys);
+        for mark in ['-', '\''] {
+            if let Some((w, la)) = &wa
+                && *la > listed
+                && let Some(piece) = j.after.get(&format!("{mark}{fb}"))
+            {
+                keep(format!("{w}{piece}"), la - EDIT_WEIGHT * JOIN_COST - PIECE, *la > common);
+            }
+            // An apostrophe drops a vowel before one ("dell'acqua", "l'homme"): never
+            // before a consonant ("dallle" is dalle typed badly, not dall'le).
+            let elides = mark == '-' || fb.starts_with(['a', 'e', 'i', 'o', 'u', 'y', 'h']) || !fb.starts_with(|c: char| c.is_ascii_alphabetic());
+            if elides
+                && let Some((w, lb)) = &wb
+                && *lb > listed
+                && let Some(piece) = j.before.get(&format!("{fa}{mark}"))
+            {
+                keep(format!("{piece}{w}"), lb - EDIT_WEIGHT * JOIN_COST - PIECE, *lb > common);
+            }
+        }
+        if let (Some((x, la)), Some((y, lb))) = (&wa, &wb) {
+            if j.twice && fa == fb && *la > listed {
+                keep(format!("{x}-{x}"), la - EDIT_WEIGHT * JOIN_COST - PIECE, *la > common);
+            }
+            if j.space && *la > listed && *lb > listed && short_ok(a, *la) && short_ok(b, *lb) {
+                // Put in on space only when the second is known to follow the first
+                // (Tatoeba's or the owner's): "le vais" from "levais" is not.
+                let follows = {
+                    let key = fold(x);
+                    let lower = y.to_lowercase();
+                    lang.next.get(&key).is_some_and(|n| n.iter().any(|w| w.to_lowercase() == lower))
+                        || lang.user.next.get(&key).is_some_and(|n| n.keys().any(|w| w.to_lowercase() == lower))
+                };
+                let sure = follows && *la > very_common && *lb > very_common && typed.chars().count() >= 4;
+                keep(format!("{x} {y}"), la + lb - EDIT_WEIGHT * SPACE_COST, sure);
+            }
+        }
+    }
+    best
 }
 
 /// Words that start like `typed` and end in `after` (the letters after
@@ -299,6 +472,7 @@ pub fn around(lang: &Lang, typed: &str, after: &str, keys: &Neighbours, n: usize
     out
 }
 
+#[derive(Clone)]
 struct Scored<'a> {
     score: f32,
     logf: f32,

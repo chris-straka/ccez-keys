@@ -139,7 +139,11 @@ fun KeyboardUi(ui: UiState, typist: Typist) {
             }
         }
         PopupLayer(ui)
-        ui.card?.let { CardOverlay(it, ui, typist) }
+        ui.card?.let { c ->
+            // The word it's about moved on: the card goes with it, never showing a word gone.
+            if (uk.ccez.keys.learn.cardCurrent(c, ui.strip, ui.review)) CardOverlay(c, ui, typist)
+            else androidx.compose.runtime.LaunchedEffect(c) { if (ui.card === c) ui.card = null }
+        }
         ui.bigPicture?.let { BigPicture(it, ui) }
     }
     }
@@ -1197,6 +1201,7 @@ private fun Licences(back: () -> Unit) {
         Triple("ccez-keys", "The keyboard", "MIT"),
         Triple("wordfreq", "Word lists · Robyn Speer", "CC BY-SA 4.0"),
         Triple("Wiktionary", "German capitals · via kaikki.org", "CC BY-SA 4.0"),
+        Triple("Tatoeba", "Next words, joined words · tatoeba.org", "CC BY 2.0 FR"),
         Triple("UniFFI", "Rust ↔ Kotlin · Mozilla", "MPL 2.0"),
         Triple("JNA", "Native calls", "Apache 2.0"),
         Triple("Jetpack Compose", "Panels · Google", "Apache 2.0"),
