@@ -36,6 +36,8 @@ unsafe extern "C" {
 struct Tap {
     port: Ref,
     try_swap: Box<dyn Fn() -> bool + Send>,
+    /// Wake an idle field reader without forwarding the key.
+    activity: Box<dyn Fn() + Send>,
     /// ⇧⌘3, 4, 5 or 6 pressed (a screenshot coming); the key goes on.
     shot: Box<dyn Fn() + Send>,
     /// Two bare ⌘ taps toggle, one tap with Shift cycles.
@@ -133,6 +135,7 @@ extern "C" fn callback(_proxy: Ref, kind: u32, event: Ref, info: *mut c_void) ->
     }
     if kind == 10 {
         tap.taps.borrow_mut().key();
+        (tap.activity)();
     }
     if kind == 10 && is_screenshot_key(unsafe { CGEventGetIntegerValueField(event, 9) }, unsafe { CGEventGetFlags(event) }) {
         (tap.shot)();
@@ -195,12 +198,18 @@ pub fn scroll_tap(on: impl Fn() -> bool + 'static, step: impl Fn(f64, bool) + 's
 /// through it: on the main one it waited on the app's Accessibility reads):
 /// `try_swap` returns true only when it accepts the shortcut; `shot` runs before a screenshot key goes on; `summon` on a
 /// double ⌘ or Shift then ⌘. All run on the tap's thread.
-pub fn start(try_swap: impl Fn() -> bool + Send + 'static, shot: impl Fn() + Send + 'static, summon: impl Fn(bool) + Send + 'static) -> bool {
+pub fn start(
+    try_swap: impl Fn() -> bool + Send + 'static,
+    shot: impl Fn() + Send + 'static,
+    summon: impl Fn(bool) + Send + 'static,
+    activity: impl Fn() + Send + 'static,
+) -> bool {
     let (tx, rx) = mpsc::channel();
     let spawned = std::thread::Builder::new().name("chat-swap tap".into()).spawn(move || {
         let tap = Box::leak(Box::new(Tap {
             port: std::ptr::null(),
             try_swap: Box::new(try_swap),
+            activity: Box::new(activity),
             shot: Box::new(shot),
             summon: Box::new(summon),
             taps: Default::default(),

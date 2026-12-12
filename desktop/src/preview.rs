@@ -15,10 +15,19 @@ use crate::worker::{Ask, Shown};
 
 /// The words of a line still being translated ("…" held in its place).
 pub const PENDING: &str = "\u{1}pending";
-/// The pause in typing that asks for a translation.
-const PAUSE: Duration = Duration::from_millis(200);
-/// Wait for a deliberate pause before searching the full language list.
-const SEARCH_PAUSE: Duration = Duration::from_millis(650);
+
+/// Leave room for the next word mid-thought. At a sentence end, allow
+/// a short pause for more punctuation or the start of the next sentence.
+fn preview_pause(sentence: &str, selected: bool, shown: usize) -> Duration {
+    if selected {
+        // Keep the existing delay while the user adjusts a selection.
+        Duration::from_millis(if shown == 1 { 650 } else { 200 })
+    } else if sentence.trim_end().ends_with(['.', '!', '?', '。', '！', '？']) {
+        Duration::from_millis(120)
+    } else {
+        Duration::from_millis(900)
+    }
+}
 
 /// What the system reports this tick.
 pub struct Inputs<'a> {
@@ -257,8 +266,7 @@ impl Preview {
             self.place = Place { caret: field.caret, frame: field.frame };
         }
         // Translated once typing pauses a moment, not for every letter.
-        let pause = if i.shown == 1 { SEARCH_PAUSE } else { PAUSE };
-        if !self.asked && (self.immediate || i.now.duration_since(self.changed) >= pause) {
+        if !self.asked && (self.immediate || i.now.duration_since(self.changed) >= preview_pause(&sentence, !picked.is_empty(), i.shown)) {
             self.asked = true;
             self.complete = false;
             self.drop_answers();
@@ -400,12 +408,54 @@ mod tests {
     }
 
     #[test]
-    fn single_language_search_waits_for_a_pause_after_edits() {
-        let mut r = Run::new();
-        for (ms, text, ask) in [(0, "Où", false), (400, "Où", false), (500, "Où est", false), (1000, "Où est", false), (1150, "Où est", true)] {
-            let i = Inputs { now: r.t0 + Duration::from_millis(ms), off: false, field: field(text), held: false, shown: 1, langs: &r.langs };
-            assert_eq!(r.p.tick(i, None, &render).ask.is_some(), ask);
+    fn unfinished_text_waits_for_quiet_after_the_last_edit() {
+        for shown in [1, 3, 0] {
+            let mut r = Run::new();
+            for (ms, text, ask) in [(0, "Où", false), (700, "Où", false), (750, "Où est", false), (1649, "Où est", false), (1650, "Où est", true)] {
+                let i = Inputs { now: r.t0 + Duration::from_millis(ms), off: false, field: field(text), held: false, shown, langs: &r.langs };
+                assert_eq!(r.p.tick(i, None, &render).ask.is_some(), ask);
+            }
         }
+    }
+
+    #[test]
+    fn a_sentence_end_shortens_the_wait_even_with_trailing_spaces() {
+        for text in ["On y va.", "Attends !", "Ça va ?", "Vraiment ?!", "行きます。", "待って！", "真的吗？"] {
+            let mut r = Run::new();
+            let spaced = format!("{text} ");
+            for (ms, before, ask) in [(0, text, false), (119, spaced.as_str(), false), (120, &spaced, true), (130, &spaced, false)] {
+                let i = Inputs { now: r.t0 + Duration::from_millis(ms), off: false, field: field(before), held: false, shown: 1, langs: &r.langs };
+                assert_eq!(r.p.tick(i, None, &render).ask.map(|a| a.text).as_deref(), ask.then_some(text));
+            }
+        }
+    }
+
+    #[test]
+    fn punctuation_in_a_selection_keeps_the_selection_delay() {
+        for (shown, delay) in [(1, 650), (3, 200)] {
+            let mut r = Run::new();
+            for (ms, ask) in [(0, false), (delay - 1, false), (delay, true)] {
+                let field = Some(Field { selected: "Ça va ?".into(), ..Default::default() });
+                let i = Inputs { now: r.t0 + Duration::from_millis(ms), off: false, field, held: false, shown, langs: &r.langs };
+                assert_eq!(r.p.tick(i, None, &render).ask.is_some(), ask);
+            }
+        }
+    }
+
+    #[test]
+    fn continuing_after_punctuation_cancels_the_short_wait_and_stale_reply() {
+        let mut r = Run::new();
+        assert!(r.tick(0, "Ça va", None).ask.is_none());
+        assert!(r.tick(40, "Ça va ?", None).ask.is_none());
+        assert!(r.tick(140, "Ça va ? Je", None).ask.is_none());
+        assert!(r.tick(300, "Ça va ? Je", None).ask.is_none());
+        assert!(r.tick(400, "Ça va ? Je pars.", None).ask.is_none());
+        let first = r.tick(520, "Ça va ? Je pars.", None).ask.unwrap();
+        assert_eq!(first.text, "Je pars.");
+        let edit = r.tick(540, "Ça va ? Je pars", Some(answer(first.seq, "Ich gehe.", &[])));
+        assert!(!edit.show && edit.ask.is_none());
+        assert!(r.tick(1000, "Ça va ? Je pars", None).ask.is_none());
+        assert_eq!(r.tick(1440, "Ça va ? Je pars", None).ask.unwrap().text, "Je pars");
     }
 
     #[test]
@@ -419,9 +469,9 @@ mod tests {
         assert!(!r.p.loading());
         assert!(!r.tick(30, "Hola a todos", None).show);
         assert!(!r.p.loading());
-        let next = r.tick(300, "Hola a todos", None).ask.unwrap();
+        let next = r.tick(930, "Hola a todos", None).ask.unwrap();
         assert!(!next.explicit);
-        assert!(r.tick(400, "Hola a todos", Some(answer(next.seq, "Bonjour à tous", &[]))).show);
+        assert!(r.tick(960, "Hola a todos", Some(answer(next.seq, "Bonjour à tous", &[]))).show);
     }
 
     #[test]
@@ -482,10 +532,10 @@ mod tests {
         let next = r.tick(90, "Hallo", None).ask.unwrap();
         assert!(next.explicit && next.langs[0] == "fr");
         r.tick(100, "Guten Tag", None);
-        let auto = r.tick(350, "Guten Tag", None).ask.unwrap();
-        assert!(r.tick(400, "Guten Tag", Some(answer(auto.seq, "Bonjour", &[]))).show);
+        let auto = r.tick(1000, "Guten Tag", None).ask.unwrap();
+        assert!(r.tick(1050, "Guten Tag", Some(answer(auto.seq, "Bonjour", &[]))).show);
         r.p.cycle(&r.langs);
-        let second = r.tick(410, "Guten Tag", None).ask.unwrap();
+        let second = r.tick(1060, "Guten Tag", None).ask.unwrap();
         assert!(second.explicit && second.langs[0] == "de");
     }
 
@@ -521,36 +571,37 @@ mod tests {
     fn asks_once_typing_pauses_and_shows_only_when_all_are_in() {
         let mut r = Run::new();
         assert!(r.tick(0, "Je", None).ask.is_none());
-        let o = r.tick(250, "Je", None);
+        let o = r.tick(950, "Je", None);
         let ask = o.ask.expect("asked after a pause");
         assert_eq!(ask.text, "Je");
         // One language in, one to come: not yet.
-        assert!(!r.tick(400, "Je", Some(answer(ask.seq, "I", &["de"]))).show);
+        assert!(!r.tick(1100, "Je", Some(answer(ask.seq, "I", &["de"]))).show);
         // Every line in once typing has paused: it shows at once.
-        assert!(r.tick(450, "Je", Some(answer(ask.seq, "I", &[]))).show);
+        assert!(r.tick(1150, "Je", Some(answer(ask.seq, "I", &[]))).show);
     }
 
     #[test]
     fn a_pending_translation_hides_the_previous_line() {
         let mut r = Run::new();
         r.tick(0, "Je", None);
-        let ask = r.tick(250, "Je", None).ask.unwrap();
+        let ask = r.tick(950, "Je", None).ask.unwrap();
         // The line in hand was for "Je".
-        r.tick(300, "Je", Some(answer(ask.seq, "I", &[])));
-        assert!(!r.tick(350, "Je v", None).show);
-        assert!(!r.tick(600, "Je v", None).show);
+        r.tick(1000, "Je", Some(answer(ask.seq, "I", &[])));
+        assert!(!r.tick(1050, "Je v", None).show);
+        let pending = r.tick(2000, "Je v", None);
+        assert!(pending.ask.is_some() && !pending.show);
     }
 
     #[test]
     fn hidden_while_typing_and_answers_for_old_words_dropped() {
         let mut r = Run::new();
         r.tick(0, "Hello", None);
-        let ask = r.tick(250, "Hello", None).ask.unwrap();
-        r.tick(300, "Hello", Some(answer(ask.seq, "Bonjour", &[])));
-        assert!(r.tick(800, "Hello", None).show);
+        let ask = r.tick(950, "Hello", None).ask.unwrap();
+        r.tick(1000, "Hello", Some(answer(ask.seq, "Bonjour", &[])));
+        assert!(r.tick(1500, "Hello", None).show);
         // A key: hidden, and the late answer for "Hello" isn't taken for "Hello t".
-        assert!(!r.tick(900, "Hello t", None).show);
-        r.tick(950, "Hello t", Some(answer(ask.seq, "Bonjour", &[])));
+        assert!(!r.tick(1600, "Hello t", None).show);
+        r.tick(1650, "Hello t", Some(answer(ask.seq, "Bonjour", &[])));
         assert_eq!(r.p.line_for, "Hello");
     }
 
@@ -558,36 +609,36 @@ mod tests {
     fn stays_while_the_sentence_is_there() {
         let mut r = Run::new();
         r.tick(0, "Hi", None);
-        let ask = r.tick(250, "Hi", None).ask.unwrap();
-        r.tick(600, "Hi", Some(answer(ask.seq, "Salut", &[])));
-        assert!(r.tick(600 + 7_900, "Hi", None).show);
-        assert!(r.tick(600 + 120_000, "Hi", None).show, "no time limit (owner, 2026-11-12)");
-        assert!(r.hover(600 + 120_500, "Hi").show);
-        assert!(!r.tick(600 + 121_000, "Hi t", None).show, "typing hides it");
+        let ask = r.tick(950, "Hi", None).ask.unwrap();
+        r.tick(1300, "Hi", Some(answer(ask.seq, "Salut", &[])));
+        assert!(r.tick(1300 + 7_900, "Hi", None).show);
+        assert!(r.tick(1300 + 120_000, "Hi", None).show, "no time limit (owner, 2026-11-12)");
+        assert!(r.hover(1300 + 120_500, "Hi").show);
+        assert!(!r.tick(1300 + 121_000, "Hi t", None).show, "typing hides it");
     }
 
     #[test]
     fn a_new_line_or_empty_field_starts_blank() {
         let mut r = Run::new();
         r.tick(0, "Hi", None);
-        let ask = r.tick(250, "Hi", None).ask.unwrap();
-        r.tick(600, "Hi", Some(answer(ask.seq, "Salut", &[])));
-        assert!(r.tick(700, "Hi", None).show);
-        assert!(!r.tick(800, "Hi\n", None).show);
+        let ask = r.tick(950, "Hi", None).ask.unwrap();
+        r.tick(1300, "Hi", Some(answer(ask.seq, "Salut", &[])));
+        assert!(r.tick(1400, "Hi", None).show);
+        assert!(!r.tick(1500, "Hi\n", None).show);
         assert!(r.p.line.is_empty());
-        r.tick(900, "Hi", None);
-        assert!(!r.tick(1000, "", None).show);
+        r.tick(1600, "Hi", None);
+        assert!(!r.tick(1700, "", None).show);
         // Discord's empty box: a zero-width character, which is no text.
-        let z = r.tick(1100, "\u{FEFF}", None);
+        let z = r.tick(1800, "\u{FEFF}", None);
         assert!(!z.show && z.ask.is_none());
-        assert!(r.tick(1500, "\u{200B}", None).ask.is_none(), "nothing asked for it either");
+        assert!(r.tick(2200, "\u{200B}", None).ask.is_none(), "nothing asked for it either");
     }
 
     #[test]
     fn nothing_secret_is_asked_or_shown() {
         let mut r = Run::new();
         r.tick(0, "my key sk-proj-abcdefghijklmnop1234", None);
-        assert!(r.tick(400, "my key sk-proj-abcdefghijklmnop1234", None).ask.is_none());
+        assert!(r.tick(1100, "my key sk-proj-abcdefghijklmnop1234", None).ask.is_none());
         let i = Inputs { now: r.t0, off: false, field: Some(Field { secure: true, before: "hunter2".into(), ..Default::default() }), held: false, shown: 6, langs: &r.langs };
         assert!(r.p.tick(i, None, &render).ask.is_none());
     }
@@ -597,10 +648,10 @@ mod tests {
         let mut r = Run::new();
         r.p.swapped_in("Je vais".into());
         r.tick(0, "Je vais", None);
-        assert!(r.tick(400, "Je vais à", None).ask.is_none());
+        assert!(r.tick(1100, "Je vais à", None).ask.is_none());
         // Something else typed: back to normal.
-        r.tick(500, "Hello", None);
-        assert!(r.tick(800, "Hello", None).ask.is_some());
+        r.tick(1200, "Hello", None);
+        assert!(r.tick(2150, "Hello", None).ask.is_some());
     }
 
     #[test]
@@ -613,7 +664,7 @@ mod tests {
         assert_eq!(r.p.tick(i, None, &render).ask.unwrap().text, "the weather is nice");
         // The cursor placed inside "We went to the beach": up to the cursor.
         r.tick(1000, "Hi. We went to", None);
-        assert_eq!(r.tick(1300, "Hi. We went to", None).ask.unwrap().text, "We went to");
+        assert_eq!(r.tick(1900, "Hi. We went to", None).ask.unwrap().text, "We went to");
     }
 }
 

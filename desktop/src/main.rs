@@ -6,8 +6,8 @@
 //! (docs/mac.md). On the Mac a menu bar app (this file's `app`); on Linux and
 //! Windows the same preview drawn with egui (pc/). On at login.
 //!
-//! Main thread: AppKit, a poll of the focused field (Accessibility) every
-//! 150 ms, the panel. A worker thread translates on the Mac (Apple's
+//! AppKit owns the panel. A background reader polls the focused field
+//! through Accessibility. A worker thread translates on the Mac (Apple's
 //! on-device translator, through a small Swift helper).
 
 #[cfg(target_os = "macos")]
@@ -134,6 +134,8 @@ mod app {
     struct AxWake {
         front_pid: Option<i32>,
         dirty: bool,
+        /// True only during the long wait between idle polls.
+        idle: bool,
         field: Option<crate::model::Field>,
         element: u64,
         dismissed: bool,
@@ -420,7 +422,9 @@ mod app {
                         last_opt = opt;
                         wake_main();
                     }
-                    let _ = cvar.wait_timeout(g, wait).unwrap();
+                    g.idle = !active;
+                    let (mut g, _) = cvar.wait_timeout(g, wait).unwrap();
+                    g.idle = false;
                 }
             })
             .ok();
@@ -997,6 +1001,16 @@ mod app {
                     let action = if shifted { &cycle } else { &flip };
                     action.store(true, Ordering::Release);
                     wake_main();
+                }
+            },
+            {
+                // The first key after a pause might be the final period.
+                // Never block the event tap or read a field on its thread.
+                let signal = app.ax_signal.clone();
+                move || {
+                    if let Ok(g) = signal.0.try_lock() && g.idle {
+                        signal.1.notify_one();
+                    }
                 }
             },
         );

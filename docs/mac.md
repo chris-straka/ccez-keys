@@ -31,10 +31,11 @@ https://claude.ai/artifact/BMPuXSqMHX8s5msaQwv6NV
 - Reads the focused field off the main thread through Accessibility
   (`AXUIElement`: `AXStringForRange` near the cursor with `AXValue` fallback,
   selected range, bounds for the caret; label attributes cached per element),
-  never from a key tap (the tap sees only ⌥⏎, the screenshot keys, ⌘⌘ and ⇧⌘): polls at 150 ms while active (input within 2 s, ⌥ held, or
-  translation in flight), drops to 1.5 s when idle, and stops while asleep,
-  locked, paused or in quiet apps. Mouse-down and mouse-up in another
-  app wake the reader immediately, even during the idle interval.
+  every 150 ms while active (input within 2 s, ⌥ held, or translation in
+  flight). Polling slows to 1.5 s when idle and stops while asleep, locked,
+  paused or in quiet apps. A click or the first keystroke after a pause
+  wakes the idle reader. The shortcut listener sends only a wake signal.
+  The reader still gets the text from the focused field.
 - The native menu in `desktop/mac/KeyboardMenu.m` follows the active macOS
   input source. Carbon Text Input Sources supplies the enabled keyboards,
   switches them and opens Emoji & Symbols. The badge follows external
@@ -105,9 +106,12 @@ want. Pause is not the right word for it." So:
 ## Only after ⌘⌘
 
 Double-tap ⌘ to turn translation on in the current app. The preview
-starts immediately for existing text. With one language selected, after
-an edit it waits for 650 ms of quiet, then checks the languages in learning
-order and shows the first translation with an unfamiliar word. A new edit
+starts immediately for existing text. As you type, translation starts
+after 120 ms of quiet following a period, question mark or exclamation
+point (including 。！？), or 900 ms mid-sentence. A space after the
+punctuation keeps the short wait. Selecting text keeps its usual delay.
+With one language selected, the app checks languages in learning order
+and shows the first translation with an unfamiliar word. A new edit
 hides the old preview and card. Clicking outside the field dismisses
 both immediately, even if the editor keeps its insertion point. Click
 back into the same sentence to restore the last translation and language
