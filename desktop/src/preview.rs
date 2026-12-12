@@ -3,12 +3,8 @@
 //! reports (the field being typed in, the pointer, a held modifier) and the
 //! translations that came back. No system calls here.
 //!
-//! The owner's rules (docs/mac.md): not while typing; once typing stops, when
-//! every language is in, all together (after 0.2 s when they're already in,
-//! else 0.5 s); then 8 s (up to 20 s for a long
-//! sentence), and while the pointer is over it; gone at once on typing again,
-//! leaving the field, a new line or an emptied field. Nothing secret-looking is
-//! ever translated or shown.
+//! Automatic previews wait for a pause. An explicit request starts at once
+//! and belongs to a single draft, even while an answer is still on its way.
 
 use std::time::{Duration, Instant};
 
@@ -50,7 +46,13 @@ pub struct Outputs {
     pub close_card: bool,
 }
 
+enum Request {
+    Waiting(Instant),
+    Draft { before: String, selected: String },
+}
+
 pub struct Preview {
+    request: Option<Request>,
     pub sentence: String,
     pub place: Place,
     /// What's shown, the sentence it translates, and whether every language is in.
@@ -70,6 +72,7 @@ pub struct Preview {
 impl Preview {
     pub fn new(now: Instant) -> Preview {
         Preview {
+            request: None,
             sentence: String::new(),
             place: Place::default(),
             line: Vec::new(),
@@ -84,6 +87,29 @@ impl Preview {
         }
     }
 
+    fn reset(&mut self, now: Instant) {
+        let next = self.seq + 1;
+        *self = Self::new(now);
+        self.seq = next;
+    }
+
+    #[cfg(any(target_os = "macos", test))]
+    pub fn request_once(&mut self, now: Instant) {
+        self.reset(now);
+        self.request = Some(Request::Waiting(now));
+    }
+
+    pub fn requested(&self) -> bool {
+        self.request.is_some()
+    }
+
+    #[cfg(target_os = "macos")]
+    pub fn cancel_request(&mut self, now: Instant) {
+        if self.requested() {
+            self.reset(now);
+        }
+    }
+
     /// Something was clicked on it: it stays a while from now.
     pub fn touch(&mut self, now: Instant) {
         self.appeared = now;
@@ -91,7 +117,7 @@ impl Preview {
 
     /// Whether a translation ask is still pending or lines are held for display.
     pub fn is_waiting(&self) -> bool {
-        (!self.asked && !self.sentence.is_empty()) || !self.complete || !self.line.is_empty()
+        self.requested() || (!self.asked && !self.sentence.is_empty()) || !self.complete || !self.line.is_empty()
     }
 
     /// Asked again on the next tick (a word's status changed: its colour).
@@ -115,13 +141,38 @@ impl Preview {
             // A pending answer may arrive while ⌘⌘ is off. Forget the old
             // request so turning it back on with the same draft asks again.
             if !self.sentence.is_empty() || self.is_waiting() || !self.swapped.is_empty() {
-                let next = self.seq + 1;
-                *self = Self::new(i.now);
-                self.seq = next;
+                self.reset(i.now);
                 out.close_card = true;
             }
             return out;
         }
+        // Accessibility may need a moment to expose the focused field. Once
+        // captured, even a trailing space ends the request. Never translate
+        // the next draft just because an old answer arrived late.
+        if let Some(request) = &self.request {
+            match (request, i.field.as_ref()) {
+                (_, Some(f)) if f.secure => {}
+                (Request::Waiting(since), _) if i.now.duration_since(*since) >= Duration::from_secs(3) => {}
+                (Request::Waiting(_), None) => return out,
+                (Request::Waiting(_), Some(f)) if f.before.is_empty() && f.selected.is_empty() => {
+                    self.place = Place { frame: f.frame, caret: f.caret };
+                    return out;
+                }
+                (Request::Waiting(_), Some(_)) => return self.capture(i, answer, render),
+                (Request::Draft { before, selected }, Some(f)) if before == &f.before && selected == &f.selected && self.swapped.is_empty() => {
+                    return self.capture(i, answer, render);
+                }
+                _ => {}
+            }
+            self.reset(i.now);
+            out.close_card = true;
+            return out;
+        }
+        self.capture(i, answer, render)
+    }
+
+    fn capture(&mut self, i: Inputs, answer: Option<Shown>, render: &dyn Fn(&Shown) -> Vec<Row>) -> Outputs {
+        let mut out = Outputs::default();
         let Some(field) = i.field.filter(|f| !f.secure) else {
             self.sentence.clear();
             self.line.clear();
@@ -146,6 +197,10 @@ impl Preview {
         // Nothing secret is ever shown or translated: the sentence, or what's near it.
         let tail: String = field.before.chars().rev().take(300).collect::<Vec<_>>().into_iter().rev().collect();
         if sentence.trim().is_empty() || looks_secret(tail) || looks_secret(sentence.clone()) || looks_secret(field.selected.clone()) {
+            if self.requested() {
+                self.reset(i.now);
+                return out;
+            }
             if !self.sentence.is_empty() {
                 // An answer still on its way for the old sentence is dropped.
                 self.drop_answers();
@@ -154,6 +209,9 @@ impl Preview {
             // A new or emptied field starts blank, not with the last translation.
             self.line.clear();
             return out;
+        }
+        if matches!(self.request, Some(Request::Waiting(_))) {
+            self.request = Some(Request::Draft { before: field.before, selected: field.selected });
         }
         if self.sentence != sentence {
             // Another sentence (not this one typed on): the old translation goes at once.
@@ -175,13 +233,13 @@ impl Preview {
             self.place = Place { caret: field.caret, frame: field.frame };
         }
         // Translated once typing pauses a moment, not for every letter.
-        if !self.asked && i.now.duration_since(self.changed) >= PAUSE {
+        if !self.asked && (self.requested() || i.now.duration_since(self.changed) >= PAUSE) {
             self.asked = true;
             self.complete = false;
             self.drop_answers();
             let langs: Vec<String> = if i.shown == 0 { i.langs.to_vec() } else { i.langs.iter().take(i.shown + 2).cloned().collect() };
             self.asking = sentence.clone();
-            out.ask = Some(Ask { seq: self.seq, text: sentence, from: "en".into(), langs, max: if i.shown == 0 { usize::MAX } else { i.shown } });
+            out.ask = Some(Ask { explicit: self.requested(), seq: self.seq, text: sentence, from: "en".into(), langs, max: if i.shown == 0 { usize::MAX } else { i.shown } });
         }
         if let Some(shown) = answer.filter(|s| s.seq == self.seq) {
             self.line = render(&shown);
@@ -201,7 +259,10 @@ impl Preview {
         // (owner, 2026-11-11: show it sooner when it's ready).
         let ready = self.complete && self.line_for == self.sentence;
         let typing = i.now.duration_since(self.changed) < if ready { PAUSE } else { STILL };
-        out.show = ((!typing && self.complete) || i.held) && !self.line.is_empty();
+        out.show = (self.requested() || (!typing && self.complete) || i.held) && !self.line.is_empty();
+        if self.requested() && self.complete && self.line.is_empty() {
+            self.reset(i.now);
+        }
         out
     }
 }
@@ -245,6 +306,44 @@ mod tests {
             let i = Inputs { now: self.t0 + Duration::from_millis(at), off: false, field: field(before), held: false, shown: 6, langs: &self.langs };
             self.p.tick(i, None, &render)
         }
+    }
+
+    #[test]
+    fn one_request_is_immediate_and_ends_on_an_edit() {
+        let mut r = Run::new();
+        r.p.request_once(r.t0);
+        let a = r.tick(0, "Bonjour. Où est la gare ?", None).ask.unwrap();
+        assert!(a.explicit);
+        assert_eq!(a.text, "Où est la gare ?");
+        assert!(r.tick(1, "Bonjour. Où est la gare ?", Some(answer(a.seq, "Wo ist der Bahnhof?", &[]))).show);
+        let edit = r.tick(2, "Bonjour. Où est la gare ? ", None);
+        assert!(edit.close_card && !edit.show && edit.ask.is_none());
+        assert!(!r.p.requested() && !r.p.is_waiting());
+    }
+
+    #[test]
+    fn an_edited_request_cannot_reopen_when_an_answer_arrives() {
+        let mut r = Run::new();
+        r.p.request_once(r.t0);
+        let a = r.tick(0, "Bonjour", None).ask.unwrap();
+        assert!(r.tick(1, "Bonjour à tous", None).close_card);
+        assert!(!r.p.requested());
+        r.p.request_once(r.t0 + Duration::from_millis(2));
+        let next = r.tick(2, "Bonjour", Some(answer(a.seq, "Guten Tag", &[])));
+        assert!(!next.show && next.ask.unwrap().seq != a.seq);
+    }
+
+    #[test]
+    fn explicit_requests_still_protect_sensitive_fields_and_time_out() {
+        let mut r = Run::new();
+        r.p.request_once(r.t0);
+        assert!(r.tick(0, "sk-1234567890123456", None).ask.is_none());
+        assert!(!r.p.requested());
+        r.p.request_once(r.t0);
+        assert!(r.tick(0, "", None).ask.is_none());
+        assert!(r.p.is_waiting());
+        assert!(r.tick(3000, "", None).ask.is_none());
+        assert!(!r.p.requested());
     }
 
     #[test]

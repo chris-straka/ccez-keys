@@ -44,6 +44,7 @@ struct Tap {
     shot: Box<dyn Fn() + Send>,
     /// ⌘ tapped twice (owner, 2026-12-11: the preview only when asked for).
     summon: Box<dyn Fn() + Send>,
+    dismiss: Box<dyn Fn() + Send>,
     taps: std::cell::RefCell<DoubleTap>,
     start: std::time::Instant,
 }
@@ -129,6 +130,11 @@ extern "C" fn callback(_proxy: Ref, kind: u32, event: Ref, info: *mut c_void) ->
         (tap.shot)();
         return event;
     }
+    // Dismiss before an edit, including while the focused editor is waking.
+    // Only a signal leaves the tap, never the key.
+    if kind == 10 {
+        (tap.dismiss)();
+    }
     // Key down only (10); the keycode field is 9.
     if kind == 10 && is_swap_key(unsafe { CGEventGetIntegerValueField(event, 9) }, unsafe { CGEventGetFlags(event) }) && (tap.on)() {
         (tap.fire)();
@@ -188,7 +194,7 @@ pub fn scroll_tap(on: impl Fn() -> bool + 'static, step: impl Fn(f64, bool) + 's
 /// `on` says whether it applies now (the app in front, the switch); `fire`
 /// does the swap; `shot` runs before a screenshot key goes on; `summon` on a
 /// double ⌘ (it sees modifier changes too). All run on the tap's thread.
-pub fn start(on: impl Fn() -> bool + Send + 'static, fire: impl Fn() + Send + 'static, shot: impl Fn() + Send + 'static, summon: impl Fn() + Send + 'static) -> bool {
+pub fn start(on: impl Fn() -> bool + Send + 'static, fire: impl Fn() + Send + 'static, shot: impl Fn() + Send + 'static, summon: impl Fn() + Send + 'static, dismiss: impl Fn() + Send + 'static) -> bool {
     let (tx, rx) = std::sync::mpsc::channel();
     let spawned = std::thread::Builder::new().name("chat-swap tap".into()).spawn(move || {
         let tap = Box::leak(Box::new(Tap {
@@ -197,6 +203,7 @@ pub fn start(on: impl Fn() -> bool + Send + 'static, fire: impl Fn() + Send + 's
             fire: Box::new(fire),
             shot: Box::new(shot),
             summon: Box::new(summon),
+            dismiss: Box::new(dismiss),
             taps: Default::default(),
             start: std::time::Instant::now(),
         }));

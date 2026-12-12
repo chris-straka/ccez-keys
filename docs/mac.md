@@ -7,15 +7,15 @@ https://claude.ai/artifact/BMPuXSqMHX8s5msaQwv6NV
 
 ## Decided by the owner
 
-1. Centre the preview above the composer in ChatGPT, Codex and Claude.
-   Elsewhere, prefer below the field. For a tall document, use the cursor
-   line. With neither a field nor a cursor, use the foot of the screen.
-2. As many languages as fit (the owner's order, skipping all-known ones).
-3. Shows while typing, fades ~3 s after; ⌥ held brings it back.
-4. Everywhere except password fields and a short list (Terminal, code
-   editors, password managers), editable from the menu bar icon.
-5. Click a word: the same card as the phone (meaning here via the AI,
-   Learning / Known, synced through ccez-words). Hover reads it aloud.
+1. Align the preview with the start of the text, just above the field in
+   any app. Use the space below if needed. In a tall document, use the
+   line being edited.
+2. Use the selected number of languages in learning order.
+3. With “Only after ⌘⌘” checked, show just the requested sentence until
+   the next edit. Automatic previews wait for a pause.
+4. Skip password fields and the apps excluded in the menu.
+5. Click a word for its meaning and the Learning and Known controls.
+
 - Preview the sentence up to the cursor. A new sentence or line starts
   fresh. Show the beginning first and wrap to a second line when space
   allows. Only a clipped ending gets “…” (Shift-scroll to read on).
@@ -45,12 +45,13 @@ https://claude.ai/artifact/BMPuXSqMHX8s5msaQwv6NV
 ## Built so far
 
 - Languages appear in order (1/2/4/6/8/All, default 6), with furigana and
-  per-character pinyin. After a pause in typing, completed translations fade
-  in together. Holding Option can show ready translations early.
-- Word cards stay within the preview display’s visible area. Near the
-  bottom they grow upward so Learning, Known and Copy stay reachable.
-  If neither side fits, the card opens above the translation when possible.
-- Known words are skipped: a language whose words are all known isn't shown.
+  per-character pinyin. Automatic previews skip fully known translations
+  and translations identical to the original. Double-⌘ shows both.
+- Keyboard abbreviations such as “cmd” carried over from the source are
+  dimmed and left out of vocabulary study. They stay in the translation.
+- Word cards open above the clicked word when space permits. The card
+  stays on the same display, with its actions reachable as meanings arrive.
+  Hovering over a word or action shows a pointing hand.
 - Words show their status as on the phone (a Learning word underlined in coral, a known one dimmed; owner, 2026-11-13: language colours are for the screen words); clicking one opens a card
   (meaning, Learning / Known) without taking focus. Statuses sync with
   ccez-words every 5 minutes; the server comes from
@@ -99,23 +100,23 @@ want. Pause is not the right word for it." So:
   updates, both versions and one Quit for both apps (it drops `login` and
   `quit` from this menu). The menu reply carries `version`.
 
-## Only after ⌘⌘ (owner, 2026-12-11)
+## Only after ⌘⌘
 
-"Maybe I only want it when I hit a shortcut": with "Only after ⌘⌘" (second
-in the menu, on by default) nothing is read or shown until ⌘ is tapped
-twice. It stays on in that app until ⌘⌘ again or another app comes in
-front; a toast says "Translate on" / "Translate off". A tap is ⌘ pressed
-and let go alone within 0.3 s, the second within 0.45 s of the first; a key
-or another modifier with it cancels (chatswap.rs `DoubleTap`). Siri's own
-double-⌘ was turned off on the owner's Mac the same day. Unticked, it previews while
-typing as before. The app lives in `~/Applications/Hidden.noindex/` on the owner's Mac,
-out of Spotlight.
+Type a sentence or select text, then double-tap ⌘. The panel appears
+immediately while the app locates the field and translates on the Mac.
+Results appear as they arrive, starting with the first learning language.
+The next edit, another double-⌘ or a switch to another app dismisses both
+the preview and the card. To see a new translation, double-tap ⌘ again.
 
-Click the message box in Claude, ChatGPT or Antigravity, tap ⌘ twice and
-type a sentence. The first preview can take a few seconds while the app
-exposes its text field. Right-click a translated line to replace the
-sentence. ⌘Z undoes it. In Claude and ChatGPT, ⌥⏎ translates the whole
-draft into the first learning language and leaves it unsent.
+“Only after ⌘⌘” is on by default. With it checked, the app waits for
+the gesture before reading the field. Uncheck it for automatic previews.
+The two taps must each take under 0.3 s, with less than 0.45 s between
+them. Other keys or modifiers cancel the gesture.
+
+Right-click a translated line to replace the sentence. ⌘Z undoes it.
+In Claude and ChatGPT, ⌥⏎ translates the whole draft into the first
+learning language and leaves it unsent. The app lives in
+`~/Applications/Hidden.noindex/` on the owner's Mac, out of Spotlight.
 
 The Mac asks for the focused field once per activation through
 `AXManualAccessibility`. Electron counts this and `AXEnhancedUserInterface`
@@ -171,10 +172,7 @@ Spanish orange, Chinese red, Japanese violet, Korean teal (float.rs
 lang_color). Hovered, a Chinese or Japanese word shows what each
 character is built from under its meaning, a line per character with
 its parts named in a word or two, the radical underlined
-(data/han.tsv, about 2,000 common characters). The typing preview is centred on the
-field typed in (it followed a cursor Claude doesn't give, guessed off the
-end of a wrapped line, to the screen's right edge); a document's preview
-is centred on the cursor.
+(data/han.tsv, about 2,000 common characters).
 
 A left click (Good) and a right click (Again) say the word aloud as shown,
 article and all, in its language's voice (owner, 2026-11-12/13); middle

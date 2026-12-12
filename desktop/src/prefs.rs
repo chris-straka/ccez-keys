@@ -17,7 +17,7 @@ pub struct Prefs {
     /// their own switches.
     pub paused: bool,
     /// "Only after ⌘⌘": nothing is read or shown until ⌘ is tapped twice,
-    /// then until ⌘⌘ again or another app in front (owner, 2026-12-11).
+    /// then only the requested draft until the next edit, ⌘⌘ or app change.
     pub shortcut: bool,
     /// "Open at login" was set on the first start (on, as decided); after
     /// that it's the owner's, from the menu.

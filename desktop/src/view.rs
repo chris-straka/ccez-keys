@@ -52,9 +52,14 @@ objc2::define_class!(
     pub struct LineButton;
 
     impl LineButton {
-        // A pointing hand over words (they open cards).
+        // The foreground app can reset the cursor between moves over a floating panel.
         #[unsafe(method(mouseEntered:))]
         fn mouse_entered(&self, _event: &objc2_app_kit::NSEvent) {
+            objc2_app_kit::NSCursor::pointingHandCursor().set();
+        }
+
+        #[unsafe(method(mouseMoved:))]
+        fn mouse_moved(&self, _event: &objc2_app_kit::NSEvent) {
             objc2_app_kit::NSCursor::pointingHandCursor().set();
         }
 
@@ -100,11 +105,11 @@ pub(crate) fn fade_over(panel: &NSPanel, visible: bool, on: std::rc::Rc<std::cel
     NSAnimationContext::runAnimationGroup_completionHandler(&change, Some(&done));
 }
 
-/// The pointing hand over `b` (a word), even though the preview never has focus.
-pub(crate) fn pointer(b: &NSButton) {
+/// The pointing hand over each action, even though the preview never has focus.
+fn pointer(b: &NSButton) {
     use objc2::AllocAnyThread;
     use objc2_app_kit::{NSTrackingArea, NSTrackingAreaOptions};
-    let opts = NSTrackingAreaOptions::MouseEnteredAndExited | NSTrackingAreaOptions::ActiveAlways | NSTrackingAreaOptions::InVisibleRect;
+    let opts = NSTrackingAreaOptions::MouseEnteredAndExited | NSTrackingAreaOptions::MouseMoved | NSTrackingAreaOptions::ActiveAlways | NSTrackingAreaOptions::InVisibleRect;
     let area = unsafe { NSTrackingArea::initWithRect_options_owner_userInfo(NSTrackingArea::alloc(), b.bounds(), opts, Some(b), None) };
     b.addTrackingArea(&area);
 }
@@ -129,6 +134,7 @@ pub struct View {
     card_bg: Retained<NSBox>,
     pub card_open: std::rc::Rc<std::cell::Cell<bool>>,
     card_size: std::cell::Cell<(f64, f64)>,
+    card_word: std::cell::Cell<isize>,
     /// Shift-scroll starts each translation this many words in, capped at its last full view.
     offset: std::cell::Cell<usize>,
     layout: std::cell::Cell<(f64, usize)>,
@@ -273,6 +279,7 @@ fn word_button(mtm: MainThreadMarker, clicker: &Clicker, t: &Tok, size: f64, tag
     b.sizeToFit();
     let h = b.frame().size.height;
     b.setFrame(rect(0.0, 0.0, w, h));
+    pointer(&b);
     b
 }
 
@@ -332,12 +339,8 @@ pub(crate) fn new_panel(mtm: MainThreadMarker) -> (Retained<NSPanel>, Retained<N
 /// screen): `place` is in Accessibility's (from the top of the primary
 /// screen, `primary_h` tall), `vis` is the screen's visible area in Cocoa's.
 ///
-/// Chat previews sit above the composer. Elsewhere prefer just under the
-/// field when there's room. Both are centred on the field (owner,
-/// 2026-11-13: it hugged the screen's right edge, led there by a cursor
-/// Claude doesn't give and was guessed off the end of a wrapped line). Only
-/// a field too tall to step around (a document) has it by the cursor's
-/// line instead, centred on the cursor.
+/// Align the flag with the start of the editor, above it when possible.
+/// A document too tall to step around uses the line being edited instead.
 fn spot((w, h): (f64, f64), place: Place, primary_h: f64, vis: Rect, chat: bool) -> (f64, f64) {
     const GAP: f64 = 6.0;
     let (floor, ceil) = (vis.y + 4.0, vis.y + vis.h - 4.0);
@@ -350,61 +353,48 @@ fn spot((w, h): (f64, f64), place: Place, primary_h: f64, vis: Rect, chat: bool)
             && frame.is_none_or(|f| c.x >= f.x - 2.0 && c.x <= f.x + f.w + 2.0 && c.y + c.h >= f.y - 2.0 && c.y <= f.y + f.h + 2.0)
     });
     let clamp = |x: f64| x.min(right - w).max(left);
-    // Centred on the field; on the cursor (a document's line), else the screen.
-    let on_field = frame.map(|f| clamp(f.x + (f.w - w) / 2.0));
-    let on_caret = caret.map(|c| clamp(c.x - w / 2.0)).or(on_field);
     let fits = |y: f64| y >= floor && y + h <= ceil;
-    // Chat editors can report only the editable text. Allow for the top
-    // inset and, if we have to move below, the toolbar and bottom padding.
-    if chat && let Some(f) = frame {
-        let above = primary_h - f.y + 20.0 + GAP;
-        let below = primary_h - f.y - f.h - 60.0 - GAP - h;
-        if let Some(y) = [above, below].into_iter().find(|&y| fits(y)) {
-            return (on_field.unwrap_or(left), y);
-        }
-    }
-    // Just under or just over `r` (in Cocoa's y), where the screen has room.
-    let around = |r: Rect| {
+    let around = |r: Rect, inset: bool| {
         let below = primary_h - (r.y + r.h) - h - GAP;
         let above = primary_h - r.y + GAP;
-        if fits(below) {
-            Some(below)
-        } else if fits(above) {
-            Some(above)
-        } else {
-            None
-        }
+        // Chat editors may report just the text, without the padding and toolbar.
+        let padded = if inset { [above + 20.0, below - 60.0] } else { [above, below] };
+        padded.into_iter().chain([above, below]).find(|&y| fits(y))
     };
-    if let Some(y) = frame.and_then(around) {
-        return (on_field.unwrap_or(left), y);
+    if let Some(f) = frame
+        && let Some(y) = around(f, chat)
+    {
+        return (clamp(f.x - PAD_X), y);
     }
-    match caret.or(frame) {
-        // A field filling the screen top to foot: by the cursor's line, or else inside it at its foot.
-        Some(a) => (on_caret.unwrap_or(left), around(a).unwrap_or(floor)),
-        None => (vis.x + (vis.w - w) / 2.0, vis.y + 24.0),
+    if let Some(c) = caret.or(frame) {
+        let x = frame.map_or(c.x, |f| f.x);
+        return (clamp(x - PAD_X), around(c, false).unwrap_or(floor));
     }
+    (vis.x + (vis.w - w) / 2.0, vis.y + 24.0)
 }
 
-/// All three rectangles use Cocoa coordinates on the preview's display.
-/// Let the card grow away from the nearest screen edge as meanings arrive.
-fn card_spot(preview: Rect, (w, h): (f64, f64), vis: Rect) -> (f64, f64) {
-    const GAP: f64 = 6.0;
+/// Keep the card over its word, on the side away from the editor.
+fn card_spot(preview: Rect, word_x: f64, (w, h): (f64, f64), vis: Rect, prefer_above: bool) -> (f64, f64) {
     let left = vis.x + 4.0;
     let bottom = vis.y + 4.0;
     let right = (vis.x + vis.w - w - 4.0).max(left);
     let top = (vis.y + vis.h - h - 4.0).max(bottom);
-    let beside = [preview.x + preview.w + GAP, preview.x - GAP - w];
-    if let Some(x) = beside.into_iter().find(|&x| x >= left && x <= right) {
-        let low = preview.y + preview.h / 2.0 < vis.y + vis.h / 2.0;
-        let y = if low { preview.y } else { preview.y + preview.h - h };
-        return (x, y.clamp(bottom, top));
+    let above = preview.y + preview.h + 6.0;
+    let below = preview.y - 6.0 - h;
+    let (preferred, other) = if prefer_above { (above, below) } else { (below, above) };
+    let x = (word_x - w / 2.0).clamp(left, right);
+    if preferred >= bottom && preferred <= top {
+        return (x, preferred);
     }
-    // No side fits. Prefer above the preview to keep the composer clear.
-    let x = preview.x + (preview.w - w) / 2.0;
-    let above = preview.y + preview.h + GAP;
-    let below = preview.y - GAP - h;
-    let y = if above <= top || below < bottom { above } else { below };
-    (x.clamp(left, right), y.clamp(bottom, top))
+    // At the very edge, try beside the preview before covering the field.
+    let mut sides = [preview.x + preview.w + 6.0, preview.x - 6.0 - w];
+    if word_x < preview.x + preview.w / 2.0 {
+        sides.reverse();
+    }
+    if let Some(side) = sides.into_iter().find(|&x| x >= left && x <= right) {
+        return (side, preview.y.clamp(bottom, top));
+    }
+    (x, other.clamp(bottom, top))
 }
 
 impl View {
@@ -426,6 +416,7 @@ impl View {
             card_bg,
             card_open: Default::default(),
             card_size: std::cell::Cell::new((0.0, 0.0)),
+            card_word: std::cell::Cell::new(-1),
             offset: Default::default(),
             layout: Default::default(),
             chat: Default::default(),
@@ -446,6 +437,13 @@ impl View {
         };
         for v in content.subviews().iter() {
             v.removeFromSuperview();
+        }
+        if rows.is_empty() {
+            let message = label(mtm, "Translating", TEXT, false);
+            let size = message.frame().size;
+            message.setFrame(rect(PAD_X, PAD_Y, size.width, size.height));
+            content.addSubview(&message);
+            return (size.width + 2.0 * PAD_X, size.height + 2.0 * PAD_Y);
         }
         let (max_w, lines) = self.layout.get();
         let mut moved = 0;
@@ -483,7 +481,6 @@ impl View {
                 let tag = if t.word { (ri * WORDS as usize + ti) as isize } else { row_tag(ri) };
                 let b = word_button(mtm, &self.clicker, t, size, tag);
                 if t.word {
-                    pointer(&b);
                     words += 1;
                 }
                 let reading = (!t.reading.is_empty()).then(|| label(mtm, &t.reading, READING, true));
@@ -600,9 +597,7 @@ impl View {
         // Undo, tinted, after the words: the toast takes clicks only then.
         let button = undo.map(|_| {
             let t = Tok { text: "Undo".into(), reading: String::new(), word: true, key: String::new(), status: 1 };
-            let b = word_button(mtm, &self.clicker, &t, 13.0, UNDO_TAG);
-            pointer(&b);
-            b
+            word_button(mtm, &self.clicker, &t, 13.0, UNDO_TAG)
         });
         let bw = button.as_ref().map(|b| b.frame().size.width + 14.0).unwrap_or(0.0);
         let (w, h) = (lw + 28.0 + bw, lh + 14.0);
@@ -659,17 +654,40 @@ impl View {
         self.show(mtm, &rows, self.place.get(), self.chat.get());
     }
 
-    /// Each language gets at most two lines. On a short screen or with
-    /// many languages, keep a single line per language.
+    /// The same panel provides immediate, non-interactive feedback while
+    /// the editor wakes and the translator prepares its first result.
+    pub fn loading(&self, mtm: MainThreadMarker, place: Place, chat: bool) {
+        self.display(mtm, &[], place, chat);
+    }
+
+    pub fn interactive(&self) -> bool {
+        !self.panel.ignoresMouseEvents()
+    }
+
     pub fn show(&self, mtm: MainThreadMarker, rows: &[Row], place: Place, chat: bool) {
         if rows.iter().all(pending) {
             return self.hide();
         }
+        self.display(mtm, rows, place, chat);
+    }
+
+    fn display(&self, mtm: MainThreadMarker, rows: &[Row], place: Place, chat: bool) {
+        self.panel.setIgnoresMouseEvents(rows.is_empty());
         self.place.set(place);
         self.chat.set(chat);
         let screens = NSScreen::screens(mtm);
         let primary_h = screens.firstObject().map(|p| p.frame().size.height).unwrap_or(900.0);
-        let vis = NSScreen::mainScreen(mtm).map(|m| m.visibleFrame()).unwrap_or(rect(0.0, 0.0, 1200.0, 800.0));
+        let anchor = place.frame.or(place.caret);
+        let screen = anchor.and_then(|r| {
+            let (x, y) = (r.x, primary_h - r.y);
+            screens.iter().find(|s| {
+                let f = s.frame();
+                x >= f.origin.x && x < f.origin.x + f.size.width && y > f.origin.y && y <= f.origin.y + f.size.height
+            })
+        });
+        let vis = screen.or_else(|| NSScreen::mainScreen(mtm)).map(|m| m.visibleFrame()).unwrap_or(rect(0.0, 0.0, 1200.0, 800.0));
+        // Each language gets at most two lines. On short screens or with
+        // many languages keep one line per language.
         let width = place.frame.map_or(560.0, |f| f.w.clamp(560.0, MAX_W)).min(vis.size.width - 8.0);
         let lines = if rows.len() as f64 * 2.0 * 40.0 <= vis.size.height / 2.0 { 2 } else { 1 };
         let resized = self.layout.replace((width, lines)) != (width, lines);
@@ -707,11 +725,27 @@ impl View {
         }
     }
 
+    pub fn anchor_card(&self, tag: isize) {
+        self.card_word.set(tag);
+    }
+
     fn place_card(&self, mtm: MainThreadMarker) {
         let Some(screen) = self.panel.screen().or_else(|| NSScreen::mainScreen(mtm)) else { return };
         let bounds = |r: NSRect| Rect { x: r.origin.x, y: r.origin.y, w: r.size.width, h: r.size.height };
         let (w, h) = self.card_size.get();
-        let (x, y) = card_spot(bounds(self.panel.frame()), (w, h), bounds(screen.visibleFrame()));
+        let preview = bounds(self.panel.frame());
+        let local_x = self.bg.contentView().and_then(|content| {
+            content.subviews().iter().find_map(|v| {
+                let button = v.downcast_ref::<NSButton>()?;
+                let f = button.frame();
+                (button.tag() == self.card_word.get()).then_some(f.origin.x + f.size.width / 2.0)
+            })
+        });
+        let word_x = preview.x + local_x.unwrap_or(preview.w / 2.0);
+        let primary_h = NSScreen::screens(mtm).firstObject().map_or(900.0, |s| s.frame().size.height);
+        let place = self.place.get();
+        let above = place.caret.or(place.frame).is_none_or(|f| preview.y >= primary_h - f.y - f.h);
+        let (x, y) = card_spot(preview, word_x, (w, h), bounds(screen.visibleFrame()), above);
         self.card.setFrame_display(rect(x, y, w, h), true);
     }
 
@@ -789,32 +823,36 @@ mod tests {
     const SIZE: (f64, f64) = (400.0, 150.0);
 
     #[test]
-    fn known_stays_visible_as_the_card_grows_near_the_bottom() {
-        // Short translation in the toolbar, then above the composer.
-        for y in [45., 166.] {
-            let preview = Rect { x: 1027., y, w: 272., h: 32. };
-            for h in [115., 190.] {
-                assert_eq!(card_spot(preview, (300., h), VIS), (1305., y));
-            }
+    fn cards_follow_the_clicked_word_and_grow_away_from_the_translation() {
+        let preview = Rect { x: 730., y: 166., w: 866., h: 54. };
+        for h in [98., 172.] {
+            assert_eq!(card_spot(preview, 955., (300., h), VIS, true), (805., 226.));
+            assert_eq!(card_spot(preview, 1410., (300., h), VIS, true), (1260., 226.));
         }
+        let high = Rect { y: 950., ..preview };
+        assert_eq!(card_spot(high, 955., (300., 180.), VIS, false), (805., 764.));
     }
 
     #[test]
     fn card_uses_the_preview_displays_visible_edges() {
         let vis = Rect { x: -1440., y: -300., w: 1440., h: 850. };
         let preview = Rect { x: -350., y: 505., w: 300., h: 32. };
-        assert_eq!(card_spot(preview, (300., 180.), vis), (-656., 357.));
+        assert_eq!(card_spot(preview, -70., (300., 180.), vis, false), (-304., 319.));
         let low = Rect { x: -1420., y: -299., ..preview };
-        assert_eq!(card_spot(low, (300., 180.), vis), (-1114., -296.));
+        assert_eq!(card_spot(low, -1410., (300., 180.), vis, true), (-1436., -261.));
     }
 
     #[test]
-    fn a_wide_preview_keeps_the_card_clear_of_the_translation() {
-        let vis = Rect { w: 1024., ..VIS };
-        let preview = Rect { x: 72., y: 100., w: 880., h: 54. };
-        assert_eq!(card_spot(preview, (300., 180.), vis), (362., 160.));
-        let high = Rect { y: 950., ..preview };
-        assert_eq!(card_spot(high, (300., 180.), vis), (362., 764.));
+    fn short_and_long_translations_start_at_the_same_place_across_apps() {
+        let frame = Rect { x: 665., y: 940., w: 997., h: 57. };
+        let place = Place { frame: Some(frame), caret: None };
+        for chat in [false, true] {
+            for size in [(250., 32.), (880., 54.)] {
+                let (x, y) = spot(size, place, H, VIS, chat);
+                assert_eq!(x + PAD_X, frame.x);
+                assert!(H - y < frame.y);
+            }
+        }
     }
 
     /// The panel's top and bottom in Accessibility's coordinates.
@@ -872,7 +910,7 @@ mod tests {
         let place = Place { frame: Some(frame), caret: None };
         for size in [(550., 32.), (880., 54.)] {
             let (x, y) = spot(size, place, H, VIS, true);
-            assert_eq!(x + size.0 / 2., frame.x + frame.w / 2.);
+            assert_eq!(x + PAD_X, frame.x);
             assert_eq!(H - y, 914.);
         }
         let top = Rect { y: 40., ..frame };
@@ -887,20 +925,15 @@ mod tests {
         let (x, y) = spot(SIZE, Place { caret: None, frame: Some(frame) }, H, VIS, false);
         let (_, bottom) = span(y);
         assert!(bottom <= frame.y, "covers the box: {bottom} > {}", frame.y);
-        // Centred on the box (owner, 2026-11-13), cursor or none.
-        assert_eq!(x, centred(frame));
+        // Aligned to the start, cursor or none.
+        assert_eq!(x, frame.x - PAD_X);
         let caret = Rect { x: 900.0, y: 995.0, w: 1.0, h: 18.0 };
         let (x, y) = spot(SIZE, Place { caret: Some(caret), frame: Some(frame) }, H, VIS, false);
         assert!(span(y).1 <= frame.y);
-        assert_eq!(x, centred(frame));
-        // A cursor guessed off the end of a wrapped line (Claude gives none): still centred.
+        assert_eq!(x, frame.x - PAD_X);
+        // A cursor guessed off the end of a wrapped line (Claude gives none): still left aligned.
         let guessed = Rect { x: 1580.0, y: 1000.0, w: 1.0, h: 18.0 };
-        assert_eq!(spot(SIZE, Place { caret: Some(guessed), frame: Some(frame) }, H, VIS, false).0, centred(frame));
-    }
-
-    /// Where a panel centred on `f` starts.
-    fn centred(f: Rect) -> f64 {
-        f.x + (f.w - SIZE.0) / 2.0
+        assert_eq!(spot(SIZE, Place { caret: Some(guessed), frame: Some(frame) }, H, VIS, false).0, frame.x - PAD_X);
     }
 
     /// The panel, in Accessibility's coordinates, overlaps `r`.
@@ -917,7 +950,7 @@ mod tests {
         let caret = Rect { x: 900.0, y: 1000.0, w: 1.0, h: 18.0 };
         let at = spot(SIZE, Place { caret: Some(caret), frame: Some(frame) }, H, VIS, false);
         assert!(!covers(at, frame), "covers the composer: {at:?}");
-        assert_eq!(at.0, centred(frame));
+        assert_eq!(at.0, frame.x - PAD_X);
         // A guessed cursor a few lines short of the real one (line heights differ): still clear.
         let guess = Rect { x: 900.0, y: 900.0, w: 2.0, h: 20.0 };
         assert!(!covers(spot(SIZE, Place { caret: Some(guess), frame: Some(frame) }, H, VIS, false), frame));
@@ -934,7 +967,7 @@ mod tests {
         let frame = Rect { x: 672.0, y: 700.0, w: 921.0, h: 200.0 };
         for caret in [None, Some(Rect::default()), Some(Rect { x: 0.0, y: 0.0, w: 0.0, h: 18.0 }), Some(Rect { x: 50.0, y: 40.0, w: 1.0, h: 18.0 })] {
             let at = spot(SIZE, Place { caret, frame: Some(frame) }, H, VIS, false);
-            assert_eq!(at.0, centred(frame), "{caret:?}");
+            assert_eq!(at.0, frame.x - PAD_X, "{caret:?}");
             assert!(!covers(at, frame), "{caret:?}");
         }
     }
@@ -967,13 +1000,12 @@ mod tests {
 
     #[test]
     fn a_document_keeps_the_cursor_line_clear() {
-        // TextEdit's page is far too big to step around: under the line typed on.
+        // TextEdit's page is far too big to step around: above the line typed on.
         let frame = Rect { x: 200.0, y: 80.0, w: 900.0, h: 2400.0 };
         let caret = Rect { x: 500.0, y: 300.0, w: 1.0, h: 16.0 };
         let (x, y) = spot(SIZE, Place { caret: Some(caret), frame: Some(frame) }, H, VIS, false);
-        assert!(span(y).0 >= caret.y + caret.h);
-        // Centred on the cursor there.
-        assert_eq!(x, caret.x - SIZE.0 / 2.0);
+        assert!(span(y).1 <= caret.y);
+        assert_eq!(x, frame.x - PAD_X);
         // Near the foot of the screen: over the line instead.
         let caret = Rect { x: 500.0, y: 1000.0, w: 1.0, h: 16.0 };
         let (_, y) = spot(SIZE, Place { caret: Some(caret), frame: Some(frame) }, H, VIS, false);

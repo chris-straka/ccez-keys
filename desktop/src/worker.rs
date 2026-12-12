@@ -9,6 +9,8 @@ use std::sync::{Arc, Mutex};
 /// A sentence to show in `langs`, in order.
 #[derive(Debug)]
 pub struct Ask {
+    /// A direct request keeps the chosen language even for familiar words.
+    pub explicit: bool,
     pub seq: u64,
     pub text: String,
     pub from: String,
@@ -32,6 +34,29 @@ fn status(s: ccez_keys_core::WordStatus) -> u8 {
         ccez_keys_core::WordStatus::Known => 2,
         _ => 0,
     }
+}
+
+/// Keyboard shorthand carried over from the source is still part of the
+/// sentence for copying and replacement, but is not a vocabulary item.
+fn mark_shortcuts(toks: &mut [crate::model::Tok], source: &str) {
+    for t in toks.iter_mut().filter(|t| t.word) {
+        if matches!(t.text.to_ascii_lowercase().as_str(), "cmd" | "ctrl" | "esc" | "fn")
+            && source.split(|c: char| !c.is_alphanumeric()).any(|part| part.eq_ignore_ascii_case(&t.text))
+        {
+            t.word = false;
+            t.status = 2;
+        }
+    }
+}
+
+fn show_translation(explicit: bool, source: &str, translated: &str, toks: &[crate::model::Tok]) -> bool {
+    if translated.trim().is_empty() {
+        return false;
+    }
+    if explicit {
+        return true;
+    }
+    !translated.trim().eq_ignore_ascii_case(source.trim()) && toks.iter().any(|t| t.word && t.status != 2)
 }
 
 /// The translation as words with statuses: Japanese and Chinese by macOS's
@@ -165,11 +190,10 @@ impl Worker {
                     } else {
                         None
                     };
-                    if let Some((t, ruby)) = got.filter(|(t, _)| !t.trim().eq_ignore_ascii_case(ask.text.trim())) {
-                        let toks = toks(&engine, lang, t.trim(), &ruby);
-                        // Every word known: that language has nothing to teach here (as on the phone).
-                        let words: Vec<_> = toks.iter().filter(|t| t.word).collect();
-                        if words.is_empty() || !words.iter().all(|t| t.status == 2) {
+                    if let Some((t, ruby)) = got {
+                        let mut toks = toks(&engine, lang, t.trim(), &ruby);
+                        mark_shortcuts(&mut toks, &ask.text);
+                        if show_translation(ask.explicit, &ask.text, &t, &toks) {
                             lines.push(Line { lang: lang.clone(), toks });
                         }
                     }
@@ -195,5 +219,30 @@ impl Worker {
 
     pub fn ask(&self, a: Ask) {
         let _ = self.tx.send(a);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::Tok;
+
+    #[test]
+    fn explicit_requests_keep_familiar_or_unchanged_translations() {
+        let known = Tok { text: "gare".into(), word: true, reading: String::new(), key: "gare".into(), status: 2 };
+        let words = [known];
+        assert!(show_translation(true, "Bahnhof", "gare", &words));
+        assert!(!show_translation(false, "Bahnhof", "gare", &words));
+        assert!(show_translation(true, "Test", "test", &words));
+        assert!(!show_translation(true, "Test", "", &words));
+    }
+
+    #[test]
+    fn only_shortcuts_carried_over_from_the_source_are_dimmed() {
+        let mut words = ["cmd", "une", "esc"].map(|s| Tok { text: s.into(), word: true, reading: String::new(), key: s.into(), status: 0 });
+        mark_shortcuts(&mut words, "CMD+Z, une fois");
+        assert!(!words[0].word && words[0].status == 2);
+        assert_eq!(words[0].text, "cmd");
+        assert!(words[1].word && words[2].word);
     }
 }

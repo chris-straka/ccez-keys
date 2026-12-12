@@ -78,7 +78,7 @@ pub fn card_face(engine: &ccez_keys_core::Engine, lang: &str, tok: &crate::model
     }
     let word = if form.is_some() || c.lemma.is_empty() { tok.text.clone() } else { c.lemma.clone() };
     let head = match c.article.as_str() {
-        "" => word,
+        a if a.is_empty() || a.eq_ignore_ascii_case(&word) => word,
         a if a.ends_with('\'') => format!("{a}{word}"),
         a => format!("{a} {word}"),
     };
@@ -108,6 +108,7 @@ fn card_faces_from_the_dictionaries() {
     };
     // Only languages whose dictionary this machine has.
     if e.dictionary_ready("fr".into()) {
+        assert_eq!(face("fr", "une").0, "une");
         let (head, sub, meaning) = face("fr", "gare");
         assert_eq!((head.as_str(), sub.as_str()), ("la gare", ""));
         assert!(!meaning.is_empty());
