@@ -86,8 +86,11 @@ https://claude.ai/artifact/BMPuXSqMHX8s5msaQwv6NV
   fails, it shows the available English meaning and retries on the next click.
   The model has a ten-second timeout and translation has four seconds.
   Only the newest card is queued. Closing it or switching words or keyboards
-  cancels an outstanding helper request on the card worker. Sentence previews
-  have their own helper. Up to 128 successful definitions stay in memory by
+  cancels an outstanding helper request on the card worker. If the worker
+  exits during a lookup, the open card falls back once. The next uncached
+  lookup starts a fresh worker. Consecutive identical fallback warnings are
+  suppressed. They record the failure category only. Cancellation is silent.
+  Sentence previews have their own helper. Up to 128 successful definitions stay in memory by
   word, sentence and language pair.
   Startup removes the old meanings.json and meanings.tmp cache files.
 - Words show their status as on the phone (a Learning word underlined in coral, a known one dimmed; owner, 2026-11-13: language colours are for the screen words); clicking one opens a card

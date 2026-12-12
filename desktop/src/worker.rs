@@ -122,6 +122,12 @@ pub enum TranslateError {
     Timeout,
     Disconnected,
     BadReply,
+    #[cfg(target_os = "macos")]
+    Cancelled,
+    #[cfg(target_os = "macos")]
+    Unavailable,
+    #[cfg(target_os = "macos")]
+    NoDefinition,
     #[cfg(not(target_os = "macos"))]
     Model(String),
 }
