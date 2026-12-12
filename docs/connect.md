@@ -43,3 +43,25 @@ An answer includes via (lan or remote). Keep an offline result on errors,
 older keyboards, denied, unpaired or unavailable. At most 5,000 characters
 per request. Keep subtitle requests serial and cache results. The caller
 does not have access to credentials or clipboard items.
+
+## Explicit transfers
+
+The same provider accepts method `connect` on a worker thread. It checks
+the signed caller and existing approval before making a request. The
+keyboard chooses the operation. Gallery can upload selected files to the
+paired Mac. Tube can submit audio to the song renderer and read the mix.
+Neither can fetch keyboard items or choose network endpoints.
+
+Pass a JSON string in `request`, an Android SharedMemory region of exactly
+1 MiB in `memory`, and the number of upload bytes at offset zero in `count`.
+The reply is JSON in `reply`. For a song read, its `count` indicates how many
+bytes the keyboard placed in memory. Keep one region per transfer, and
+unmap and close it on completion. A missing reply indicates an unavailable
+connection, unsupported version, busy provider or unapproved caller.
+
+Probe with `ready`. Use a unique id for `start` (length in bytes), then
+`part` with the confirmed byte offset. Finish with `finish`. Gallery includes
+a batch, relative path and modified time in milliseconds and gets a saved
+name. A retry with the same id resumes from the acknowledged offset. Tube
+polls `status` until a result length arrives, then calls `read` by offset.
+Use `cancel` on abort and after downloading a mix to free resources.

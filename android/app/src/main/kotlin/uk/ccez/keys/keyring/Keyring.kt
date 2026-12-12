@@ -40,6 +40,20 @@ class Provider : ContentProvider() {
         val ctx = context ?: throw SecurityException("no context")
         val uid = Binder.getCallingUid()
         val pkg = Keyring.caller(ctx, uid, callingPackage) ?: throw SecurityException("unknown caller")
+        if (method == "connect") {
+            val op = when (pkg) {
+                "uk.ccez.gallery" -> "gallery"
+                "uk.ccez.tube" -> "song"
+                else -> return Bundle()
+            }
+            if (Build.VERSION.SDK_INT < 27 || extras == null || !Keyring.allowed(ctx, pkg) ||
+                ctx.getSystemService(UserManager::class.java)?.isUserUnlocked != true) return Bundle()
+            val identity = Binder.clearCallingIdentity()
+            return try {
+                uk.ccez.keys.Connect.transfer(ctx, op, extras)
+            } catch (_: Exception) { Bundle() }
+            finally { Binder.restoreCallingIdentity(identity) }
+        }
         if (method == "translate") {
             if (pkg !in setOf("uk.ccez.translate", "uk.ccez.tube") || !Keyring.allowed(ctx, pkg)) {
                 return Bundle().apply { putString("status", "denied") }

@@ -108,8 +108,15 @@ object Connect {
             try {
                 conn.instanceFollowRedirects = false
                 conn.useCaches = false
-                conn.connectTimeout = if (away) 1000 else 350
+                val transfer = q.optString("op") in setOf("gallery", "song")
+                conn.connectTimeout = when {
+                    transfer && away -> 5000
+                    transfer -> 1500
+                    away -> 1000
+                    else -> 350
+                }
                 conn.readTimeout = when {
+                    transfer -> 45000
                     q.optBoolean("wait") -> 21000
                     q.optString("op") == "next" -> 8000
                     else -> 2800
@@ -126,7 +133,11 @@ object Connect {
                 conn.setFixedLengthStreamingMode(wire.size)
                 conn.outputStream.use { it.write(wire) }
                 require(conn.responseCode == 200)
-                val limit = if (q.getString("op") == "next") 17*1024*1024 else 128*1024
+                val limit = when (q.getString("op")) {
+                    "next" -> 17*1024*1024
+                    "song" -> 2*1024*1024
+                    else -> 128*1024
+                }
                 val bytes = conn.inputStream.use { readEnvelope(it, conn.contentLength, limit) }
                 val nonce = c.iv.joinToString("") { "%02x".format(it) }
                 val d = Cipher.getInstance(GCM).apply {
@@ -151,6 +162,46 @@ object Connect {
             }
             return out
         } finally { slots.release() }
+    }
+
+    // Credentials never leave this process. A single shared buffer keeps file
+    // bytes out of Binder transactions, including on large videos.
+    private val transfers = Semaphore(2)
+
+    @androidx.annotation.RequiresApi(27)
+    @Suppress("DEPRECATION")
+    fun transfer(ctx: Context, op: String, extras: Bundle): Bundle {
+        val result = Bundle()
+        if (!transfers.tryAcquire()) return result
+        try {
+            val payload = extras.getString("request") ?: return result
+            require(payload.length <= 16384)
+            val request = JSONObject(payload).apply { put("op", op); remove("data") }
+            val count = extras.getInt("count")
+            val memory = extras.getParcelable<android.os.SharedMemory>("memory")
+            memory.use {
+                require(count in 0..1048576)
+                if (count > 0) {
+                    require(memory != null && memory.size == 1048576)
+                    val buffer = memory.mapReadOnly()
+                    val bytes = ByteArray(count)
+                    try { buffer.get(bytes) } finally { android.os.SharedMemory.unmap(buffer) }
+                    request.put("data", Base64.encodeToString(bytes, Base64.NO_WRAP))
+                }
+                val reply = link(ctx)?.request(ctx, request) ?: return result
+                if (reply.has("data")) {
+                    require(op == "song" && memory != null && memory.size == 1048576)
+                    val bytes = Base64.decode(reply.getString("data"), Base64.NO_WRAP)
+                    reply.remove("data")
+                    require(bytes.size in 1..memory.size)
+                    val buffer = memory.mapReadWrite()
+                    try { buffer.put(bytes) } finally { android.os.SharedMemory.unmap(buffer) }
+                    reply.put("count", bytes.size)
+                }
+                result.putString("reply", reply.toString())
+            }
+            return result
+        } finally { transfers.release() }
     }
 
     fun next(ctx: Context, wait: Boolean) = link(ctx)?.request(ctx, JSONObject().put("op", "next").put("wait", wait))
