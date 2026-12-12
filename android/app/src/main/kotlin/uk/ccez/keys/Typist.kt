@@ -827,7 +827,14 @@ class Typist(private val service: KeysService, private val ui: UiState) : Keyboa
         updateBar()
     }
 
+    /** Delete; a field it empties brings the word to review back, whichever way it went (owner,
+     * 2026-12-11: a word typed and deleted letter by letter left the strip blank). */
     private fun backspace() {
+        deleteOne()
+        reviewIfEmptied()
+    }
+
+    private fun deleteOne() {
         ui.ask?.let { a -> if (a.input.isNotEmpty()) ui.ask = a.copy(input = a.input.substring(0, a.input.offsetByCodePoints(a.input.length, -1))); return }
         val ic = ic ?: return
         if (undoJapanese()) return

@@ -136,6 +136,8 @@ class Strip(private val ui: UiState) {
     private var switchedAt = 0L
     private var source = ""
     private var typing = ""
+    /** The keyboard's language (what [typing] falls back to when the guess gives nothing). */
+    private var keyboard = ""
 
     private fun defaultLang() = app.text("languages.default")
 
@@ -201,12 +203,24 @@ class Strip(private val ui: UiState) {
         if (pin?.let { (start, _) -> !sameSentence(start, sentence) } == true) pin = null
         if (!allowed || !app.flag("learning.strip") || sentence.isBlank() || !Translator.supports(typingLang) || !engine.hasWords(sentence)) {
             job?.cancel()
+            // Why a line went (never the words): blank strips are reported, the reason helps.
+            if (ui.strip != null) {
+                val why = when {
+                    !allowed -> "not-here"
+                    !app.flag("learning.strip") -> "off"
+                    sentence.isBlank() -> "no-sentence"
+                    !Translator.supports(typingLang) -> "unsupported"
+                    else -> "no-words"
+                }
+                app.log("info", "strip-off", "why" to why, "from" to typingLang, "chars" to sentence.length)
+            }
             // No sentence now: a model or an answer arriving later doesn't bring the old one back.
             source = ""
             ui.strip = null
             return
         }
         source = sentence
+        keyboard = typingLang
         job?.cancel()
         job = app.scope.launch {
             delay(180)
@@ -263,7 +277,10 @@ class Strip(private val ui: UiState) {
         val src = source
         val from = typing
         val all = targets(from)
-        if (all.isEmpty()) return
+        if (all.isEmpty()) {
+            app.log("info", "strip-off", "why" to "no-languages", "from" to from)
+            return
+        }
         val pinned = pin?.second?.takeIf { it < all.size }
         val order = when {
             pinned != null -> listOf(pinned)
@@ -301,6 +318,12 @@ class Strip(private val ui: UiState) {
             }
         }
         val pick = lead ?: first ?: run {
+            app.log("info", "strip-off", "why" to "no-line", "from" to from, "of" to all.size)
+            // Taken for another language it isn't in (every line came back as typed): the keyboard's, once.
+            if (!keep && from != keyboard && keyboard.isNotEmpty() && src == source) {
+                typing = keyboard
+                return show()
+            }
             withContext(Dispatchers.Main) { if (ui.strip?.source == src) ui.strip = null }
             return
         }
