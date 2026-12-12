@@ -136,12 +136,40 @@ mod app {
         dirty: bool,
         /// True only during the long wait between idle polls.
         idle: bool,
+        /// A displayed or in-flight translation may become stale on the next edit.
+        preview_active: bool,
+        rechecks: u8,
         field: Option<crate::model::Field>,
         element: u64,
         dismissed: bool,
     }
 
     impl AxWake {
+        // The key tap fires before the editor handles the key. Recheck briefly
+        // if the first read still sees the old draft, including after a send.
+        fn key_activity(&mut self) -> bool {
+            if self.preview_active && !self.dismissed {
+                self.rechecks = 3;
+                return true;
+            }
+            self.idle
+        }
+
+        fn poll_delay(&mut self, active: bool) -> Duration {
+            if self.rechecks > 0 {
+                self.rechecks -= 1;
+                return Duration::from_millis(25);
+            }
+            Duration::from_millis(if active { 150 } else { 1500 })
+        }
+
+        fn watch_preview(&mut self, active: bool) {
+            self.preview_active = active;
+            if !active {
+                self.rechecks = 0;
+            }
+        }
+
         fn visible(&self) -> Option<crate::model::Field> {
             if self.dismissed { None } else { self.field.clone() }
         }
@@ -168,6 +196,9 @@ mod app {
             self.dismissed = self.dismissed && self.element == element
                 && matches!((&self.field, &field), (Some(old), Some(new))
                     if !new.secure && old.before == new.before && old.selected == new.selected);
+            if field.as_ref().is_none_or(|f| f.secure || (f.before.is_empty() && f.selected.is_empty())) {
+                self.rechecks = 0;
+            }
             self.field = field;
             self.element = element;
             true
@@ -176,12 +207,49 @@ mod app {
 
     #[cfg(test)]
     mod focus_tests {
-        use super::AxWake;
+        use super::{AxWake, Duration};
         use crate::model::{Field, Rect};
 
         fn sample() -> Field {
             let frame = Some(Rect { x: -600.0, y: 750.0, w: 350.0, h: 60.0 });
             Field { frame, before: "Bonjour".into(), ..Default::default() }
+        }
+
+        #[test]
+        fn clearing_the_editor_wakes_the_reader_even_during_active_typing() {
+            let mut g = AxWake::default();
+            g.update(Some(sample()), 1);
+            assert!(!g.key_activity());
+            g.watch_preview(true);
+            assert!(g.key_activity());
+            // Key-down precedes the app's edit. A send may clear the input later.
+            for _ in 0..2 {
+                assert!(!g.update(Some(sample()), 1));
+                assert_eq!(g.poll_delay(true), Duration::from_millis(25));
+            }
+            assert!(g.update(Some(Field::default()), 1));
+            assert!(g.visible().unwrap().before.is_empty());
+            assert_eq!(g.poll_delay(true), Duration::from_millis(150));
+            g.watch_preview(false);
+            assert!(!g.key_activity());
+        }
+
+        #[test]
+        fn a_key_that_leaves_the_field_unchanged_keeps_the_preview_and_stops_rechecking() {
+            let mut g = AxWake::default();
+            g.update(Some(sample()), 1);
+            g.watch_preview(true);
+            assert!(g.key_activity());
+            for _ in 0..3 {
+                assert_eq!(g.poll_delay(true), Duration::from_millis(25));
+                assert!(!g.update(Some(sample()), 1));
+            }
+            assert_eq!(g.visible(), Some(sample()));
+            assert_eq!(g.poll_delay(true), Duration::from_millis(150));
+            g.watch_preview(false);
+            g.idle = true;
+            assert!(g.key_activity());
+            assert_eq!(g.poll_delay(false), Duration::from_millis(1500));
         }
 
         #[test]
@@ -378,7 +446,7 @@ mod app {
         std::thread::Builder::new()
             .name("ax-field".into())
             .spawn(move || {
-                let mut reader = ax::FocusReader::default();
+                let mut reader = ax::FocusReader::for_preview();
                 let mut woken = None;
                 let mut enhanced = None;
                 let mut last_opt = false;
@@ -412,7 +480,6 @@ mod app {
                     let field = autoreleasepool(|_| reader.read());
                     let opt = option_held();
                     let active = crate::idle::input_idle() < Duration::from_secs(2) || opt || ask_in_flight.load(Ordering::Relaxed);
-                    let wait = if active { Duration::from_millis(150) } else { Duration::from_millis(1500) };
                     let mut g = lock.lock().unwrap();
                     // A click or app change during a slow AX call invalidates its result.
                     if g.dirty {
@@ -422,6 +489,7 @@ mod app {
                         last_opt = opt;
                         wake_main();
                     }
+                    let wait = g.poll_delay(active);
                     g.idle = !active;
                     let (mut g, _) = cvar.wait_timeout(g, wait).unwrap();
                     g.idle = false;
@@ -440,18 +508,22 @@ mod app {
         {
             f.selected.clear();
         }
-        let lost_focus = field.as_ref().is_none_or(|f| f.secure);
         let answer = app.worker.out.lock().unwrap().take();
         let langs = app.langs.clone();
         let shown = app.prefs.borrow().shown;
         let inputs = crate::preview::Inputs { now: Instant::now(), off, field, held: option_held(), shown, langs: &langs };
         let was_translating = !app.preview.borrow().complete;
         let out = app.preview.borrow_mut().tick(inputs, answer, &|s| render(app, s));
-        if lost_focus && !app.preview.borrow().loading() {
+        let loading = app.preview.borrow().loading();
+        // An invalidated translation must leave immediately, before any other
+        // UI work. This includes an empty field, a new line or a changed draft.
+        if !out.show && !loading {
             app.view.dismiss();
         } else if out.close_card {
             app.view.close_card();
         }
+        let watch = out.show || loading || !app.preview.borrow().complete;
+        app.ax_signal.0.lock().unwrap().watch_preview(watch);
         if let Some(ask) = out.ask {
             app.worker.ask(ask);
         } else if was_translating && out.close_card {
@@ -494,10 +566,8 @@ mod app {
         let chat = app.chat_front.load(Ordering::Relaxed);
         if out.show {
             app.view.show(mtm, &p.line, p.place, chat, out.show_flag);
-        } else if p.loading() {
+        } else if loading {
             app.view.loading(mtm, p.place, chat);
-        } else {
-            app.view.hide();
         }
         app.ask_in_flight.store(!p.complete, Ordering::Relaxed);
     }
@@ -1004,11 +1074,11 @@ mod app {
                 }
             },
             {
-                // The first key after a pause might be the final period.
-                // Never block the event tap or read a field on its thread.
+                // Signal activity only. The reader checks what the editor
+                // actually changed, without blocking or consuming the key.
                 let signal = app.ax_signal.clone();
                 move || {
-                    if let Ok(g) = signal.0.try_lock() && g.idle {
+                    if let Ok(mut g) = signal.0.try_lock() && g.key_activity() {
                         signal.1.notify_one();
                     }
                 }

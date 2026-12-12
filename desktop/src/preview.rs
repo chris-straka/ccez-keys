@@ -617,6 +617,29 @@ mod tests {
         assert!(!r.tick(1300 + 121_000, "Hi t", None).show, "typing hides it");
     }
 
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn deletion_or_send_immediately_clears_results_and_rejects_late_answers() {
+        for cleared in ["", "  ", "\u{200B}", "Guten Tag!\n"] {
+            for pending in [false, true] {
+                let mut r = Run::new();
+                r.p.activate(r.t0);
+                let ask = r.tick(0, "Guten Tag!", None).ask.unwrap();
+                if pending {
+                    assert!(r.p.loading());
+                } else {
+                    assert!(r.tick(1, "Guten Tag!", Some(answer(ask.seq, "Bonjour !", &[]))).show);
+                }
+                let out = r.tick(2, cleared, None);
+                assert!(out.close_card && !out.show && out.ask.is_none());
+                assert!(!r.p.loading() && !r.p.is_waiting() && r.p.line.is_empty());
+                let next = r.tick(3, "Guten Tag!", Some(answer(ask.seq, "Bonjour !", &[])));
+                assert!(!next.show && next.ask.is_none());
+                assert_ne!(r.tick(123, "Guten Tag!", None).ask.unwrap().seq, ask.seq);
+            }
+        }
+    }
+
     #[test]
     fn a_new_line_or_empty_field_starts_blank() {
         let mut r = Run::new();

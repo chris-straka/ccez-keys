@@ -370,11 +370,16 @@ pub struct FocusReader {
     // Distinguish two editors containing the same text without sending
     // AX objects across threads.
     pub element_id: u64,
+    skip_empty_geometry: bool,
     last_el: Option<Owned>,
     last_secret_label: bool,
 }
 
 impl FocusReader {
+    pub fn for_preview() -> Self {
+        Self { skip_empty_geometry: true, ..Default::default() }
+    }
+
     pub fn read(&mut self) -> Option<Field> {
         if unsafe { IsSecureEventInputEnabled() } {
             return Some(Field { secure: true, ..Default::default() });
@@ -424,6 +429,11 @@ impl FocusReader {
         }
         let at = range.location.max(0) as usize;
         let sel_len = range.length.max(0) as usize;
+        // Nothing before the cursor and no selection means no preview.
+        // Don't wait on three more AX requests for bounds just to hide it.
+        if self.skip_empty_geometry && at == 0 && sel_len == 0 {
+            return Some(Field::default());
+        }
         const BEFORE_WIN: usize = 2000;
         const SEL_WIN: usize = 400;
         let start = at.saturating_sub(BEFORE_WIN);

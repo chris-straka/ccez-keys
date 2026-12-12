@@ -726,7 +726,7 @@ impl View {
         self.shown.get()
     }
 
-    /// Focus moved elsewhere. Remove both hit targets without a fade.
+    /// Remove a stale preview and both hit targets without a fade.
     pub fn dismiss(&self) {
         self.shown.set(false);
         self.card_open.set(false);

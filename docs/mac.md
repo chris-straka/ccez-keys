@@ -34,8 +34,10 @@ https://claude.ai/artifact/BMPuXSqMHX8s5msaQwv6NV
   every 150 ms while active (input within 2 s, ⌥ held, or translation in
   flight). Polling slows to 1.5 s when idle and stops while asleep, locked,
   paused or in quiet apps. A click or the first keystroke after a pause
-  wakes the idle reader. The shortcut listener sends only a wake signal.
-  The reader still gets the text from the focused field.
+  wakes the idle reader. While a preview is visible or translating, a
+  keystroke also triggers a check and up to three follow-ups 25 ms apart
+  to catch editors that apply a change after the key press. The shortcut
+  listener sends only a wake signal. Text comes from the focused field.
 - The native menu in `desktop/mac/KeyboardMenu.m` follows the active macOS
   input source. Carbon Text Input Sources supplies the enabled keyboards,
   switches them and opens Emoji & Symbols. The badge follows external
@@ -112,8 +114,11 @@ point (including 。！？), or 900 ms mid-sentence. A space after the
 punctuation keeps the short wait. Selecting text keeps its usual delay.
 With one language selected, the app checks languages in learning order
 and shows the first translation with an unfamiliar word. A new edit
-hides the old preview and card. Clicking outside the field dismisses
-both immediately, even if the editor keeps its insertion point. Click
+dismisses the old translation and word card without a fade. This includes
+deleting the last character and sending a message that clears the field.
+Return keeps the preview if the editor leaves the text unchanged.
+Clicking outside the field dismisses both immediately, even if the editor
+keeps its insertion point. Click
 back into the same sentence to restore the last translation and language
 without waiting for the typing pause. Double-tap ⌘ again or switch apps
 to stop.
