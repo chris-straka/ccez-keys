@@ -11,8 +11,8 @@ https://claude.ai/artifact/BMPuXSqMHX8s5msaQwv6NV
    any app. Use the space below if needed. In a tall document, use the
    line being edited.
 2. Use the selected number of languages in learning order.
-3. Double-tap ⌘ to turn previews on or off in the current app. Hold Shift
-   and tap ⌘ once to cycle through languages, including familiar ones.
+3. Start previews automatically. Double-tap ⌘ to pause or resume them.
+   Hold Shift and tap ⌘ once to cycle through languages, including familiar ones.
 4. Skip password fields and the apps excluded in the menu.
 5. Click a word for its meaning and the Learning and Known controls.
 
@@ -48,11 +48,9 @@ https://claude.ai/artifact/BMPuXSqMHX8s5msaQwv6NV
   menu in menu bar. The system's input sources stay installed either way.
 - A small Swift helper calls Apple's on-device translator (macOS 15+).
   The worker caches answers by language and the text sent to the helper.
-- For a typed status update consisting of just “testing”, “checking”,
-  “waiting”, “trying” or “thinking” followed by a single period or
-  exclamation point, the preview and ⌥⏎ supply the implied “I am” to the
-  translator. “Testing.” then gives “Je teste.” in French. The draft and
-  replacement range stay intact. Selections and questions stay literal.
+- Previews and ⌥⏎ send the source text directly to Apple’s translator.
+  Short fragments can have awkward translations. The on-device language
+  model helps with word cards and leaves the sentence translation alone.
 - In a chat composer that expands above the field, Accessibility bounds
   place the preview beside the attachments, 6 pt above the text field.
   If the row is full or its items have no usable bounds, prefer the space
@@ -115,10 +113,13 @@ want. Pause is not the right word for it." So:
   Words on screen, Open at login and Quit belong to ccez-keys. There is
   no shared menu socket or dependency on ccez-clip.
 
-## Only after ⌘⌘
+## Translate as I type
 
-Double-tap ⌘ to turn translation on in the current app. The preview
-starts immediately for existing text. As you type, translation starts
+Previews start automatically in enabled apps. Double-tap ⌘ or click
+**Translate as I type** to pause or resume across apps. The choice survives
+restarts. Resuming requests a preview immediately for existing text.
+
+As you type, translation starts
 after 120 ms of quiet following a period, question mark or exclamation
 point (including 。！？), or 900 ms mid-sentence. A space after the
 punctuation keeps the short wait. Selecting text keeps its usual delay.
@@ -128,10 +129,8 @@ dismisses the old translation and word card without a fade. This includes
 deleting the last character and sending a message that clears the field.
 Return keeps the preview if the editor leaves the text unchanged.
 Clicking outside the field dismisses both immediately, even if the editor
-keeps its insertion point. Click
-back into the same sentence to restore the last translation and language
-without waiting for the typing pause. Double-tap ⌘ again or switch apps
-to stop.
+keeps its insertion point. Click back into the same sentence to restore
+the last translation and language without waiting for the typing pause.
 
 While translation is on, hold Shift and tap ⌘ once to see the first
 learning language even if every word is known. This also works when the
@@ -143,8 +142,9 @@ A flag appears on the right for 1.5 seconds after a cycled result arrives.
 It aligns with the main text below any readings. Click the space around
 the words to hear and copy the line even after the flag disappears.
 
-“Only after ⌘⌘” is on by default. Uncheck it for automatic previews in
-all enabled apps. Shift + ⌘ works in either mode. Each tap must take
+Check “Only after ⌘⌘” to start previews on demand in the current app.
+In this mode, another double-tap or an app switch ends the session.
+Shift + ⌘ works in either mode. Each tap must take
 under 0.3 s. For the toggle, leave less than 0.45 s between taps. Pressing another key or
 changing modifiers during the gesture cancels it.
 

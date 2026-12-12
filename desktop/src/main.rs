@@ -96,7 +96,6 @@ mod app {
         worker: Worker,
         langs: Vec<String>,
         flags: std::collections::HashMap<String, String>,
-        paused: Cell<bool>,
         /// Preview enabled by ⌘⌘ in the foreground app.
         summoned: Cell<bool>,
         summoned_in: RefCell<Option<String>>,
@@ -359,7 +358,7 @@ mod app {
     /// The typed field is read and previewed now: "Translate as I type" on,
     /// and with "Only after ⌘⌘", turned on by ⌘⌘.
     fn listening(app: &App) -> bool {
-        !app.paused.get() && (!app.prefs.borrow().shortcut || app.summoned.get())
+        app.prefs.borrow().listening(app.summoned.get())
     }
 
     /// The field reader told whether to read.
@@ -376,26 +375,30 @@ mod app {
         sync_listening(app);
     }
 
-    /// Toggle translation for this app. Edits only dismiss the old result.
-    fn toggle_summon(mtm: MainThreadMarker, app: &App) {
-        if app.paused.get() || !app.prefs.borrow().shortcut {
-            return;
-        }
-        if app.summoned.get() {
-            end_session(app);
-            app.view.toast(mtm, "Translate off");
-            return;
-        }
+    /// The menu and double Command always use the same switch.
+    fn toggle_translation(mtm: MainThreadMarker, app: &App) {
         sync_front_app(app);
         if app.front_quiet.load(Ordering::Relaxed) {
             return;
         }
-        app.ax_signal.0.lock().unwrap().update(None, 0);
-        *app.summoned_in.borrow_mut() = frontmost();
-        app.preview.borrow_mut().activate(Instant::now());
-        app.summoned.set(true);
-        app.view.toast(mtm, "Translate on");
+        let mut p = app.prefs.borrow_mut();
+        let paused = p.paused;
+        let enabled = p.toggle_translation(app.summoned.get());
+        let summoned = enabled && p.shortcut;
+        if paused != p.paused {
+            p.save(&dirs());
+        }
+        drop(p);
+        app.summoned.set(summoned);
+        *app.summoned_in.borrow_mut() = if summoned { frontmost() } else { None };
+        if enabled {
+            app.ax_signal.0.lock().unwrap().update(None, 0);
+            app.preview.borrow_mut().activate(Instant::now());
+        } else {
+            app.view.dismiss();
+        }
         sync_listening(app);
+        app.view.toast(mtm, if enabled { "Translate on" } else { "Translate off" });
     }
 
     /// Off in this app: quiet by default (and not turned back on), or turned off from the menu.
@@ -982,7 +985,7 @@ mod app {
         let prefs = crate::prefs::Prefs::load(&dirs());
         // "Translate as I type" is kept across restarts and updates; with
         // "Only after ⌘⌘" nothing is read until ⌘⌘.
-        let ax_paused = Arc::new(AtomicBool::new(prefs.paused || prefs.shortcut));
+        let ax_paused = Arc::new(AtomicBool::new(!prefs.listening(false)));
         let chat_swap_on = Arc::new(AtomicBool::new(prefs.chat_swap));
         let ax_signal: Arc<(Mutex<AxWake>, Condvar)> = Arc::default();
         let wake: Arc<dyn Fn() + Send + Sync> = Arc::new(wake_main);
@@ -1001,7 +1004,6 @@ mod app {
             meanings: crate::meaning::Meanings::new_with_wake(&dirs(), wake.clone()),
             langs,
             flags: flags(),
-            paused: Cell::new(prefs.paused),
             summoned: Cell::new(false),
             summoned_in: RefCell::default(),
             summon_flip: Arc::default(),
@@ -1285,7 +1287,7 @@ mod app {
         let mut items: Vec<_> = crate::menu::build_menu(&state).iter().map(crate::menu::Node::to_json).collect();
         for item in &mut items {
             match item["id"].as_str() {
-                Some("translate") if state.shortcut => item["shortcut"] = "⌘⌘".into(),
+                Some("translate") => item["shortcut"] = "⌘⌘".into(),
                 Some("cycle") => item["shortcut"] = "⇧⌘".into(),
                 _ => {}
             }
@@ -1349,21 +1351,7 @@ mod app {
     /// Returns Ok(true) for Quit.
     fn apply_action(mtm: MainThreadMarker, app: &App, id: &str, arg: Option<&str>) -> Result<bool, String> {
         match id {
-            "translate" => {
-                let shortcut = app.prefs.borrow().shortcut;
-                if !shortcut || app.paused.get() {
-                    let next = !app.paused.get();
-                    app.paused.set(next);
-                    let mut p = app.prefs.borrow_mut();
-                    p.paused = next;
-                    p.save(&dirs());
-                    drop(p);
-                    end_session(app);
-                }
-                if shortcut {
-                    toggle_summon(mtm, app);
-                }
-            }
+            "translate" => toggle_translation(mtm, app),
             "cycle" => app.cycle_language.store(true, Ordering::Release),
             "shortcut" => {
                 {
@@ -1502,7 +1490,7 @@ mod app {
     fn drain_and_tick(mtm: MainThreadMarker, app: &'static App) {
         // Toggle and language actions from the event tap or the menu.
         if app.summon_flip.swap(false, Ordering::AcqRel) {
-            toggle_summon(mtm, app);
+            toggle_translation(mtm, app);
         }
         if app.cycle_language.swap(false, Ordering::AcqRel) && listening(app) && !app.front_quiet.load(Ordering::Relaxed) {
             app.preview.borrow_mut().cycle(&app.langs);

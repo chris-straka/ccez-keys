@@ -53,7 +53,7 @@ impl Default for Prefs {
             off: vec![],
             on: vec![],
             paused: false,
-            shortcut: true,
+            shortcut: false,
             login_set: false,
             selection: true,
             copy_click: true,
@@ -74,6 +74,20 @@ pub fn path(dir: &std::path::Path) -> PathBuf {
 }
 
 impl Prefs {
+    #[cfg(target_os = "macos")]
+    pub fn listening(&self, summoned: bool) -> bool {
+        !self.paused && (!self.shortcut || summoned)
+    }
+
+    /// Automatic mode remembers a pause across apps and restarts. In
+    /// shortcut mode only the foreground session changes.
+    #[cfg(target_os = "macos")]
+    pub fn toggle_translation(&mut self, summoned: bool) -> bool {
+        let enabled = !self.listening(summoned);
+        self.paused = !self.shortcut && !enabled;
+        enabled
+    }
+
     pub fn load(dir: &std::path::Path) -> Prefs {
         let d = Prefs::default();
         let Ok(t) = std::fs::read_to_string(path(dir)) else {
@@ -110,5 +124,36 @@ impl Prefs {
         if std::fs::write(&tmp, v.to_string()).is_ok() {
             let _ = std::fs::rename(&tmp, path(dir));
         }
+    }
+}
+
+#[cfg(all(test, target_os = "macos"))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn new_and_legacy_preferences_start_automatically_and_remember_a_pause() {
+        let dir = std::env::temp_dir().join(format!("keys-auto-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        assert!(Prefs::default().listening(false));
+        std::fs::write(path(&dir), r#"{"shown":1,"paused":false}"#).unwrap();
+        let mut p = Prefs::load(&dir);
+        assert!(p.listening(false));
+        assert!(!p.toggle_translation(false));
+        p.save(&dir);
+        let mut p = Prefs::load(&dir);
+        assert!(!p.listening(false));
+        assert!(p.toggle_translation(false));
+        assert!(p.listening(false));
+        p.shortcut = true;
+        p.save(&dir);
+        let mut p = Prefs::load(&dir);
+        assert!(!p.listening(false));
+        assert!(p.toggle_translation(false));
+        assert!(p.listening(true));
+        assert!(!p.listening(false));
+        assert!(!p.toggle_translation(true));
+        assert!(!p.paused);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

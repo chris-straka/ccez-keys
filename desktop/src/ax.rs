@@ -618,7 +618,7 @@ pub struct SwapTarget {
     value: String,
     selection: (usize, usize),
     start: usize,
-    text: String,
+    pub text: String,
     chat: bool,
 }
 
@@ -686,13 +686,6 @@ impl SwapTarget {
         let value = attr(el.0, "AXValue").and_then(|r| string(&r))?;
         let (start, text) = swap_span(&value, selection, chat)?;
         same_focus(el.0, pid).then_some(Self { el, pid, value, selection, start, text, chat })
-    }
-
-    pub fn translation_input(&self) -> std::borrow::Cow<'_, str> {
-        match crate::apple::typed_statement(&self.text, self.selection.1 != 0) {
-            Some(statement) => statement.into(),
-            None => self.text.as_str().into(),
-        }
     }
 
     pub fn replace(&self, out: &str) -> bool {

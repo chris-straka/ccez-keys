@@ -266,7 +266,7 @@ impl Swapper {
                     if helper.is_none() {
                         helper = crate::apple::Helper::start();
                     }
-                    let result = helper.as_mut().map(|h| h.translate("en", &to, &target.translation_input()));
+                    let result = helper.as_mut().map(|h| h.translate("en", &to, &target.text));
                     if eligible() != Some(pid) {
                         return;
                     }
