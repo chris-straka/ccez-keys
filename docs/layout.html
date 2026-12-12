@@ -535,7 +535,8 @@ svg.i { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-widt
         <div class="row">⌨　Show Emoji &amp; Symbols</div>
         <div class="row">⌨　Show Keyboard Viewer</div><hr>
         <div class="row on"><small>⌘⌘</small>Translate as I type</div>
-        <div class="row"><small>⇧⌘</small>Show French</div>
+        <div class="row"><small>⌘⇧</small>Next language</div>
+        <div class="row"><small>⌘⌃⇧</small>Previous language</div>
         <div class="row"><small>❯</small>Translation settings</div>
         <div class="row"><small>❯</small>Words on screen</div><hr>
         <div class="row">Open Keyboard Settings…</div>
@@ -561,10 +562,11 @@ svg.i { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-widt
   <section id="mac-preview">
     <h2>Mac · Translate as I type</h2>
     <div class="mac-chat">
-      <div class="mac-sample" id="mac-flags">
-        <div class="mac-line" lang="ja"><span>テスト</span></div>
-        <div class="mac-line" lang="ja"><span>テスト</span> 🇯🇵</div>
-        <div class="mac-line" lang="zh"><span>测试</span> 🇨🇳</div>
+      <div class="mac-sample" id="mac-cycle">
+        <div class="mac-line" lang="ja"><span>駅はどこですか？</span></div>
+      </div>
+      <div class="mac-draft" lang="de" style="margin-bottom:32px">Wo ist der Bahnhof?
+        <div aria-hidden="true">＋ <b>↑</b></div>
       </div>
       <div class="mac-sample"><div class="mac-line" lang="fr"><span>Si le temps reste aussi beau demain, on pourrait prendre le premier train pour la côte et se promener sur la plage avant de rentrer dîner.</span></div></div>
       <div class="mac-draft" lang="de">Wenn das Wetter morgen so schön bleibt, könnten wir den ersten Zug an die Küste nehmen und vor dem Abendessen am Strand spazieren gehen.

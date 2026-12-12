@@ -137,10 +137,6 @@ typedef void (*Action)(const char *, const char *);
             continue;
         }
         NSString *title = node[@"title"];
-        if ([node[@"id"] isEqual:@"cycle"]) {
-            NSString *language = [NSLocale.currentLocale localizedStringForLanguageCode:node[@"arg"]];
-            title = [@"Show " stringByAppendingString:language ?: node[@"arg"]];
-        }
         SEL action = node[@"id"] ? @selector(run:) : NULL;
         if ([node[@"id"] isEqual:@"keyboard_settings"]) action = @selector(keyboardSettings:);
         NSMenuItem *item = [self add:title to:menu action:action];

@@ -155,7 +155,6 @@ pub struct View {
     offset: std::cell::Cell<usize>,
     layout: std::cell::Cell<(f64, usize)>,
     editor: std::cell::Cell<Editor>,
-    flag_visible: std::cell::Cell<bool>,
     place: std::cell::Cell<Place>,
     toast: Retained<NSPanel>,
     toast_bg: Retained<NSBox>,
@@ -164,7 +163,7 @@ pub struct View {
     toast_on: std::rc::Rc<std::cell::Cell<bool>>,
 }
 
-/// A row's click tag (-1000 - row): its flag and blank space read it aloud.
+/// A row's click tag (-1000 - row): its punctuation and blank space read it aloud.
 pub fn row_tag(row: usize) -> isize {
     -1000 - row as isize
 }
@@ -451,7 +450,6 @@ impl View {
             offset: Default::default(),
             layout: Default::default(),
             editor: Default::default(),
-            flag_visible: Default::default(),
             place: std::cell::Cell::new(Place::default()),
             toast,
             toast_bg,
@@ -461,7 +459,7 @@ impl View {
         }
     }
 
-    /// Lay out the text first, with an optional flag after the first line.
+    /// Lay out the translation and any readings.
     /// Each word's button tag is row * WORDS + its index.
     fn build(&self, mtm: MainThreadMarker, rows: &[Row]) -> (f64, f64) {
         let Some(content) = self.bg.contentView() else {
@@ -489,15 +487,10 @@ impl View {
             let mut parts: Vec<(Retained<objc2_app_kit::NSView>, f64, f64)> = Vec::new();
             let cjk = r.toks.iter().any(|t| !t.reading.is_empty()) || matches!(r.lang.as_str(), "ja" | "zh");
             let size = if cjk { CJK } else { TEXT };
-            let mut flag = (self.flag_visible.get() && !r.flag.is_empty()).then(|| {
-                let tok = Tok { text: r.flag.clone(), reading: String::new(), word: true, key: String::new(), status: 0 };
-                word_button(mtm, &self.clicker, &tok, TEXT - 2.0, row_tag(ri))
-            });
-            let flag_width = flag.as_ref().map_or(0.0, |b| b.frame().size.width + 6.0);
             let has_ruby = r.toks.iter().any(|t| !t.reading.is_empty());
             let reading_h = if has_ruby { label(mtm, "あ", READING, true).frame().size.height - 2.0 } else { 0.0 };
             let text_h = label(mtm, "Ag", size, false).frame().size.height;
-            let limit = (max_w - 2.0 * PAD_X - flag_width).max(1.0);
+            let limit = (max_w - 2.0 * PAD_X).max(1.0);
             let dots = label(mtm, "…", size, false);
             let dw = dots.frame().size.width;
             let mut items = Vec::new();
@@ -553,12 +546,6 @@ impl View {
                 if line.more {
                     parts.push((Retained::into_super(Retained::into_super(dots.clone())), x, 0.0));
                     x += dw;
-                }
-                if let Some(b) = flag.take() {
-                    // Align to the main text, excluding any furigana or pinyin.
-                    let y = (text_h - b.frame().size.height) / 2.0;
-                    parts.push((Retained::into_super(Retained::into_super(b)), x + 6.0, y));
-                    x += flag_width;
                 }
                 widest = widest.max(x);
                 built.push((ri, std::mem::take(&mut parts), text_h + reading_h));
@@ -689,27 +676,27 @@ impl View {
         self.offset.set(next);
         let rows = self.rows.borrow().clone();
         self.size.set(self.build(mtm, &rows));
-        self.show(mtm, &rows, self.place.get(), self.editor.get(), self.flag_visible.get());
+        self.show(mtm, &rows, self.place.get(), self.editor.get());
     }
 
     /// The same panel provides immediate, non-interactive feedback while
     /// the editor wakes and the translator prepares its first result.
     pub fn loading(&self, mtm: MainThreadMarker, place: Place, editor: Editor) {
-        self.display(mtm, &[], place, editor, false);
+        self.display(mtm, &[], place, editor);
     }
 
     pub fn interactive(&self) -> bool {
         !self.panel.ignoresMouseEvents()
     }
 
-    pub fn show(&self, mtm: MainThreadMarker, rows: &[Row], place: Place, editor: Editor, show_flag: bool) {
+    pub fn show(&self, mtm: MainThreadMarker, rows: &[Row], place: Place, editor: Editor) {
         if rows.iter().all(pending) {
             return self.hide();
         }
-        self.display(mtm, rows, place, editor, show_flag);
+        self.display(mtm, rows, place, editor);
     }
 
-    fn display(&self, mtm: MainThreadMarker, rows: &[Row], place: Place, editor: Editor, show_flag: bool) {
+    fn display(&self, mtm: MainThreadMarker, rows: &[Row], place: Place, editor: Editor) {
         self.panel.setIgnoresMouseEvents(rows.is_empty());
         self.place.set(place);
         self.editor.set(editor);
@@ -732,12 +719,9 @@ impl View {
         let width = room.filter(|&room| room >= 400.0).map_or(width, |room| width.min(room));
         let lines = if rows.len() as f64 * 2.0 * 40.0 <= vis.size.height / 2.0 { 2 } else { 1 };
         let resized = self.layout.replace((width, lines)) != (width, lines);
-        let flag_changed = self.flag_visible.replace(show_flag) != show_flag;
         let reset = resized || (!self.shown.get() && self.offset.get() != 0) || *self.rows.borrow() != rows;
-        if reset || flag_changed {
-            if reset {
-                self.offset.set(0);
-            }
+        if reset {
+            self.offset.set(0);
             self.size.set(self.build(mtm, rows));
             *self.rows.borrow_mut() = rows.to_vec();
         }

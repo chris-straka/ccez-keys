@@ -12,7 +12,8 @@ https://claude.ai/artifact/BMPuXSqMHX8s5msaQwv6NV
    line being edited.
 2. Use the selected number of languages in learning order.
 3. Start previews automatically. Double-tap ⌘ to pause or resume them.
-   Hold Shift and tap ⌘ once to cycle through languages, including familiar ones.
+   Hold ⌘ and tap Shift to cycle forward. Hold ⌘ and Control and tap Shift
+   to cycle backward. Both include languages where every word is familiar.
 4. Skip password fields and the apps excluded in the menu.
 5. Click a word for its meaning and the Learning and Known controls.
 
@@ -61,7 +62,7 @@ https://claude.ai/artifact/BMPuXSqMHX8s5msaQwv6NV
 
 - Languages appear in order (1/2/4/6/8/All, default 1), with furigana and
   per-character pinyin. Automatic previews skip fully known translations
-  and translations identical to the original. Shift + ⌘ allows both.
+  and translations identical to the original. Manual cycling allows both.
 - Keyboard abbreviations such as “cmd” carried over from the source are
   dimmed and left out of vocabulary study. They stay in the translation.
 - Word cards open above the clicked word when space permits. The card
@@ -73,7 +74,8 @@ https://claude.ai/artifact/BMPuXSqMHX8s5msaQwv6NV
   `~/.config/ccez-keys/words-server` (one line, outside the repo).
 - Dictionaries (ja, zh) come from ccez-lang-core's release, checked
   against SHA256SUMS.
-- Click a line's flag or blank space: read aloud and copied. A pointing hand over words; the card has Copy. Right-click a line: it replaces the sentence typed (Accessibility where the app takes it, else typed over; ⌘Z undoes it). Not yet: hover to hear.
+- Click the space around the words to hear and copy the translation.
+  Right-click the line to replace the sentence and use ⌘Z to undo.
 
 ## Next (owner, 2026-11-09)
 
@@ -104,8 +106,8 @@ want. Pause is not the right word for it." So:
   switch it off again).
 - **Translate as I type** reflects whether previews are on in the current
   app. The menu and ⌘⌘ control the same session. When the field has a
-  sentence, the menu names the next language in the cycle. Choosing it
-  leaves the input source unchanged.
+  sentence, the menu offers **Next language** and **Previous language**.
+  Cycling leaves the keyboard input source unchanged.
 - **Translation settings** includes “Only after ⌘⌘”, language count, readings,
   selection, word actions and in-place translation. “Off in [app]” appears in
   automatic mode. With “Only after ⌘⌘” on, it appears only for blocked
@@ -132,21 +134,22 @@ Clicking outside the field dismisses both immediately, even if the editor
 keeps its insertion point. Click back into the same sentence to restore
 the last translation and language without waiting for the typing pause.
 
-While translation is on, hold Shift and tap ⌘ once to see the first
-learning language even if every word is known. This also works when the
-automatic search found nothing. If the first language is already showing,
-the gesture goes straight to the next one. Repeat to cycle in learning
-order, one language at a time. Unavailable languages are skipped. Editing
-the sentence restores automatic choice. Vocabulary marks stay intact.
-A flag appears on the right for 1.5 seconds after a cycled result arrives.
-It aligns with the main text below any readings. Click the space around
-the words to hear and copy the line even after the flag disappears.
+While translation is on, hold ⌘ and tap Shift to cycle forward.
+If the first language was skipped because every word was known, the
+first forward tap brings it back. This works even if the automatic search
+showed nothing. Hold ⌘ and Control and tap Shift to go back from the
+displayed language, starting at the end of the list if nothing is showing.
+Keep ⌘ held to repeat and add or release Control between taps.
+
+Both directions wrap, skip unavailable languages and show one translation
+at a time without a flag or label. Editing restores automatic choice.
+Vocabulary marks stay intact.
 
 Check “Only after ⌘⌘” to start previews on demand in the current app.
 In this mode, another double-tap or an app switch ends the session.
-Shift + ⌘ works in either mode. Each tap must take
-under 0.3 s. For the toggle, leave less than 0.45 s between taps. Pressing another key or
-changing modifiers during the gesture cancels it.
+Cycling works in either mode. Each tap must take under 0.3 s. For the
+toggle, leave less than 0.45 s between taps. A shortcut key or a change
+to the held modifiers during a tap cancels it.
 
 Right-click a translated line to replace the sentence. ⌘Z undoes it.
 “⌥⏎ Translate in place” works independently of previews in compatible

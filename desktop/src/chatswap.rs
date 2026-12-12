@@ -1,6 +1,7 @@
 //! ⌥⏎ translates in place with the local helper. Only claim the shortcut
 //! when the focused editor can supply a safe, writable target.
 
+use crate::preview::Direction;
 use std::ffi::c_void;
 use std::sync::{Arc, Mutex, mpsc};
 
@@ -40,96 +41,91 @@ struct Tap {
     activity: Box<dyn Fn() + Send>,
     /// ⇧⌘3, 4, 5 or 6 pressed (a screenshot coming); the key goes on.
     shot: Box<dyn Fn() + Send>,
-    /// Two bare ⌘ taps toggle, one tap with Shift cycles.
-    summon: Box<dyn Fn(bool) + Send>,
-    taps: std::cell::RefCell<DoubleTap>,
+    gesture: Box<dyn Fn(Gesture) + Send>,
+    taps: std::cell::RefCell<ModifierTaps>,
     start: std::time::Instant,
 }
 
-/// One short ⌘ press with Shift held throughout, or two bare presses.
-#[derive(Default)]
-pub struct DoubleTap {
-    down_at: Option<u64>,
-    clean: bool,
-    last_tap: Option<u64>,
-    shifted: bool,
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Gesture {
+    Toggle,
+    Cycle(Direction),
 }
 
-impl DoubleTap {
+#[derive(Default)]
+struct ModifierTaps {
+    mods: u64,
+    down_at: Option<u64>,
+    last_command: Option<u64>,
+    shortcut: bool,
+}
+
+const COMMAND: u64 = 0x0010_0000;
+const CONTROL: u64 = 0x0004_0000;
+const SHIFT: u64 = 0x0002_0000;
+
+impl ModifierTaps {
     const PRESS_MS: u64 = 300;
     const GAP_MS: u64 = 450;
 
-    /// The modifiers changed (`flags` as they are now, at `now` ms): true on a complete gesture.
-    pub fn flags(&mut self, flags: u64, now: u64) -> bool {
-        const CMD: u64 = 0x0010_0000;
-        const MODS: u64 = 0x0002_0000 | 0x0004_0000 | 0x0008_0000 | CMD | 0x0080_0000; // shift, control, option, command, fn
-        const SHIFT: u64 = 0x0002_0000;
-        let shifted = flags & SHIFT != 0;
-        // Shift has to be held before ⌘ and through its release.
-        // Changing it mid-press, or pressing a shortcut, invalidates the gesture.
-        if shifted != self.shifted {
-            self.shifted = shifted;
-            self.key();
-            if flags & CMD != 0 {
+    /// Commit on release so a screenshot or other shortcut can cancel the
+    /// tap. Command can stay down through any number of Shift taps.
+    fn flags(&mut self, flags: u64, now: u64) -> Option<Gesture> {
+        const MODS: u64 = COMMAND | CONTROL | SHIFT | 0x0008_0000 | 0x0080_0000; // also Option, Fn
+        let mods = flags & MODS;
+        let old = std::mem::replace(&mut self.mods, mods);
+        let short = self.down_at.take().is_some_and(|d| now.saturating_sub(d) < Self::PRESS_MS);
+        if mods & COMMAND == 0 {
+            self.shortcut = false;
+        }
+        if old == 0 && mods == COMMAND {
+            self.down_at = Some(now);
+            return None;
+        }
+        let last = self.last_command.take();
+        if old == COMMAND && mods == 0 && short {
+            if last.is_some_and(|t| now.saturating_sub(t) < Self::GAP_MS) {
+                return Some(Gesture::Toggle);
+            }
+            self.last_command = Some(now);
+        }
+        // Control may be added or removed between taps, never during one.
+        if !self.shortcut && (old ^ mods) == SHIFT && (mods & !(CONTROL | SHIFT)) == COMMAND {
+            if mods & SHIFT != 0 {
                 self.down_at = Some(now);
-                return false;
+            } else if short {
+                return Some(Gesture::Cycle(if mods & CONTROL == 0 { Direction::Next } else { Direction::Previous }));
             }
         }
-        let mods = flags & MODS & !SHIFT;
-        if mods == CMD {
-            if self.down_at.is_none() {
-                self.down_at = Some(now);
-                self.clean = true;
-            }
-            return false;
-        }
-        if mods == 0 {
-            if let Some(d) = self.down_at.take() {
-                if self.clean && now.saturating_sub(d) < Self::PRESS_MS {
-                    if self.shifted || self.last_tap.is_some_and(|l| now.saturating_sub(l) < Self::GAP_MS) {
-                        self.last_tap = None;
-                        return true;
-                    }
-                    self.last_tap = Some(now);
-                } else {
-                    self.last_tap = None;
-                }
-            }
-            return false;
-        }
-        // Another modifier with it, or alone: not a ⌘ tap.
-        self.down_at = (flags & CMD != 0).then_some(now);
-        self.key();
-        false
+        None
     }
 
-    /// A key went down: whatever ⌘ was doing, it was a shortcut.
-    pub fn key(&mut self) {
-        self.clean = false;
-        self.last_tap = None;
+    /// A real shortcut (including ⌘-Tab) owns this Command hold.
+    fn key(&mut self) {
+        self.down_at = None;
+        self.last_command = None;
+        self.shortcut = self.mods & COMMAND != 0;
     }
 }
 
 /// ⇧⌘ with 3, 4, 5 or 6: macOS's screenshot keys.
 pub fn is_screenshot_key(keycode: i64, flags: u64) -> bool {
-    const SHIFT: u64 = 0x0002_0000;
-    const CMD: u64 = 0x0010_0000;
-    matches!(keycode, 20 | 21 | 23 | 22) && flags & SHIFT != 0 && flags & CMD != 0
+    matches!(keycode, 20 | 21 | 23 | 22) && flags & SHIFT != 0 && flags & COMMAND != 0
 }
 
 extern "C" fn callback(_proxy: Ref, kind: u32, event: Ref, info: *mut c_void) -> Ref {
     let tap = unsafe { &*(info as *const Tap) };
     // Turned off by the system for a slow answer, or by input: back on.
     if kind == 0xFFFF_FFFE || kind == 0xFFFF_FFFF {
+        *tap.taps.borrow_mut() = ModifierTaps::default();
         unsafe { CGEventTapEnable(tap.port, true) };
         return event;
     }
-    // Modifiers changed (12): the double ⌘. The event always goes on.
+    // Modifiers always go on to macOS.
     if kind == 12 {
         let now = tap.start.elapsed().as_millis() as u64;
-        let mut taps = tap.taps.borrow_mut();
-        if taps.flags(unsafe { CGEventGetFlags(event) }, now) {
-            (tap.summon)(taps.shifted);
+        if let Some(gesture) = tap.taps.borrow_mut().flags(unsafe { CGEventGetFlags(event) }, now) {
+            (tap.gesture)(gesture);
         }
         return event;
     }
@@ -160,7 +156,6 @@ extern "C" fn scroll_callback(_proxy: Ref, kind: u32, event: Ref, info: *mut c_v
         unsafe { CGEventTapEnable(tap.port, true) };
         return event;
     }
-    const SHIFT: u64 = 0x0002_0000;
     // A scroll (22) with Shift held, while the preview is up.
     if kind != 22 || unsafe { CGEventGetFlags(event) } & SHIFT == 0 || !(tap.on)() {
         return event;
@@ -196,14 +191,9 @@ pub fn scroll_tap(on: impl Fn() -> bool + 'static, step: impl Fn(f64, bool) + 's
 
 /// Starts watching for ⌥⏎ on a run loop of its own (every key-down passes
 /// through it: on the main one it waited on the app's Accessibility reads):
-/// `try_swap` returns true only when it accepts the shortcut; `shot` runs before a screenshot key goes on; `summon` on a
-/// double ⌘ or Shift then ⌘. All run on the tap's thread.
-pub fn start(
-    try_swap: impl Fn() -> bool + Send + 'static,
-    shot: impl Fn() + Send + 'static,
-    summon: impl Fn(bool) + Send + 'static,
-    activity: impl Fn() + Send + 'static,
-) -> bool {
+/// `try_swap` accepts a swap, `shot` runs before a screenshot and `gesture`
+/// forwards the toggle and language taps. All run on the tap's thread.
+pub fn start(try_swap: impl Fn() -> bool + Send + 'static, shot: impl Fn() + Send + 'static, gesture: impl Fn(Gesture) + Send + 'static, activity: impl Fn() + Send + 'static) -> bool {
     let (tx, rx) = mpsc::channel();
     let spawned = std::thread::Builder::new().name("chat-swap tap".into()).spawn(move || {
         let tap = Box::leak(Box::new(Tap {
@@ -211,7 +201,7 @@ pub fn start(
             try_swap: Box::new(try_swap),
             activity: Box::new(activity),
             shot: Box::new(shot),
-            summon: Box::new(summon),
+            gesture: Box::new(gesture),
             taps: Default::default(),
             start: std::time::Instant::now(),
         }));
@@ -309,85 +299,64 @@ mod tests {
         assert!(!is_screenshot_key(21, 0x0010_0000));
     }
 
-    const CMD: u64 = 0x0010_0100;
-    const CMD_SHIFT: u64 = 0x0012_0100;
+    // Include a device-specific flag as macOS does.
+    const CMD: u64 = COMMAND | 0x100;
+    const BACK: u64 = CMD | CONTROL;
 
-    #[test]
-    fn double_command() {
-        let mut d = DoubleTap::default();
-        assert!(!d.flags(CMD, 0));
-        assert!(!d.flags(0, 80));
-        assert!(!d.flags(CMD, 200));
-        assert!(d.flags(0, 270), "two quick taps");
-        // A third tap starts over.
-        assert!(!d.flags(CMD, 350));
-        assert!(!d.flags(0, 400));
+    fn gestures(events: &[u64]) -> Vec<Gesture> {
+        let mut d = ModifierTaps::default();
+        events.iter().enumerate().filter_map(|(i, &mods)| d.flags(mods, i as u64 * 45)).collect()
     }
 
     #[test]
-    fn each_command_tap_with_shift_cycles() {
-        let mut d = DoubleTap::default();
-        let shift = 0x0002_0000;
-        for (i, flags) in [shift, CMD_SHIFT, shift, CMD_SHIFT, shift, 0, CMD, 0, CMD, 0].into_iter().enumerate() {
-            if d.flags(flags, i as u64 * 65) {
-                assert!(matches!(i, 2 | 4 | 9));
-                assert_eq!(d.shifted, i != 9);
-            } else {
-                assert!(!matches!(i, 2 | 4 | 9));
-            }
+    fn repeat_shift_and_change_direction_without_releasing_command() {
+        use Direction::{Next, Previous};
+        use Gesture::{Cycle, Toggle};
+        let events = [CMD, CMD | SHIFT, CMD, CMD | SHIFT, CMD, BACK, BACK | SHIFT, BACK, BACK | SHIFT, BACK, CMD, CMD | SHIFT, CMD, 0, CMD, 0, CMD, 0];
+        assert_eq!(gestures(&events), [Cycle(Next), Cycle(Next), Cycle(Previous), Cycle(Previous), Cycle(Next), Toggle]);
+        assert_eq!(gestures(&[CONTROL, BACK, BACK | SHIFT, BACK, CONTROL, 0]), [Cycle(Previous)]);
+        assert_eq!(gestures(&[CMD, 0, CMD, 0, CMD, 0]), [Toggle]);
+    }
+
+    #[test]
+    fn holding_shift_first_or_changing_the_chord_does_nothing() {
+        for events in [
+            vec![SHIFT, CMD | SHIFT, SHIFT, 0],
+            vec![SHIFT, CMD | SHIFT, CMD, 0],
+            vec![CMD, CMD | SHIFT, SHIFT, 0],
+            vec![CMD, CMD | SHIFT, BACK | SHIFT, BACK, CMD, 0],
+            vec![BACK, BACK | SHIFT, CMD | SHIFT, CMD, 0],
+            vec![CMD | 0x80000, CMD | 0x80000 | SHIFT, CMD | 0x80000, 0],
+            vec![CMD, 0, CMD, SHIFT, 0],
+        ] {
+            assert!(gestures(&events).is_empty());
         }
+        assert_eq!(gestures(&[CMD, 0, CMD, CMD | SHIFT, CMD, 0, CMD, 0]), [Gesture::Cycle(Direction::Next)]);
     }
 
     #[test]
-    fn mixed_taps_and_shift_command_shortcuts_do_nothing() {
-        let shift = 0x0002_0000;
-        let mut d = DoubleTap::default();
-        // Screenshot or other shortcut, Shift released first, Command
-        // pressed first, extra modifier, then one plain Command.
-        for (i, flags) in [shift, CMD_SHIFT, shift, CMD_SHIFT, CMD, 0, CMD, CMD_SHIFT, shift, shift | 0x80000, CMD_SHIFT | 0x80000, CMD_SHIFT, shift, 0, CMD, 0].into_iter().enumerate() {
-            if i == 2 {
-                d.key();
+    fn other_shortcuts_and_slow_taps_do_not_fire() {
+        for base in [CMD, BACK] {
+            let mut d = ModifierTaps::default();
+            d.flags(base, 0);
+            d.flags(base | SHIFT, 40);
+            d.key();
+            for (i, flags) in [base, base | SHIFT, base, 0, CMD, 0].into_iter().enumerate() {
+                assert_eq!(d.flags(flags, 80 + i as u64 * 40), None);
             }
-            assert!(!d.flags(flags, i as u64 * 45));
+            d.flags(base, 400);
+            d.flags(base | SHIFT, 440);
+            assert_eq!(d.flags(base, 740), None);
         }
-    }
-
-    #[test]
-    fn not_double_command() {
-        // Too far apart.
-        let mut d = DoubleTap::default();
-        d.flags(CMD, 0);
-        d.flags(0, 80);
-        d.flags(CMD, 700);
-        assert!(!d.flags(0, 760));
-        // Held too long.
-        let mut d = DoubleTap::default();
-        d.flags(CMD, 0);
-        d.flags(0, 80);
-        d.flags(CMD, 150);
-        assert!(!d.flags(0, 600));
-        // ⌘C then ⌘: a shortcut, not a tap.
-        let mut d = DoubleTap::default();
-        d.flags(CMD, 0);
+        let mut d = ModifierTaps::default();
+        for (mods, ms) in [(CMD, 0), (0, 60), (CMD, 700), (0, 740), (CMD, 750), (0, 1060)] {
+            assert_eq!(d.flags(mods, ms), None);
+        }
+        d.flags(CMD, 1100);
+        d.flags(0, 1170);
         d.key();
-        d.flags(0, 90);
-        d.flags(CMD, 200);
-        assert!(!d.flags(0, 260));
-        // ⇧⌘ in between.
-        let mut d = DoubleTap::default();
-        d.flags(CMD, 0);
-        d.flags(0, 80);
-        d.flags(CMD, 150);
-        d.flags(CMD_SHIFT, 170);
-        d.flags(CMD, 190);
-        assert!(!d.flags(0, 230));
-        // A key typed between the taps.
-        let mut d = DoubleTap::default();
-        d.flags(CMD, 0);
-        d.flags(0, 80);
-        d.key();
-        d.flags(CMD, 200);
-        assert!(!d.flags(0, 260));
+        d.flags(CMD, 1200);
+        assert_eq!(d.flags(0, 1240), None);
     }
 
     #[test]

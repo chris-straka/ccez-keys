@@ -66,7 +66,7 @@ impl Node {
 
 pub struct MenuState {
     pub listening: bool,
-    pub next_language: Option<String>,
+    pub can_cycle: bool,
     pub shortcut: bool,
     pub shown: usize,
     pub readings: bool,
@@ -158,10 +158,9 @@ pub fn build_menu(s: &MenuState) -> Vec<Node> {
     ];
 
     let mut items = vec![Node::Check { id: "translate".into(), title: "Translate as I type".into(), checked: s.listening, arg: None }];
-    if s.listening
-        && let Some(lang) = &s.next_language
-    {
-        items.push(Node::Action { id: "cycle".into(), title: "Next language".into(), arg: Some(lang.clone()) });
+    if s.listening && s.can_cycle {
+        items.push(Node::Action { id: "cycle".into(), title: "Next language".into(), arg: None });
+        items.push(Node::Action { id: "cycle_back".into(), title: "Previous language".into(), arg: None });
     }
     if let Some((bundle, name, is_quiet)) = &s.front
         // A saved exclusion blocks ⌘⌘ too. Keep it reachable so it can be cleared.
@@ -188,7 +187,7 @@ mod tests {
     fn sample_state() -> MenuState {
         MenuState {
             listening: true,
-            next_language: Some("fr".into()),
+            can_cycle: true,
             shortcut: true,
             shown: 6,
             readings: true,
@@ -228,8 +227,10 @@ mod tests {
         assert_eq!(json[0]["title"], "Translate as I type");
         assert_eq!(json[0]["checked"], true);
         assert_eq!(json[1]["id"], "cycle");
-        assert_eq!(json[1]["arg"], "fr");
-        assert_eq!(json[2]["items"][0]["id"], "shortcut");
+        assert_eq!(json[1]["title"], "Next language");
+        assert_eq!(json[2]["id"], "cycle_back");
+        assert_eq!(json[2]["title"], "Previous language");
+        assert_eq!(json[3]["items"][0]["id"], "shortcut");
         let n = json.len();
         assert_eq!(json[n - 3]["id"], "keyboard_settings");
         assert_eq!(json[n - 2]["id"], "login");
@@ -247,8 +248,11 @@ mod tests {
     #[test]
     fn cycle_only_available_with_a_live_sentence() {
         let mut s = sample_state();
-        s.next_language = None;
-        assert!(!build_menu(&s).iter().any(|n| matches!(n, Node::Action { id, .. } if id == "cycle")));
+        for (listening, can_cycle) in [(false, true), (true, false)] {
+            s.listening = listening;
+            s.can_cycle = can_cycle;
+            assert!(!build_menu(&s).iter().any(|n| matches!(n, Node::Action { id, .. } if id.starts_with("cycle"))));
+        }
     }
 
     #[test]

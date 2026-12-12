@@ -69,7 +69,8 @@ mod app {
     use crate::worker::Worker;
     use crate::{ax, worker};
 
-    use crate::preview::PENDING;
+    use crate::chatswap::Gesture;
+    use crate::preview::{Direction, PENDING};
 
     /// Apps where nothing shows (docs/mac.md, decision 4): terminals, code
     /// editors and password managers.
@@ -99,9 +100,8 @@ mod app {
         /// Preview enabled by ⌘⌘ in the foreground app.
         summoned: Cell<bool>,
         summoned_in: RefCell<Option<String>>,
-        /** A ⌘⌘ from the key tap's thread, for the main thread. */
-        summon_flip: Arc<AtomicBool>,
-        cycle_language: Arc<AtomicBool>,
+        /// Preserve the order and count of taps between main-thread wakeups.
+        gestures: std::sync::mpsc::Receiver<Gesture>,
         engine: std::sync::Arc<ccez_keys_core::Engine>,
         /** The word whose card is open: language, dictionary form, as shown. */
         card: RefCell<Option<(String, String, String)>>,
@@ -573,7 +573,7 @@ mod app {
         );
         let p = app.preview.borrow();
         if out.show {
-            app.view.show(mtm, &p.line, p.place, editor, out.show_flag);
+            app.view.show(mtm, &p.line, p.place, editor);
         } else if loading {
             app.view.loading(mtm, p.place, editor);
         }
@@ -721,7 +721,7 @@ mod app {
                 toks: vec![crate::view::Tok { text: t.to_string(), reading: String::new(), word: true, key: t.to_string(), status: 0 }],
             })
             .collect();
-        view.show(mtm, &lines, ax::Place { caret: Some(ax::Rect { x: 300.0, y: 300.0, w: 2.0, h: 18.0 }), frame: None }, Editor::Standard, false);
+        view.show(mtm, &lines, ax::Place { caret: Some(ax::Rect { x: 300.0, y: 300.0, w: 2.0, h: 18.0 }), frame: None }, Editor::Standard);
         // Fades in, stays a moment, fades out, quits.
         let out = RcBlock::new(move |_t: NonNull<NSTimer>| view.hide());
         unsafe { NSTimer::scheduledTimerWithTimeInterval_repeats_block(1.5, false, &out) };
@@ -990,6 +990,7 @@ mod app {
         let ax_signal: Arc<(Mutex<AxWake>, Condvar)> = Arc::default();
         let wake: Arc<dyn Fn() + Send + Sync> = Arc::new(wake_main);
 
+        let (gesture_tx, gestures) = std::sync::mpsc::channel();
         let app: &'static App = Box::leak(Box::new(App {
             view: View::new(mtm),
             worker: Worker::start_with_wake(
@@ -1006,8 +1007,7 @@ mod app {
             flags: flags(),
             summoned: Cell::new(false),
             summoned_in: RefCell::default(),
-            summon_flip: Arc::default(),
-            cycle_language: Arc::default(),
+            gestures,
             prefs: RefCell::new(prefs),
             typing_in: RefCell::default(),
             preview: RefCell::new(crate::preview::Preview::new(Instant::now())),
@@ -1072,14 +1072,9 @@ mod app {
                 screenshot_on_main();
                 wake_main();
             },
-            {
-                let flip = app.summon_flip.clone();
-                let cycle = app.cycle_language.clone();
-                move |shifted| {
-                    let action = if shifted { &cycle } else { &flip };
-                    action.store(true, Ordering::Release);
-                    wake_main();
-                }
+            move |gesture| {
+                let _ = gesture_tx.send(gesture);
+                wake_main();
             },
             {
                 // Signal activity only. The reader checks what the editor
@@ -1201,7 +1196,7 @@ mod app {
                     }
                     t if t <= -1_000_000 => swap(app, (-1_000_000 - t) as usize),
                     t if t <= -1000 => {
-                        // A line's flag, marks or blank space: the line read aloud and copied.
+                        // A line's marks or blank space: the line read aloud and copied.
                         let rows = app.preview.borrow().line.clone();
                         if let Some(r) = rows.get((-1000 - t) as usize).filter(|r| !r.toks.iter().any(|t| t.key == PENDING)) {
                             let text: String = r.toks.iter().map(|t| t.text.as_str()).collect::<String>().trim().to_string();
@@ -1288,7 +1283,8 @@ mod app {
         for item in &mut items {
             match item["id"].as_str() {
                 Some("translate") => item["shortcut"] = "⌘⌘".into(),
-                Some("cycle") => item["shortcut"] = "⇧⌘".into(),
+                Some("cycle") => item["shortcut"] = "⌘⇧".into(),
+                Some("cycle_back") => item["shortcut"] = "⌘⌃⇧".into(),
                 _ => {}
             }
         }
@@ -1326,7 +1322,7 @@ mod app {
         });
         crate::menu::MenuState {
             listening: listening(app) && !app.front_quiet.load(Ordering::Relaxed),
-            next_language: app.preview.borrow().next_language(&app.langs).map(|i| app.langs[i].clone()),
+            can_cycle: app.preview.borrow().can_cycle(&app.langs),
             shortcut: p.shortcut,
             shown: p.shown,
             readings: p.readings,
@@ -1352,7 +1348,8 @@ mod app {
     fn apply_action(mtm: MainThreadMarker, app: &App, id: &str, arg: Option<&str>) -> Result<bool, String> {
         match id {
             "translate" => toggle_translation(mtm, app),
-            "cycle" => app.cycle_language.store(true, Ordering::Release),
+            "cycle" => cycle_language(app, Direction::Next),
+            "cycle_back" => cycle_language(app, Direction::Previous),
             "shortcut" => {
                 {
                     let mut p = app.prefs.borrow_mut();
@@ -1487,14 +1484,19 @@ mod app {
         }
     }
 
-    fn drain_and_tick(mtm: MainThreadMarker, app: &'static App) {
-        // Toggle and language actions from the event tap or the menu.
-        if app.summon_flip.swap(false, Ordering::AcqRel) {
-            toggle_translation(mtm, app);
-        }
-        if app.cycle_language.swap(false, Ordering::AcqRel) && listening(app) && !app.front_quiet.load(Ordering::Relaxed) {
-            app.preview.borrow_mut().cycle(&app.langs);
+    fn cycle_language(app: &App, direction: Direction) {
+        if listening(app) && !app.front_quiet.load(Ordering::Relaxed) {
+            app.preview.borrow_mut().cycle(&app.langs, direction);
             app.view.close_card();
+        }
+    }
+
+    fn drain_and_tick(mtm: MainThreadMarker, app: &'static App) {
+        for gesture in app.gestures.try_iter() {
+            match gesture {
+                Gesture::Toggle => toggle_translation(mtm, app),
+                Gesture::Cycle(direction) => cycle_language(app, direction),
+            }
         }
         let field = app.ax_signal.0.lock().unwrap().visible();
         tick(mtm, app, field);

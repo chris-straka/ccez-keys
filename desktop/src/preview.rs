@@ -49,11 +49,17 @@ pub struct Inputs<'a> {
 pub struct Outputs {
     /// Put the preview (`line`, at `place`) up; else take it down (and its card).
     pub show: bool,
-    pub show_flag: bool,
     /// Ask for this translation.
     pub ask: Option<Ask>,
     /// A new sentence: an open card goes.
     pub close_card: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub enum Direction {
+    Next,
+    Previous,
 }
 
 pub struct Preview {
@@ -64,10 +70,7 @@ pub struct Preview {
     /// anything or keeping the UI timer running.
     blurred: bool,
     /// Manual override for this sentence, in learning order.
-    manual: Option<usize>,
-    // Start the hint once the requested language is actually readable.
-    cycling: bool,
-    flag_until: Option<Instant>,
+    manual: Option<(usize, Direction)>,
     pub sentence: String,
     pub place: Place,
     /// What's shown, the sentence it translates, and whether every language is in.
@@ -91,8 +94,6 @@ impl Preview {
             immediate: false,
             blurred: false,
             manual: None,
-            cycling: false,
-            flag_until: None,
             sentence: String::new(),
             place: Place::default(),
             line: Vec::new(),
@@ -124,27 +125,32 @@ impl Preview {
         self.opening.is_some() || (self.immediate && !self.complete)
     }
 
-    /// The first cycle recovers the first language even if it was skipped.
-    /// Advance from the actual result when an unavailable language was skipped.
     #[cfg(any(target_os = "macos", test))]
-    pub fn next_language(&self, langs: &[String]) -> Option<usize> {
-        if self.blurred || self.sentence.is_empty() || langs.is_empty() || !self.swapped.is_empty() {
+    pub fn can_cycle(&self, langs: &[String]) -> bool {
+        !self.blurred && !self.sentence.is_empty() && !langs.is_empty() && self.swapped.is_empty()
+    }
+
+    #[cfg(any(target_os = "macos", test))]
+    fn next_language(&self, langs: &[String], direction: Direction) -> Option<usize> {
+        if !self.can_cycle(langs) {
             return None;
         }
+        // A completed request may have skipped an unavailable language.
+        // Between fast taps, advance from the most recent pending request.
         let visible = self.line.first().filter(|_| self.complete && self.asked).and_then(|r| langs.iter().position(|l| l == &r.lang));
-        Some(match self.manual {
-            None if visible != Some(0) => 0,
-            Some(index) => (visible.unwrap_or(index) + 1) % langs.len(),
-            None => 1 % langs.len(),
+        let current = visible.or_else(|| self.manual.map(|(index, _)| index));
+        Some(match direction {
+            // Forward from automatic still recovers the first language if skipped.
+            Direction::Next if self.manual.is_none() && visible != Some(0) => 0,
+            Direction::Next => (current.unwrap_or(0) + 1) % langs.len(),
+            Direction::Previous => (current.unwrap_or(0) + langs.len() - 1) % langs.len(),
         })
     }
 
     #[cfg(any(target_os = "macos", test))]
-    pub fn cycle(&mut self, langs: &[String]) {
-        let Some(index) = self.next_language(langs) else { return };
-        self.manual = Some(index);
-        self.cycling = true;
-        self.flag_until = None;
+    pub fn cycle(&mut self, langs: &[String], direction: Direction) {
+        let Some(index) = self.next_language(langs, direction) else { return };
+        self.manual = Some((index, direction));
         self.redo();
     }
 
@@ -199,7 +205,6 @@ impl Preview {
         if cfg!(target_os = "macos") && i.field.is_none() && !self.sentence.is_empty() && self.swapped.is_empty() {
             if !self.blurred {
                 self.blurred = true;
-                self.flag_until = None;
                 self.drop_answers();
                 out.close_card = true;
                 if !self.complete {
@@ -251,8 +256,6 @@ impl Preview {
                 self.immediate = false;
             }
             self.manual = None;
-            self.cycling = false;
-            self.flag_until = None;
             self.line.clear();
             self.complete = true;
             out.close_card = true;
@@ -271,8 +274,12 @@ impl Preview {
             self.complete = false;
             self.drop_answers();
             let mut langs = i.langs.to_vec();
-            let max = if let Some(index) = self.manual.filter(|&index| index < langs.len()) {
+            let max = if let Some((index, direction)) = self.manual.filter(|&(index, _)| index < langs.len()) {
                 langs.rotate_left(index);
+                // Search past unavailable translations in the chosen direction.
+                if direction == Direction::Previous {
+                    langs[1..].reverse();
+                }
                 1
             } else if i.shown == 0 {
                 usize::MAX
@@ -295,13 +302,9 @@ impl Preview {
                 self.appeared = i.now;
             }
             self.complete = shown.pending.is_empty();
-            if self.complete && std::mem::take(&mut self.cycling) && !self.line.is_empty() {
-                self.flag_until = Some(i.now + Duration::from_millis(1500));
-            }
         }
         // Edits clear the previous lines. Only results for this request remain.
         out.show = (self.complete || i.held) && !self.line.is_empty();
-        out.show_flag = out.show && self.flag_until.is_some_and(|end| i.now < end);
         out
     }
 }
@@ -366,21 +369,21 @@ mod tests {
 
     #[cfg(target_os = "macos")]
     #[test]
-    fn refocus_restores_the_cycled_result_without_a_request_or_flag() {
+    fn refocus_restores_the_cycled_result_without_a_request() {
         let mut r = Run::new();
         let text = "Wo ist der Bahnhof?";
         r.tick(0, text, None);
-        r.p.cycle(&r.langs);
+        r.p.cycle(&r.langs, Direction::Next);
         let ask = r.tick(1, text, None).ask.unwrap();
-        assert!(r.tick(25, text, Some(answer(ask.seq, "Où est la gare ?", &[]))).show_flag);
+        assert!(r.tick(25, text, Some(answer(ask.seq, "Où est la gare ?", &[]))).show);
         let away = leave(&mut r, 26, None);
         assert!(away.close_card && !away.show && !r.p.loading() && !r.p.is_waiting());
-        assert_eq!(r.p.next_language(&r.langs), None);
+        assert_eq!(r.p.next_language(&r.langs, Direction::Next), None);
         assert!(!leave(&mut r, 3000, None).show);
         let back = r.tick(3001, text, None);
-        assert!(back.show && !back.show_flag && back.ask.is_none());
+        assert!(back.show && back.ask.is_none());
         assert_eq!(r.p.line[0].lang, "fr");
-        assert_eq!(r.p.next_language(&r.langs), Some(1));
+        assert_eq!(r.p.next_language(&r.langs, Direction::Next), Some(1));
         let edit = r.tick(3002, "Wo ist das Café?", None);
         assert!(!edit.show && edit.ask.is_none());
     }
@@ -499,12 +502,12 @@ mod tests {
         let mut later = answer(auto.seq, "駅はどこですか？", &[]);
         later.lines[0].lang = "ja".into();
         assert!(r.tick(50, draft, Some(later)).show);
-        r.p.cycle(&r.langs);
+        r.p.cycle(&r.langs, Direction::Next);
         let french = r.tick(51, draft, None).ask.unwrap();
         assert!(french.explicit && french.max == 1 && french.langs[0] == "fr");
         assert!(r.tick(52, draft, Some(answer(french.seq, "Où est la gare ?", &[]))).show);
         for lang in ["de", "es", "ja", "fr"] {
-            r.p.cycle(&r.langs);
+            r.p.cycle(&r.langs, Direction::Next);
             let next = r.tick(60, draft, None).ask.unwrap();
             assert!(next.explicit && next.max == 1 && next.langs[0] == lang);
         }
@@ -513,22 +516,41 @@ mod tests {
     }
 
     #[test]
-    fn flag_is_brief_and_timed_from_the_cycle_result() {
+    fn reverse_wraps_and_skips_missing_languages_in_reverse_order() {
         let mut r = Run::new();
-        let draft = "Où est la gare ?";
+        r.langs.extend(["es".into(), "ja".into()]);
+        let text = "Wo ist der Bahnhof?";
         r.p.activate(r.t0);
-        let first = r.tick(0, draft, None).ask.unwrap();
-        assert!(!r.tick(20, draft, Some(answer(first.seq, "駅はどこですか？", &[]))).show_flag);
-        r.p.cycle(&r.langs);
-        let next = r.tick(30, draft, None).ask.unwrap();
-        assert!(r.tick(2040, draft, Some(answer(next.seq, "Wo ist der Bahnhof?", &[]))).show_flag);
-        assert!(r.tick(3539, draft, None).show_flag);
-        let after = r.tick(3540, draft, None);
-        assert!(after.show && !after.show_flag);
-        r.p.cycle(&r.langs);
-        let next = r.tick(3600, draft, None).ask.unwrap();
-        assert!(r.tick(3700, draft, Some(answer(next.seq, "駅はどこですか？", &[]))).show_flag);
-        assert!(!r.tick(3800, "Bonjour", None).show_flag);
+        let first = r.tick(0, text, None).ask.unwrap();
+        assert!(r.tick(10, text, Some(answer(first.seq, "Où est la gare ?", &[]))).show);
+        r.p.cycle(&r.langs, Direction::Previous);
+        let ask = r.tick(20, text, None).ask.unwrap();
+        assert!(ask.explicit && ask.max == 1);
+        assert_eq!(ask.langs, ["ja", "es", "de", "fr"]);
+        let mut found = answer(ask.seq, "¿Dónde está la estación?", &[]);
+        found.lines[0].lang = "es".into();
+        assert!(r.tick(30, text, Some(found)).show);
+        assert_eq!(r.p.next_language(&r.langs, Direction::Previous), Some(1));
+        assert_eq!(r.p.next_language(&r.langs, Direction::Next), Some(3));
+    }
+
+    #[test]
+    fn multiple_taps_advance_even_before_the_translator_replies() {
+        let mut r = Run::new();
+        r.langs.extend(["es".into(), "ja".into()]);
+        let text = "Bonjour";
+        r.tick(0, text, None);
+        r.p.cycle(&r.langs, Direction::Previous);
+        let last = r.tick(1, text, None).ask.unwrap();
+        assert_eq!(last.langs[0], "ja");
+        r.p.cycle(&r.langs, Direction::Previous);
+        r.p.cycle(&r.langs, Direction::Previous);
+        r.p.cycle(&r.langs, Direction::Next);
+        let out = r.tick(2, text, Some(answer(last.seq, "こんにちは", &[])));
+        assert!(!out.show);
+        assert_eq!(out.ask.unwrap().langs, ["es", "ja", "fr", "de"]);
+        assert_eq!(r.p.next_language(&[], Direction::Previous), None);
+        assert_eq!(r.p.next_language(&["fr".into()], Direction::Previous), Some(0));
     }
 
     #[test]
@@ -539,13 +561,13 @@ mod tests {
         let empty = Shown { seq: first.seq, lines: vec![], pending: vec![] };
         assert!(!r.tick(80, "Hallo", Some(empty)).show);
         assert!(!r.p.loading());
-        r.p.cycle(&r.langs);
+        r.p.cycle(&r.langs, Direction::Next);
         let next = r.tick(90, "Hallo", None).ask.unwrap();
         assert!(next.explicit && next.langs[0] == "fr");
         r.tick(100, "Guten Tag", None);
         let auto = r.tick(1000, "Guten Tag", None).ask.unwrap();
         assert!(r.tick(1050, "Guten Tag", Some(answer(auto.seq, "Bonjour", &[]))).show);
-        r.p.cycle(&r.langs);
+        r.p.cycle(&r.langs, Direction::Next);
         let second = r.tick(1060, "Guten Tag", None).ask.unwrap();
         assert!(second.explicit && second.langs[0] == "de");
     }
@@ -557,10 +579,10 @@ mod tests {
         assert!(r.tick(0, "", None).ask.is_none());
         assert!(!r.p.loading());
         assert!(r.tick(10, "Salut", None).ask.is_none());
-        r.p.cycle(&r.langs);
+        r.p.cycle(&r.langs, Direction::Next);
         let i = Inputs { now: r.t0, off: false, field: Some(Field { secure: true, before: "Salut".into(), ..Default::default() }), held: false, shown: 1, langs: &r.langs };
         assert!(r.p.tick(i, None, &render).ask.is_none());
-        r.p.cycle(&r.langs);
+        r.p.cycle(&r.langs, Direction::Next);
         assert!(!r.p.is_waiting() && r.p.manual.is_none());
     }
 
