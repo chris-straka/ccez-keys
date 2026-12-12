@@ -51,6 +51,9 @@ pub struct Preview {
     /// Opening a session skips the pause for text already in the field.
     opening: Option<Instant>,
     immediate: bool,
+    /// Keep the last result while the editor is unfocused, without showing
+    /// anything or keeping the UI timer running.
+    blurred: bool,
     /// Manual override for this sentence, in learning order.
     manual: Option<usize>,
     // Start the hint once the requested language is actually readable.
@@ -77,6 +80,7 @@ impl Preview {
         Preview {
             opening: None,
             immediate: false,
+            blurred: false,
             manual: None,
             cycling: false,
             flag_until: None,
@@ -115,7 +119,7 @@ impl Preview {
     /// Advance from the actual result when an unavailable language was skipped.
     #[cfg(any(target_os = "macos", test))]
     pub fn next_language(&self, langs: &[String]) -> Option<usize> {
-        if self.sentence.is_empty() || langs.is_empty() || !self.swapped.is_empty() {
+        if self.blurred || self.sentence.is_empty() || langs.is_empty() || !self.swapped.is_empty() {
             return None;
         }
         let visible = self.line.first().filter(|_| self.complete && self.asked).and_then(|r| langs.iter().position(|l| l == &r.lang));
@@ -142,7 +146,7 @@ impl Preview {
 
     /// Whether a translation ask is still pending or lines are held for display.
     pub fn is_waiting(&self) -> bool {
-        self.opening.is_some() || (!self.asked && !self.sentence.is_empty()) || !self.complete || !self.line.is_empty()
+        !self.blurred && (self.opening.is_some() || (!self.asked && !self.sentence.is_empty()) || !self.complete || !self.line.is_empty())
     }
 
     /// Asked again on the next tick (a word's status changed: its colour).
@@ -183,6 +187,24 @@ impl Preview {
             self.opening = None;
             self.immediate = i.field.is_some();
         }
+        if cfg!(target_os = "macos") && i.field.is_none() && !self.sentence.is_empty() && self.swapped.is_empty() {
+            if !self.blurred {
+                self.blurred = true;
+                self.flag_until = None;
+                self.drop_answers();
+                out.close_card = true;
+                if !self.complete {
+                    // Cancel unfinished work. Retry on refocus only if the
+                    // same sentence passes the normal checks below.
+                    self.line.clear();
+                    self.asked = false;
+                    self.complete = true;
+                    self.immediate = true;
+                }
+            }
+            return out;
+        }
+        self.blurred = false;
         let Some(field) = i.field.filter(|f| !f.secure) else {
             if self.immediate || !self.sentence.is_empty() || self.is_waiting() {
                 self.reset(i.now);
@@ -314,6 +336,66 @@ mod tests {
         fn hover(&mut self, at: u64, before: &str) -> Outputs {
             let i = Inputs { now: self.t0 + Duration::from_millis(at), off: false, field: field(before), held: false, shown: 6, langs: &self.langs };
             self.p.tick(i, None, &render)
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    fn leave(r: &mut Run, at: u64, answer: Option<Shown>) -> Outputs {
+        let i = Inputs { now: r.t0 + Duration::from_millis(at), off: false, field: None, held: false, shown: 1, langs: &r.langs };
+        r.p.tick(i, answer, &render)
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn refocus_restores_the_cycled_result_without_a_request_or_flag() {
+        let mut r = Run::new();
+        let text = "Wo ist der Bahnhof?";
+        r.tick(0, text, None);
+        r.p.cycle(&r.langs);
+        let ask = r.tick(1, text, None).ask.unwrap();
+        assert!(r.tick(25, text, Some(answer(ask.seq, "Où est la gare ?", &[]))).show_flag);
+        let away = leave(&mut r, 26, None);
+        assert!(away.close_card && !away.show && !r.p.loading() && !r.p.is_waiting());
+        assert_eq!(r.p.next_language(&r.langs), None);
+        assert!(!leave(&mut r, 3000, None).show);
+        let back = r.tick(3001, text, None);
+        assert!(back.show && !back.show_flag && back.ask.is_none());
+        assert_eq!(r.p.line[0].lang, "fr");
+        assert_eq!(r.p.next_language(&r.langs), Some(1));
+        let edit = r.tick(3002, "Wo ist das Café?", None);
+        assert!(!edit.show && edit.ask.is_none());
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn blur_cancels_pending_answers_and_only_retries_the_same_sentence() {
+        let mut r = Run::new();
+        r.p.activate(r.t0);
+        let first = r.tick(0, "Guten Tag", None).ask.unwrap();
+        assert!(leave(&mut r, 1, None).close_card);
+        assert!(!r.p.loading() && !r.p.is_waiting());
+        assert!(!leave(&mut r, 2, Some(answer(first.seq, "Bonjour", &[]))).show);
+        let back = r.tick(3, "Guten Tag", Some(answer(first.seq, "Bonjour", &[])));
+        assert!(!back.show && back.ask.unwrap().seq != first.seq);
+        leave(&mut r, 4, None);
+        let changed = r.tick(5, "Guten Abend", None);
+        assert!(!changed.show && changed.ask.is_none() && !r.p.loading());
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn blur_never_restores_through_a_secure_field_or_disabled_session() {
+        for off in [false, true] {
+            let mut r = Run::new();
+            r.p.activate(r.t0);
+            let ask = r.tick(0, "Hallo", None).ask.unwrap();
+            assert!(r.tick(1, "Hallo", Some(answer(ask.seq, "Salut", &[]))).show);
+            leave(&mut r, 2, None);
+            let field = (!off).then(|| Field { secure: true, ..Default::default() });
+            let i = Inputs { now: r.t0 + Duration::from_millis(3), off, field, held: false, shown: 1, langs: &r.langs };
+            assert!(!r.p.tick(i, None, &render).show);
+            assert!(r.p.sentence.is_empty() && r.p.line.is_empty());
+            assert!(!r.tick(4, "Hallo", None).show);
         }
     }
 

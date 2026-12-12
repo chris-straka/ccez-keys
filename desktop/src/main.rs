@@ -57,7 +57,7 @@ mod app {
     use objc2::MainThreadMarker;
     use objc2::rc::autoreleasepool;
     use objc2_app_kit::{
-        NSApplication, NSApplicationActivationPolicy, NSRunningApplication, NSWorkspace,
+        NSApplication, NSApplicationActivationPolicy, NSEvent, NSEventMask, NSEventType, NSRunningApplication, NSScreen, NSWorkspace,
         NSWorkspaceApplicationKey, NSWorkspaceDidActivateApplicationNotification,
         NSWorkspaceDidLaunchApplicationNotification, NSWorkspaceDidTerminateApplicationNotification,
         NSWorkspaceScreensDidSleepNotification, NSWorkspaceScreensDidWakeNotification,
@@ -126,7 +126,6 @@ mod app {
         chat_front: Arc<AtomicBool>,
         chat_swap_on: Arc<AtomicBool>,
         ask_in_flight: Arc<AtomicBool>,
-        ax_field: Arc<Mutex<Option<crate::model::Field>>>,
         ax_signal: Arc<(Mutex<AxWake>, Condvar)>,
         ui_timer: Cell<Option<objc2::rc::Retained<NSTimer>>>,
     }
@@ -135,6 +134,83 @@ mod app {
     struct AxWake {
         front_pid: Option<i32>,
         dirty: bool,
+        field: Option<crate::model::Field>,
+        element: u64,
+        dismissed: bool,
+    }
+
+    impl AxWake {
+        fn visible(&self) -> Option<crate::model::Field> {
+            if self.dismissed { None } else { self.field.clone() }
+        }
+
+        // Some editors leave the insertion point focused when the user clicks
+        // on surrounding content. Don't let the next poll undo that dismissal.
+        fn mouse_down(&mut self, x: f64, y: f64) -> bool {
+            let Some(r) = self.field.as_ref().and_then(|f| f.frame).filter(|r| r.w > 1.0 && r.h > 1.0) else {
+                return false;
+            };
+            let inside = x >= r.x - 3.0 && x <= r.x + r.w + 3.0 && y >= r.y - 3.0 && y <= r.y + r.h + 3.0;
+            if inside && self.dismissed {
+                // Wait for a fresh, checked sample before bringing the panel back.
+                self.field = None;
+            }
+            self.dismissed = !inside;
+            self.dismissed
+        }
+
+        fn update(&mut self, field: Option<crate::model::Field>, element: u64) -> bool {
+            if self.element == element && self.field == field {
+                return false;
+            }
+            self.dismissed = self.dismissed && self.element == element
+                && matches!((&self.field, &field), (Some(old), Some(new))
+                    if !new.secure && old.before == new.before && old.selected == new.selected);
+            self.field = field;
+            self.element = element;
+            true
+        }
+    }
+
+    #[cfg(test)]
+    mod focus_tests {
+        use super::AxWake;
+        use crate::model::{Field, Rect};
+
+        fn sample() -> Field {
+            let frame = Some(Rect { x: -600.0, y: 750.0, w: 350.0, h: 60.0 });
+            Field { frame, before: "Bonjour".into(), ..Default::default() }
+        }
+
+        #[test]
+        fn clicking_away_stays_hidden_until_a_fresh_inside_sample() {
+            let mut g = AxWake::default();
+            let mut f = sample();
+            g.update(Some(f.clone()), 1);
+            assert!(!g.mouse_down(-450.0, 775.0) && g.visible().is_some());
+            assert!(g.mouse_down(-450.0, 700.0) && g.visible().is_none());
+            assert!(!g.update(Some(f.clone()), 1));
+            f.frame.as_mut().unwrap().y += 1.0;
+            g.update(Some(f.clone()), 1);
+            assert!(g.visible().is_none());
+            assert!(!g.mouse_down(-450.0, 775.0) && g.visible().is_none());
+            assert!(g.update(Some(f), 1) && g.visible().is_some());
+        }
+
+        #[test]
+        fn dismissal_does_not_block_another_editor_or_an_edit() {
+            let mut g = AxWake::default();
+            g.update(Some(sample()), 1);
+            assert!(g.mouse_down(0.0, 0.0));
+            assert!(g.update(Some(sample()), 2) && g.visible().is_some());
+            assert!(g.mouse_down(0.0, 0.0));
+            let mut f = sample();
+            f.before.push('!');
+            assert!(g.update(Some(f), 2) && g.visible().is_some());
+            g.update(None, 2);
+            assert!(!g.mouse_down(0.0, 0.0));
+            assert!(g.update(Some(sample()), 2) && g.visible().is_some());
+        }
     }
 
     static WAKE_PENDING: AtomicBool = AtomicBool::new(false);
@@ -244,7 +320,7 @@ mod app {
         if app.front_quiet.load(Ordering::Relaxed) {
             return;
         }
-        *app.ax_field.lock().unwrap() = None;
+        app.ax_signal.0.lock().unwrap().update(None, 0);
         *app.summoned_in.borrow_mut() = frontmost();
         app.preview.borrow_mut().activate(Instant::now());
         app.summoned.set(true);
@@ -280,7 +356,11 @@ mod app {
         let (lock, cvar) = &*app.ax_signal;
         {
             let mut g = lock.lock().unwrap();
-            g.front_pid = (!q && pid > 0).then_some(pid);
+            let next = (!q && pid > 0).then_some(pid);
+            if g.front_pid != next {
+                g.update(None, 0);
+                g.front_pid = next;
+            }
             g.dirty = true;
         }
         cvar.notify_all();
@@ -291,7 +371,6 @@ mod app {
         front_quiet: Arc<AtomicBool>,
         paused: Arc<AtomicBool>,
         ask_in_flight: Arc<AtomicBool>,
-        out: Arc<Mutex<Option<crate::model::Field>>>,
         signal: Arc<(Mutex<AxWake>, Condvar)>,
     ) {
         std::thread::Builder::new()
@@ -300,7 +379,6 @@ mod app {
                 let mut reader = ax::FocusReader::default();
                 let mut woken = None;
                 let mut enhanced = None;
-                let mut last: Option<crate::model::Field> = None;
                 let mut last_opt = false;
                 let (lock, cvar) = &*signal;
                 loop {
@@ -319,13 +397,11 @@ mod app {
                         woken = target;
                     }
                     if stopped {
-                        if last.is_some() || last_opt {
-                            last = None;
+                        let mut g = lock.lock().unwrap();
+                        if g.update(None, 0) || last_opt {
                             last_opt = false;
-                            *out.lock().unwrap() = None;
                             wake_main();
                         }
-                        let mut g = lock.lock().unwrap();
                         while !g.dirty && (!awake.load(Ordering::Relaxed) || paused.load(Ordering::Relaxed) || front_quiet.load(Ordering::Relaxed)) {
                             g = cvar.wait(g).unwrap();
                         }
@@ -333,20 +409,18 @@ mod app {
                     }
                     let field = autoreleasepool(|_| reader.read());
                     let opt = option_held();
-                    // A quick re-request can clear the shared sample before this
-                    // thread observes the intervening pause.
-                    if field != last || opt != last_opt || (field.is_some() && out.lock().unwrap().is_none()) {
-                        last = field.clone();
-                        last_opt = opt;
-                        *out.lock().unwrap() = field;
-                        wake_main();
-                    }
                     let active = crate::idle::input_idle() < Duration::from_secs(2) || opt || ask_in_flight.load(Ordering::Relaxed);
                     let wait = if active { Duration::from_millis(150) } else { Duration::from_millis(1500) };
-                    let g = lock.lock().unwrap();
-                    if !g.dirty {
-                        let _ = cvar.wait_timeout(g, wait).unwrap();
+                    let mut g = lock.lock().unwrap();
+                    // A click or app change during a slow AX call invalidates its result.
+                    if g.dirty {
+                        continue;
                     }
+                    if g.update(field, reader.element_id) || opt != last_opt {
+                        last_opt = opt;
+                        wake_main();
+                    }
+                    let _ = cvar.wait_timeout(g, wait).unwrap();
                 }
             })
             .ok();
@@ -362,13 +436,16 @@ mod app {
         {
             f.selected.clear();
         }
+        let lost_focus = field.as_ref().is_none_or(|f| f.secure);
         let answer = app.worker.out.lock().unwrap().take();
         let langs = app.langs.clone();
         let shown = app.prefs.borrow().shown;
         let inputs = crate::preview::Inputs { now: Instant::now(), off, field, held: option_held(), shown, langs: &langs };
         let was_translating = !app.preview.borrow().complete;
         let out = app.preview.borrow_mut().tick(inputs, answer, &|s| render(app, s));
-        if out.close_card {
+        if lost_focus && !app.preview.borrow().loading() {
+            app.view.dismiss();
+        } else if out.close_card {
             app.view.close_card();
         }
         if let Some(ask) = out.ask {
@@ -828,7 +905,6 @@ mod app {
         // "Only after ⌘⌘" nothing is read until ⌘⌘.
         let ax_paused = Arc::new(AtomicBool::new(prefs.paused || prefs.shortcut));
         let chat_swap_on = Arc::new(AtomicBool::new(prefs.chat_swap));
-        let ax_field: Arc<Mutex<Option<crate::model::Field>>> = Arc::default();
         let ax_signal: Arc<(Mutex<AxWake>, Condvar)> = Arc::default();
         let wake: Arc<dyn Fn() + Send + Sync> = Arc::new(wake_main);
 
@@ -862,7 +938,6 @@ mod app {
             chat_front: Arc::default(),
             chat_swap_on,
             ask_in_flight,
-            ax_field,
             ax_signal,
             ui_timer: Cell::new(None),
         }));
@@ -882,7 +957,6 @@ mod app {
             app.front_quiet.clone(),
             app.ax_paused.clone(),
             app.ask_in_flight.clone(),
-            app.ax_field.clone(),
             app.ax_signal.clone(),
         );
 
@@ -1344,12 +1418,42 @@ mod app {
             app.preview.borrow_mut().cycle(&app.langs);
             app.view.close_card();
         }
-        let field = app.ax_field.lock().unwrap().clone();
+        let field = app.ax_signal.0.lock().unwrap().visible();
         tick(mtm, app, field);
         ensure_ui_timer(app, needs_ui_timer(app));
     }
 
     fn start_observers(app: &'static App) {
+        // Global monitors exclude our own panels, so clicking a word or its
+        // card leaves the preview up. Read focus on both sides of the click:
+        // the target app may only commit the change on mouse-up.
+        let clicks = RcBlock::new(move |event: NonNull<NSEvent>| {
+            let Some(mtm) = MainThreadMarker::new() else { return };
+            if !app.awake.load(Ordering::Relaxed) || app.ax_paused.load(Ordering::Relaxed) || app.front_quiet.load(Ordering::Relaxed) {
+                return;
+            }
+            let event = unsafe { event.as_ref() };
+            let down = matches!(event.r#type(), NSEventType::LeftMouseDown | NSEventType::RightMouseDown);
+            let point = down.then(|| {
+                let pos = event.locationInWindow();
+                NSScreen::screens(mtm).firstObject().map(|s| (pos.x, s.frame().size.height - pos.y))
+            }).flatten();
+            let (lock, cvar) = &*app.ax_signal;
+            let dismiss = {
+                let mut g = lock.lock().unwrap();
+                g.dirty = true;
+                point.is_some_and(|(x, y)| g.mouse_down(x, y))
+            };
+            cvar.notify_one();
+            if dismiss {
+                app.view.dismiss();
+                wake_main();
+            }
+        });
+        let mask = NSEventMask::LeftMouseDown | NSEventMask::LeftMouseUp | NSEventMask::RightMouseDown | NSEventMask::RightMouseUp;
+        let token = NSEvent::addGlobalMonitorForEventsMatchingMask_handler(mask, &clicks);
+        std::mem::forget((token, clicks));
+
         let nc = NSWorkspace::sharedWorkspace().notificationCenter();
         let observe_ws = |name: &NSNotificationName, f: Box<dyn Fn(MainThreadMarker, &NSNotification)>| {
             let block = RcBlock::new(move |n: NonNull<NSNotification>| {

@@ -33,7 +33,8 @@ https://claude.ai/artifact/BMPuXSqMHX8s5msaQwv6NV
   selected range, bounds for the caret; label attributes cached per element),
   never from a key tap (the tap sees only ⌥⏎, the screenshot keys, ⌘⌘ and ⇧⌘): polls at 150 ms while active (input within 2 s, ⌥ held, or
   translation in flight), drops to 1.5 s when idle, and stops while asleep,
-  locked, paused or in quiet apps.
+  locked, paused or in quiet apps. Mouse-down and mouse-up in another
+  app wake the reader immediately, even during the idle interval.
 - The native menu in `desktop/mac/KeyboardMenu.m` follows the active macOS
   input source. Carbon Text Input Sources supplies the enabled keyboards,
   switches them and opens Emoji & Symbols. The badge follows external
@@ -107,7 +108,11 @@ Double-tap ⌘ to turn translation on in the current app. The preview
 starts immediately for existing text. With one language selected, after
 an edit it waits for 650 ms of quiet, then checks the languages in learning
 order and shows the first translation with an unfamiliar word. A new edit
-hides the old preview and card. Double-tap ⌘ again or switch apps to stop.
+hides the old preview and card. Clicking outside the field dismisses
+both immediately, even if the editor keeps its insertion point. Click
+back into the same sentence to restore the last translation and language
+without waiting for the typing pause. Double-tap ⌘ again or switch apps
+to stop.
 
 While translation is on, hold Shift and tap ⌘ once to see the first
 learning language even if every word is known. This also works when the

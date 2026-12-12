@@ -717,13 +717,25 @@ impl View {
         }
         if !self.shown.get() {
             self.shown.set(true);
-            fade(&self.panel, true, self.shown.clone());
+            fade_over(&self.panel, true, self.shown.clone(), 0.08);
         }
     }
 
     /// The preview is up.
     pub fn is_shown(&self) -> bool {
         self.shown.get()
+    }
+
+    /// Focus moved elsewhere. Remove both hit targets without a fade.
+    pub fn dismiss(&self) {
+        self.shown.set(false);
+        self.card_open.set(false);
+        if self.panel.isVisible() {
+            self.panel.orderOut(None);
+        }
+        if self.card.isVisible() {
+            self.card.orderOut(None);
+        }
     }
 
     /// Takes the preview down, and its card with it.

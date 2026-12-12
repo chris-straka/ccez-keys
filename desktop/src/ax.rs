@@ -367,6 +367,9 @@ fn is_bullet_masked(s: &str) -> bool {
 /// app supports `AXStringForRange`.
 #[derive(Default)]
 pub struct FocusReader {
+    // Distinguish two editors containing the same text without sending
+    // AX objects across threads.
+    pub element_id: u64,
     last_el: Option<Owned>,
     last_secret_label: bool,
 }
@@ -406,6 +409,7 @@ impl FocusReader {
             ]
             .iter()
             .any(|w| if *w == "pin" || *w == "otp" { label.split(|c: char| !c.is_alphanumeric()).any(|t| t == *w) } else { label.contains(w) });
+            self.element_id += 1;
             self.last_el = Some(Owned(unsafe { CFRetain(el.0) }));
             self.last_secret_label = sec;
             sec
