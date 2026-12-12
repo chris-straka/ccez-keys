@@ -1,6 +1,4 @@
-//! The preview: a small dark panel under the text cursor (or at the foot of
-//! the screen when the app doesn't say where its cursor is), never taking
-//! focus or clicks from the app being typed in.
+//! The typing preview stays clear of the editor without taking focus.
 
 use objc2::rc::Retained;
 use objc2::{MainThreadMarker, MainThreadOnly};
@@ -10,8 +8,7 @@ use objc2_foundation::{NSPoint, NSRect, NSSize, NSString};
 use crate::model::{Place, Rect};
 pub use crate::model::{Row, Tok};
 
-/// Widest the line may be, in points: longer, the start gives way to "…".
-const MAX_W: f64 = 560.0;
+const MAX_W: f64 = 880.0;
 const PAD_X: f64 = 12.0;
 const PAD_Y: f64 = 7.0;
 
@@ -132,9 +129,10 @@ pub struct View {
     card_bg: Retained<NSBox>,
     pub card_open: std::rc::Rc<std::cell::Cell<bool>>,
     card_size: std::cell::Cell<(f64, f64)>,
-    /// Words held back from each line's end (Shift + scroll over the preview
-    /// moves back through a long sentence and forward again).
-    back: std::cell::Cell<usize>,
+    /// Shift-scroll starts each translation this many words in, capped at its last full view.
+    offset: std::cell::Cell<usize>,
+    layout: std::cell::Cell<(f64, usize)>,
+    chat: std::cell::Cell<bool>,
     place: std::cell::Cell<Place>,
     toast: Retained<NSPanel>,
     toast_bg: Retained<NSBox>,
@@ -172,25 +170,69 @@ pub(crate) fn label(mtm: MainThreadMarker, text: &str, size: f64, grey: bool) ->
     l
 }
 
-/// How many of `toks` stay once `back` words are held back from the end
-/// (with the spaces between): the line then ends that many words earlier.
-pub fn held_back(toks: &[Tok], back: usize) -> usize {
-    let mut end = toks.len();
-    let mut words = 0;
-    while end > 0 && words < back {
-        // Never hold back the first word: something always shows.
-        if toks[..end - 1].iter().all(|t| !t.word) {
+fn pending(row: &Row) -> bool {
+    row.toks.is_empty() || row.toks.iter().any(|t| t.key == crate::preview::PENDING)
+}
+
+/// Each range keeps the original token indices for word cards. Only the last
+/// visible line can lose words, and only at its end.
+#[derive(Debug, PartialEq)]
+struct Line {
+    tokens: std::ops::Range<usize>,
+    more: bool,
+}
+
+fn wrap(toks: &[Tok], widths: &[f64], limit: f64, dots: f64, lines: usize, offset: usize) -> (Vec<Line>, usize) {
+    let space = |i: usize| toks[i].text.trim().is_empty();
+    let mut start = 0;
+    let mut moved = 0;
+    let mut out = Vec::with_capacity(lines);
+    loop {
+        out.clear();
+        let mut i = start;
+        while i < widths.len() {
+            let first = i;
+            let mut used = 0.0;
+            while i < widths.len() && used + widths[i] <= limit {
+                used += widths[i];
+                i += 1;
+            }
+            // A single oversized token is tail-truncated by its native button.
+            i = i.max(first + 1);
+            let mut next = i;
+            while next < widths.len() && space(next) {
+                next += 1;
+            }
+            // Keep closing punctuation with its word on a wrapped line.
+            if out.len() + 1 < lines && next < widths.len() && toks[next].text.starts_with(['.', ',', '?', '!', '。', '，', '？', '！']) {
+                while i > first + 1 && space(i - 1) {
+                    i -= 1;
+                }
+                if i > first + 1 {
+                    i -= 1;
+                    next = i;
+                }
+            }
+            let more = out.len() + 1 == lines && next < widths.len();
+            while i > first + 1 && (space(i - 1) || (more && used + dots > limit)) {
+                i -= 1;
+                used -= widths[i];
+            }
+            out.push(Line { tokens: first..i, more });
+            if more {
+                break;
+            }
+            i = next;
+        }
+        // Clamp each language independently. Shorter translations stay intact.
+        if moved == offset || !out.last().is_some_and(|l| l.more) {
             break;
         }
-        if toks[end - 1].word {
-            words += 1;
-        }
-        end -= 1;
+        let Some(next) = (start + 1..widths.len()).find(|&i| toks[i].word) else { break };
+        start = next;
+        moved += 1;
     }
-    while end > 1 && !toks[end - 1].word && toks[end - 1].text.trim().is_empty() {
-        end -= 1;
-    }
-    end
+    (out, moved)
 }
 
 /// A word as a borderless button: a Learning word underlined in coral, as
@@ -290,14 +332,13 @@ pub(crate) fn new_panel(mtm: MainThreadMarker) -> (Retained<NSPanel>, Retained<N
 /// screen): `place` is in Accessibility's (from the top of the primary
 /// screen, `primary_h` tall), `vis` is the screen's visible area in Cocoa's.
 ///
-/// It never covers the field being typed in (owner, 2026-11-12: it sat on
-/// the last lines of Claude's composer): just under the field when there's
-/// room on screen, else just over it, centred on the field (owner,
+/// Chat previews sit above the composer. Elsewhere prefer just under the
+/// field when there's room. Both are centred on the field (owner,
 /// 2026-11-13: it hugged the screen's right edge, led there by a cursor
 /// Claude doesn't give and was guessed off the end of a wrapped line). Only
 /// a field too tall to step around (a document) has it by the cursor's
 /// line instead, centred on the cursor.
-pub fn spot((w, h): (f64, f64), place: Place, primary_h: f64, vis: Rect) -> (f64, f64) {
+fn spot((w, h): (f64, f64), place: Place, primary_h: f64, vis: Rect, chat: bool) -> (f64, f64) {
     const GAP: f64 = 6.0;
     let (floor, ceil) = (vis.y + 4.0, vis.y + vis.h - 4.0);
     let (left, right) = (vis.x + 4.0, vis.x + vis.w - 4.0);
@@ -313,6 +354,15 @@ pub fn spot((w, h): (f64, f64), place: Place, primary_h: f64, vis: Rect) -> (f64
     let on_field = frame.map(|f| clamp(f.x + (f.w - w) / 2.0));
     let on_caret = caret.map(|c| clamp(c.x - w / 2.0)).or(on_field);
     let fits = |y: f64| y >= floor && y + h <= ceil;
+    // Chat editors can report only the editable text. Allow for the top
+    // inset and, if we have to move below, the toolbar and bottom padding.
+    if chat && let Some(f) = frame {
+        let above = primary_h - f.y + 20.0 + GAP;
+        let below = primary_h - f.y - f.h - 60.0 - GAP - h;
+        if let Some(y) = [above, below].into_iter().find(|&y| fits(y)) {
+            return (on_field.unwrap_or(left), y);
+        }
+    }
     // Just under or just over `r` (in Cocoa's y), where the screen has room.
     let around = |r: Rect| {
         let below = primary_h - (r.y + r.h) - h - GAP;
@@ -354,7 +404,9 @@ impl View {
             card_bg,
             card_open: Default::default(),
             card_size: std::cell::Cell::new((0.0, 0.0)),
-            back: std::cell::Cell::new(0),
+            offset: Default::default(),
+            layout: Default::default(),
+            chat: Default::default(),
             place: std::cell::Cell::new(Place::default()),
             toast,
             toast_bg,
@@ -373,9 +425,15 @@ impl View {
         for v in content.subviews().iter() {
             v.removeFromSuperview();
         }
-        let mut built: Vec<(Vec<(Retained<objc2_app_kit::NSView>, f64, f64)>, f64)> = Vec::new();
+        let (max_w, lines) = self.layout.get();
+        let mut moved = 0;
+        let mut built = Vec::new();
         let mut widest: f64 = 0.0;
         for (ri, r) in rows.iter().enumerate() {
+            // When holding Option, wait for a translation instead of showing a row of dots.
+            if pending(r) {
+                continue;
+            }
             let mut parts: Vec<(Retained<objc2_app_kit::NSView>, f64, f64)> = Vec::new();
             let cjk = r.toks.iter().any(|t| !t.reading.is_empty()) || matches!(r.lang.as_str(), "ja" | "zh");
             let size = if cjk { CJK } else { TEXT };
@@ -387,65 +445,74 @@ impl View {
             let text_h = label(mtm, "Ag", size, false).frame().size.height;
             parts.push((objc2::rc::Retained::into_super(objc2::rc::Retained::into_super(flag)), 0.0, 0.0));
             let x0 = fw + 6.0;
-            // Words from the end back while they fit: the end is what's being
-            // typed (or, scrolled back, `back` words before it).
-            let mut items: Vec<(Retained<objc2_app_kit::NSView>, Option<Retained<NSTextField>>, f64, f64)> = Vec::new();
-            let mut used = 0.0;
-            let skip = held_back(&r.toks, self.back.get());
-            if skip < r.toks.len() {
-                let dots = label(mtm, "…", size, false);
-                let dw = dots.frame().size.width;
-                used += dw;
-                items.push((objc2::rc::Retained::into_super(objc2::rc::Retained::into_super(dots)), None, dw, dw));
-            }
-            for (ti, t) in r.toks.iter().enumerate().take(skip).rev() {
-                // A space is a space's width, not a label's (labels pad themselves).
-                if !t.word && t.text.trim().is_empty() {
-                    let gap = if cjk { 2.0 } else { size * 0.28 };
-                    used += gap;
-                    items.push((objc2_app_kit::NSView::new(mtm), None, gap, 0.0));
+            let limit = (max_w - 2.0 * PAD_X - x0).max(1.0);
+            let dots = label(mtm, "…", size, false);
+            let dw = dots.frame().size.width;
+            let mut items = Vec::new();
+            let mut widths = Vec::new();
+            let mut measured = 0.0;
+            let mut words = 0;
+            for (ti, t) in r.toks.iter().enumerate() {
+                if t.text.trim().is_empty() {
+                    widths.push(if cjk { 2.0 } else { size * 0.28 });
+                    items.push(None);
                     continue;
                 }
-                let v: Retained<objc2_app_kit::NSView> = if t.word {
-                    let b = word_button(mtm, &self.clicker, t, size, (ri * WORDS as usize + ti) as isize);
+                let tag = if t.word { (ri * WORDS as usize + ti) as isize } else { row_tag(ri) };
+                let b = word_button(mtm, &self.clicker, t, size, tag);
+                if t.word {
                     pointer(&b);
-                    objc2::rc::Retained::into_super(objc2::rc::Retained::into_super(b))
-                } else {
-                    // Marks as tight as words (a label pads itself); a click reads the line.
-                    let mark = Tok { status: if t.text == "…" { 2 } else { 0 }, ..t.clone() };
-                    let b = word_button(mtm, &self.clicker, &mark, size, row_tag(ri));
-                    objc2::rc::Retained::into_super(objc2::rc::Retained::into_super(b))
-                };
-                let vw = v.frame().size.width;
-                let rl = (!t.reading.is_empty()).then(|| label(mtm, &t.reading, READING, true));
-                // A reading wider than its text gets a little room, so neighbours' don't touch.
-                let w = vw.max(rl.as_ref().map(|l| l.frame().size.width + 2.0).unwrap_or(0.0));
-                if used + w > MAX_W - 2.0 * PAD_X - x0 - 14.0 && !items.is_empty() {
-                    let dots = label(mtm, "…", size, false);
-                    let dw = dots.frame().size.width;
-                    items.push((objc2::rc::Retained::into_super(objc2::rc::Retained::into_super(dots)), None, dw, dw));
-                    break;
+                    words += 1;
                 }
-                used += w;
-                items.push((v, rl, w, vw));
-            }
-            let mut x = x0;
-            for (v, rl, w, vw) in items.into_iter().rev() {
-                parts.push((v, x + (w - vw) / 2.0, 0.0));
-                if let Some(rl) = rl {
-                    let rw = rl.frame().size.width;
-                    parts.push((objc2::rc::Retained::into_super(objc2::rc::Retained::into_super(rl)), x + (w - rw) / 2.0, text_h - 3.0));
+                let reading = (!t.reading.is_empty()).then(|| label(mtm, &t.reading, READING, true));
+                let width = b.frame().size.width.max(reading.as_ref().map_or(0.0, |l| l.frame().size.width + 2.0));
+                widths.push(width);
+                items.push(Some((b, reading)));
+                // One token past the available space suffices to know there is more.
+                if words > self.offset.get() {
+                    measured += width.min(limit);
+                    if measured > limit * lines as f64 {
+                        break;
+                    }
                 }
-                x += w;
             }
-            widest = widest.max(x);
-            built.push((parts, text_h + reading_h));
+            let (visible, skipped) = wrap(&r.toks, &widths, limit, dw, lines, self.offset.get());
+            moved = moved.max(skipped);
+            for line in visible {
+                let mut x = x0;
+                for ti in line.tokens {
+                    let width = widths[ti].min(if line.more { (limit - dw).max(1.0) } else { limit });
+                    if let Some((b, reading)) = items[ti].take() {
+                        let f = b.frame().size;
+                        let bw = f.width.min(width);
+                        if bw < f.width {
+                            b.setLineBreakMode(objc2_app_kit::NSLineBreakMode::ByTruncatingTail);
+                            b.setFrame(rect(0.0, 0.0, bw, f.height));
+                        }
+                        parts.push((Retained::into_super(Retained::into_super(b)), x + (width - bw) / 2.0, 0.0));
+                        if let Some(rl) = reading {
+                            let rw = rl.frame().size.width;
+                            if rw <= width {
+                                parts.push((Retained::into_super(Retained::into_super(rl)), x + (width - rw) / 2.0, text_h - 3.0));
+                            }
+                        }
+                    }
+                    x += width;
+                }
+                if line.more {
+                    parts.push((Retained::into_super(Retained::into_super(dots.clone())), x, 0.0));
+                    x += dw;
+                }
+                widest = widest.max(x);
+                built.push((ri, std::mem::take(&mut parts), text_h + reading_h));
+            }
         }
-        let w = (widest + 2.0 * PAD_X).min(MAX_W);
+        self.offset.set(moved);
+        let w = (widest + 2.0 * PAD_X).min(max_w);
         let n = built.len() as f64;
-        let h: f64 = built.iter().map(|(_, rh)| rh).sum::<f64>() + (n - 1.0).max(0.0) * GAP + 2.0 * PAD_Y;
+        let h: f64 = built.iter().map(|(_, _, rh)| rh).sum::<f64>() + (n - 1.0).max(0.0) * GAP + 2.0 * PAD_Y;
         let mut top = h - PAD_Y;
-        for (ri, (parts, rh)) in built.into_iter().enumerate() {
+        for (ri, parts, rh) in built {
             let base = top - rh;
             // Under the words: the rest of the line, which reads it aloud too.
             let hit = line_button(mtm, "", &self.clicker);
@@ -558,43 +625,39 @@ impl View {
         }
     }
 
-    /// Shift + scroll over the preview: `steps` words further back (positive)
-    /// or forward, then laid out again where it is.
+    /// Shift-scroll down to read on, up to return to the first word.
     pub fn scroll(&self, mtm: MainThreadMarker, steps: isize) {
-        let rows = self.rows.borrow().clone();
-        let most = rows.iter().map(|r| r.toks.iter().filter(|t| t.word).count()).max().unwrap_or(0).saturating_sub(1);
-        let next = (self.back.get() as isize + steps).clamp(0, most as isize) as usize;
-        if next == self.back.get() {
+        let next = self.offset.get().saturating_add_signed(steps.saturating_neg());
+        if next == self.offset.get() {
             return;
         }
-        self.back.set(next);
-        let size = self.build(mtm, &rows);
-        self.size.set(size);
-        self.show(mtm, &rows, self.place.get());
+        self.offset.set(next);
+        let rows = self.rows.borrow().clone();
+        self.size.set(self.build(mtm, &rows));
+        self.show(mtm, &rows, self.place.get(), self.chat.get());
     }
 
-    /// Puts `rows` up (one language each, the first on top) where they cover
-    /// neither the text being typed nor the box it's in (see `spot`): under
-    /// the box, or over it when there's no room below; only in a document too
-    /// tall for either, by the cursor's line. With nothing to go by, at the
-    /// foot of the screen.
-    pub fn show(&self, mtm: MainThreadMarker, rows: &[Row], place: Place) {
-        if rows.is_empty() {
+    /// Each language gets at most two lines. On a short screen or with
+    /// many languages, keep a single line per language.
+    pub fn show(&self, mtm: MainThreadMarker, rows: &[Row], place: Place, chat: bool) {
+        if rows.iter().all(pending) {
             return self.hide();
         }
         self.place.set(place);
-        if *self.rows.borrow() != rows {
-            // A new line starts at its end again.
-            self.back.set(0);
-            let size = self.build(mtm, rows);
-            self.size.set(size);
-            *self.rows.borrow_mut() = rows.to_vec();
-        }
-        let (w, h) = self.size.get();
+        self.chat.set(chat);
         let screens = NSScreen::screens(mtm);
         let primary_h = screens.firstObject().map(|p| p.frame().size.height).unwrap_or(900.0);
         let vis = NSScreen::mainScreen(mtm).map(|m| m.visibleFrame()).unwrap_or(rect(0.0, 0.0, 1200.0, 800.0));
-        let (x, y) = spot((w, h), place, primary_h, Rect { x: vis.origin.x, y: vis.origin.y, w: vis.size.width, h: vis.size.height });
+        let width = place.frame.map_or(560.0, |f| f.w.clamp(560.0, MAX_W)).min(vis.size.width - 8.0);
+        let lines = if rows.len() as f64 * 2.0 * 40.0 <= vis.size.height / 2.0 { 2 } else { 1 };
+        let resized = self.layout.replace((width, lines)) != (width, lines);
+        if resized || (!self.shown.get() && self.offset.get() != 0) || *self.rows.borrow() != rows {
+            self.offset.set(0);
+            self.size.set(self.build(mtm, rows));
+            *self.rows.borrow_mut() = rows.to_vec();
+        }
+        let (w, h) = self.size.get();
+        let (x, y) = spot((w, h), place, primary_h, Rect { x: vis.origin.x, y: vis.origin.y, w: vis.size.width, h: vis.size.height }, chat);
         self.panel.setFrame_display(rect(x, y, w, h), true);
         self.bg.setFrame(rect(0.0, 0.0, w, h));
         if self.card_open.get() {
@@ -727,32 +790,68 @@ mod tests {
     }
 
     #[test]
-    fn scrolling_back_holds_words_back_from_the_end() {
+    fn the_first_words_stay_visible_and_only_the_end_is_shortened() {
         let t = toks("je vais à la plage");
-        assert_eq!(held_back(&t, 0), t.len());
-        let shown = |n| t[..held_back(&t, n)].iter().map(|x| x.text.as_str()).collect::<String>();
-        assert_eq!(shown(1), "je vais à la");
-        assert_eq!(shown(3), "je vais");
-        // Never past the first word.
-        assert_eq!(shown(40), "je");
+        let widths = [2., 1., 4., 1., 1., 1., 2., 1., 5.];
+        let layout = |w, n, offset| wrap(&t, &widths, w, 1., n, offset);
+        let line = |tokens, more| Line { tokens, more };
+        assert_eq!(layout(18., 1, 0).0, [line(0..9, false)]);
+        assert_eq!(layout(7., 1, 0).0, [line(0..1, true)]);
+        assert_eq!(layout(10., 2, 0).0, [line(0..5, false), line(6..9, false)]);
+        assert_eq!(layout(7., 2, 0).0, [line(0..3, false), line(4..7, true)]);
+        assert_eq!(layout(7., 2, 99), (vec![line(4..7, false), line(8..9, false)], 2));
+        assert_eq!(layout(18., 1, 99).1, 0);
+    }
+
+    #[test]
+    fn wrap_keeps_the_last_word_with_its_period() {
+        let mut t = toks("à demain .");
+        t.remove(3);
+        t[3].word = false;
+        let (visible, _) = wrap(&t, &[1., 1., 6., 1.], 8., 1., 2, 0);
+        assert_eq!(visible, [Line { tokens: 0..1, more: false }, Line { tokens: 2..4, more: false }]);
+        let t = toks("à demain ?");
+        let (visible, _) = wrap(&t, &[1., 1., 6., 1., 1.], 9., 1., 2, 0);
+        assert_eq!(visible, [Line { tokens: 0..1, more: false }, Line { tokens: 2..5, more: false }]);
+    }
+
+    #[test]
+    fn an_oversized_first_word_does_not_displace_the_start() {
+        let t = toks("Donaudampfschiff in Wien");
+        let (visible, _) = wrap(&t, &[16., 1., 2., 1., 4.], 7., 1., 2, 0);
+        assert_eq!(visible, [Line { tokens: 0..1, more: false }, Line { tokens: 2..5, more: false }]);
+    }
+
+    #[test]
+    fn a_short_chat_preview_is_above_the_whole_composer() {
+        let frame = Rect { x: 665., y: 940., w: 997., h: 57. };
+        let place = Place { frame: Some(frame), caret: None };
+        for size in [(550., 32.), (880., 54.)] {
+            let (x, y) = spot(size, place, H, VIS, true);
+            assert_eq!(x + size.0 / 2., frame.x + frame.w / 2.);
+            assert_eq!(H - y, 914.);
+        }
+        let top = Rect { y: 40., ..frame };
+        let (_, y) = spot(SIZE, Place { frame: Some(top), caret: None }, H, VIS, true);
+        assert!(span(y).0 >= top.y + top.h + 60.);
     }
 
     #[test]
     fn a_message_box_at_the_foot_is_kept_clear() {
         // Claude's box, no cursor position given: over the box, not on it.
         let frame = Rect { x: 672.0, y: 979.0, w: 921.0, h: 53.0 };
-        let (x, y) = spot(SIZE, Place { caret: None, frame: Some(frame) }, H, VIS);
+        let (x, y) = spot(SIZE, Place { caret: None, frame: Some(frame) }, H, VIS, false);
         let (_, bottom) = span(y);
         assert!(bottom <= frame.y, "covers the box: {bottom} > {}", frame.y);
         // Centred on the box (owner, 2026-11-13), cursor or none.
         assert_eq!(x, centred(frame));
         let caret = Rect { x: 900.0, y: 995.0, w: 1.0, h: 18.0 };
-        let (x, y) = spot(SIZE, Place { caret: Some(caret), frame: Some(frame) }, H, VIS);
+        let (x, y) = spot(SIZE, Place { caret: Some(caret), frame: Some(frame) }, H, VIS, false);
         assert!(span(y).1 <= frame.y);
         assert_eq!(x, centred(frame));
         // A cursor guessed off the end of a wrapped line (Claude gives none): still centred.
         let guessed = Rect { x: 1580.0, y: 1000.0, w: 1.0, h: 18.0 };
-        assert_eq!(spot(SIZE, Place { caret: Some(guessed), frame: Some(frame) }, H, VIS).0, centred(frame));
+        assert_eq!(spot(SIZE, Place { caret: Some(guessed), frame: Some(frame) }, H, VIS, false).0, centred(frame));
     }
 
     /// Where a panel centred on `f` starts.
@@ -772,16 +871,16 @@ mod tests {
         // lines, the cursor at the end near its foot. It went on the last lines.
         let frame = Rect { x: 672.0, y: 700.0, w: 921.0, h: 330.0 };
         let caret = Rect { x: 900.0, y: 1000.0, w: 1.0, h: 18.0 };
-        let at = spot(SIZE, Place { caret: Some(caret), frame: Some(frame) }, H, VIS);
+        let at = spot(SIZE, Place { caret: Some(caret), frame: Some(frame) }, H, VIS, false);
         assert!(!covers(at, frame), "covers the composer: {at:?}");
         assert_eq!(at.0, centred(frame));
         // A guessed cursor a few lines short of the real one (line heights differ): still clear.
         let guess = Rect { x: 900.0, y: 900.0, w: 2.0, h: 20.0 };
-        assert!(!covers(spot(SIZE, Place { caret: Some(guess), frame: Some(frame) }, H, VIS), frame));
+        assert!(!covers(spot(SIZE, Place { caret: Some(guess), frame: Some(frame) }, H, VIS, false), frame));
         // Higher up the screen: under it.
         let frame = Rect { x: 672.0, y: 100.0, w: 921.0, h: 300.0 };
         let caret = Rect { x: 900.0, y: 370.0, w: 1.0, h: 18.0 };
-        let at = spot(SIZE, Place { caret: Some(caret), frame: Some(frame) }, H, VIS);
+        let at = spot(SIZE, Place { caret: Some(caret), frame: Some(frame) }, H, VIS, false);
         assert!(span(at.1).0 >= frame.y + frame.h);
         assert!(span(at.1).0 - (frame.y + frame.h) < 10.0, "not just under the field");
     }
@@ -790,7 +889,7 @@ mod tests {
     fn a_bogus_cursor_falls_back_to_the_field() {
         let frame = Rect { x: 672.0, y: 700.0, w: 921.0, h: 200.0 };
         for caret in [None, Some(Rect::default()), Some(Rect { x: 0.0, y: 0.0, w: 0.0, h: 18.0 }), Some(Rect { x: 50.0, y: 40.0, w: 1.0, h: 18.0 })] {
-            let at = spot(SIZE, Place { caret, frame: Some(frame) }, H, VIS);
+            let at = spot(SIZE, Place { caret, frame: Some(frame) }, H, VIS, false);
             assert_eq!(at.0, centred(frame), "{caret:?}");
             assert!(!covers(at, frame), "{caret:?}");
         }
@@ -803,7 +902,7 @@ mod tests {
                 let frame = Rect { x: 300.0, y: fy as f64, w: 700.0, h: fh };
                 let room = frame.y - 30.0 - 4.0 - 6.0 >= SIZE.1 || H - (frame.y + frame.h) - 4.0 - 6.0 >= SIZE.1;
                 let caret = Rect { x: 640.0, y: frame.y + fh - 20.0, w: 1.0, h: 18.0 };
-                let at = spot(SIZE, Place { caret: Some(caret), frame: Some(frame) }, H, VIS);
+                let at = spot(SIZE, Place { caret: Some(caret), frame: Some(frame) }, H, VIS, false);
                 let (top, bottom) = span(at.1);
                 assert!(top >= 30.0 && bottom <= H, "off screen: {frame:?}");
                 assert!(at.0 >= 0.0 && at.0 + SIZE.0 <= VIS.w);
@@ -818,7 +917,7 @@ mod tests {
     fn a_search_box_at_the_top_has_it_under() {
         let frame = Rect { x: 100.0, y: 60.0, w: 300.0, h: 28.0 };
         let caret = Rect { x: 150.0, y: 65.0, w: 1.0, h: 18.0 };
-        let (_, y) = spot(SIZE, Place { caret: Some(caret), frame: Some(frame) }, H, VIS);
+        let (_, y) = spot(SIZE, Place { caret: Some(caret), frame: Some(frame) }, H, VIS, false);
         assert!(span(y).0 >= frame.y + frame.h);
     }
 
@@ -827,26 +926,26 @@ mod tests {
         // TextEdit's page is far too big to step around: under the line typed on.
         let frame = Rect { x: 200.0, y: 80.0, w: 900.0, h: 2400.0 };
         let caret = Rect { x: 500.0, y: 300.0, w: 1.0, h: 16.0 };
-        let (x, y) = spot(SIZE, Place { caret: Some(caret), frame: Some(frame) }, H, VIS);
+        let (x, y) = spot(SIZE, Place { caret: Some(caret), frame: Some(frame) }, H, VIS, false);
         assert!(span(y).0 >= caret.y + caret.h);
         // Centred on the cursor there.
         assert_eq!(x, caret.x - SIZE.0 / 2.0);
         // Near the foot of the screen: over the line instead.
         let caret = Rect { x: 500.0, y: 1000.0, w: 1.0, h: 16.0 };
-        let (_, y) = spot(SIZE, Place { caret: Some(caret), frame: Some(frame) }, H, VIS);
+        let (_, y) = spot(SIZE, Place { caret: Some(caret), frame: Some(frame) }, H, VIS, false);
         assert!(span(y).1 <= caret.y);
     }
 
     #[test]
     fn nothing_to_go_by_is_the_foot_of_the_screen() {
-        let (x, y) = spot(SIZE, Place::default(), H, VIS);
+        let (x, y) = spot(SIZE, Place::default(), H, VIS, false);
         assert_eq!((x, y), (760.0, 24.0));
     }
 
     #[test]
     fn never_off_the_right_edge() {
         let caret = Rect { x: 1900.0, y: 300.0, w: 1.0, h: 16.0 };
-        let (x, _) = spot(SIZE, Place { caret: Some(caret), frame: None }, H, VIS);
+        let (x, _) = spot(SIZE, Place { caret: Some(caret), frame: None }, H, VIS, false);
         assert!(x + SIZE.0 <= VIS.w);
     }
 }

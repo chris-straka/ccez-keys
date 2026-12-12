@@ -410,7 +410,7 @@ mod app {
         );
         let p = app.preview.borrow();
         if out.show {
-            app.view.show(mtm, &p.line, p.place);
+            app.view.show(mtm, &p.line, p.place, app.chat_front.load(Ordering::Relaxed));
         } else {
             app.view.hide();
         }
@@ -558,7 +558,7 @@ mod app {
                 toks: vec![crate::view::Tok { text: t.to_string(), reading: String::new(), word: true, key: t.to_string(), status: 0 }],
             })
             .collect();
-        view.show(mtm, &lines, ax::Place { caret: Some(ax::Rect { x: 300.0, y: 300.0, w: 2.0, h: 18.0 }), frame: None });
+        view.show(mtm, &lines, ax::Place { caret: Some(ax::Rect { x: 300.0, y: 300.0, w: 2.0, h: 18.0 }), frame: None }, false);
         // Fades in, stays a moment, fades out, quits.
         let out = RcBlock::new(move |_t: NonNull<NSTimer>| view.hide());
         unsafe { NSTimer::scheduledTimerWithTimeInterval_repeats_block(1.5, false, &out) };
@@ -927,7 +927,7 @@ mod app {
         log("info", &format!("chat swap key {}", if started { "on" } else { "unavailable" }));
 
         // Shift + scroll anywhere while the preview is up (owner, 2026-11-11):
-        // back through a long sentence and forward again, a word per notch;
+        // forward through a long sentence and back again, a word per notch;
         // the app under the pointer doesn't scroll sideways meanwhile.
         {
             let acc = Cell::new(0.0f64);

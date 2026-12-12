@@ -7,16 +7,19 @@ https://claude.ai/artifact/BMPuXSqMHX8s5msaQwv6NV
 
 ## Decided by the owner
 
-1. Under the text cursor; where an app gives no cursor position, a band at
-   the bottom of the screen.
+1. Centre the preview above the composer in ChatGPT, Codex and Claude.
+   Elsewhere, prefer below the field. For a tall document, use the cursor
+   line. With neither a field nor a cursor, use the foot of the screen.
 2. As many languages as fit (the owner's order, skipping all-known ones).
 3. Shows while typing, fades ~3 s after; ⌥ held brings it back.
 4. Everywhere except password fields and a short list (Terminal, code
    editors, password managers), editable from the menu bar icon.
 5. Click a word: the same card as the phone (meaning here via the AI,
    Learning / Known, synced through ccez-words). Hover reads it aloud.
-- Long messages: only the sentence being typed, one line; a long one shows
-  its end with "…" before it.
+- Preview the sentence up to the cursor. A new sentence or line starts
+  fresh. Show the beginning first and wrap to a second line when space
+  allows. Only a clipped ending gets “…” (Shift-scroll to read on).
+  Copy and right-click replacement use the full translation.
 - Never the AI (and no preview) for password fields or anything that looks
   like a password, API key or token (long mixed letter/digit runs, sk-…,
   ghp_…). Security, privacy and performance first.
@@ -41,8 +44,9 @@ https://claude.ai/artifact/BMPuXSqMHX8s5msaQwv6NV
 
 ## Built so far
 
-- Each language on its own line (1/2/4/6/8/All, default 6), furigana and
-  per-character pinyin, kept clear of the box being typed in (under it, or over it when there is no room), shows only once typing stops (half a second) and every language is in, all together, fading in; stays 8 s (up to 20 s for a long sentence) and while the pointer is over it, fading out; a language still coming holds its line with "…".
+- Languages appear in order (1/2/4/6/8/All, default 6), with furigana and
+  per-character pinyin. After a pause in typing, completed translations fade
+  in together. Holding Option can show ready translations early.
 - Known words are skipped: a language whose words are all known isn't shown.
 - Words show their status as on the phone (a Learning word underlined in coral, a known one dimmed; owner, 2026-11-13: language colours are for the screen words); clicking one opens a card
   (meaning, Learning / Known) without taking focus. Statuses sync with
