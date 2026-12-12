@@ -133,7 +133,17 @@ actor Sessions {
             return Answer(id: a.id, text: r.targetText, error: nil, ruby: wantRuby ? ruby(r.targetText, to) : nil)
         } catch {
             await drop(from, to)
-            return Answer(id: a.id, text: nil, error: "\(error)")
+            // A transient system error (e.g. memory pressure) says nothing
+            // about installed models. Only check availability on failure.
+            let availability = await LanguageAvailability().status(
+                from: Locale.Language(identifier: from), to: Locale.Language(identifier: to))
+            let kind: String
+            switch availability {
+            case .supported: kind = "missing"
+            case .unsupported: kind = "unsupported"
+            default: kind = "temporary"
+            }
+            return Answer(id: a.id, text: nil, error: kind)
         }
     }
 }

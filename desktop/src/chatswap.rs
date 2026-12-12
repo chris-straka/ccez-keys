@@ -3,7 +3,11 @@
 
 use crate::preview::Direction;
 use std::ffi::c_void;
-use std::sync::{Arc, Mutex, mpsc};
+use std::sync::{
+    Arc, Mutex,
+    atomic::{AtomicBool, Ordering},
+    mpsc,
+};
 
 /// Chat composers use whole drafts and special preview placement.
 pub const APPS: [&str; 3] = ["com.openai.chat", "com.openai.codex", "com.anthropic.claudefordesktop"];
@@ -43,12 +47,15 @@ struct Tap {
     shot: Box<dyn Fn() + Send>,
     gesture: Box<dyn Fn(Gesture) + Send>,
     taps: std::cell::RefCell<ModifierTaps>,
+    card_open: Arc<AtomicBool>,
+    escape_down: std::cell::Cell<bool>,
     start: std::time::Instant,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Gesture {
     Toggle,
+    CloseCard,
     Cycle(Direction),
 }
 
@@ -110,7 +117,20 @@ impl ModifierTaps {
 
 /// ⇧⌘ with 3, 4, 5 or 6: macOS's screenshot keys.
 pub fn is_screenshot_key(keycode: i64, flags: u64) -> bool {
-    matches!(keycode, 20 | 21 | 23 | 22) && flags & SHIFT != 0 && flags & COMMAND != 0
+    matches!(keycode, 20..=23) && flags & SHIFT != 0 && flags & COMMAND != 0
+}
+
+/// Only a fresh, unmodified Escape belongs to the visible card. Keep
+/// autorepeat and key-up with the same receiver as the initial press.
+fn card_escape(open: &AtomicBool, consumed: &std::cell::Cell<bool>, down: bool, repeat: bool, flags: u64) -> bool {
+    if !down {
+        return consumed.replace(false);
+    }
+    if !repeat {
+        let plain = flags & (COMMAND | CONTROL | SHIFT | 0x0008_0000) == 0;
+        consumed.set(plain && open.swap(false, Ordering::AcqRel));
+    }
+    consumed.get()
 }
 
 extern "C" fn callback(_proxy: Ref, kind: u32, event: Ref, info: *mut c_void) -> Ref {
@@ -118,6 +138,7 @@ extern "C" fn callback(_proxy: Ref, kind: u32, event: Ref, info: *mut c_void) ->
     // Turned off by the system for a slow answer, or by input: back on.
     if kind == 0xFFFF_FFFE || kind == 0xFFFF_FFFF {
         *tap.taps.borrow_mut() = ModifierTaps::default();
+        tap.escape_down.set(false);
         unsafe { CGEventTapEnable(tap.port, true) };
         return event;
     }
@@ -129,16 +150,30 @@ extern "C" fn callback(_proxy: Ref, kind: u32, event: Ref, info: *mut c_void) ->
         }
         return event;
     }
+    let key = unsafe { CGEventGetIntegerValueField(event, 9) };
     if kind == 10 {
         tap.taps.borrow_mut().key();
-        (tap.activity)();
     }
-    if kind == 10 && is_screenshot_key(unsafe { CGEventGetIntegerValueField(event, 9) }, unsafe { CGEventGetFlags(event) }) {
+    if key == 53 {
+        let repeat = unsafe { CGEventGetIntegerValueField(event, 8) } != 0;
+        if card_escape(&tap.card_open, &tap.escape_down, kind == 10, repeat, unsafe { CGEventGetFlags(event) }) {
+            if kind == 10 && !repeat {
+                (tap.gesture)(Gesture::CloseCard);
+            }
+            return std::ptr::null();
+        }
+    }
+    if kind != 10 {
+        return event;
+    }
+    (tap.activity)();
+    let flags = unsafe { CGEventGetFlags(event) };
+    if is_screenshot_key(key, flags) {
         (tap.shot)();
         return event;
     }
     // Key down only (10); the keycode field is 9.
-    if kind == 10 && is_swap_key(unsafe { CGEventGetIntegerValueField(event, 9) }, unsafe { CGEventGetFlags(event) }) && (tap.try_swap)() {
+    if is_swap_key(key, flags) && (tap.try_swap)() {
         return std::ptr::null();
     }
     event
@@ -193,7 +228,13 @@ pub fn scroll_tap(on: impl Fn() -> bool + 'static, step: impl Fn(f64, bool) + 's
 /// through it: on the main one it waited on the app's Accessibility reads):
 /// `try_swap` accepts a swap, `shot` runs before a screenshot and `gesture`
 /// forwards the toggle and language taps. All run on the tap's thread.
-pub fn start(try_swap: impl Fn() -> bool + Send + 'static, shot: impl Fn() + Send + 'static, gesture: impl Fn(Gesture) + Send + 'static, activity: impl Fn() + Send + 'static) -> bool {
+pub fn start(
+    card_open: Arc<AtomicBool>,
+    try_swap: impl Fn() -> bool + Send + 'static,
+    shot: impl Fn() + Send + 'static,
+    gesture: impl Fn(Gesture) + Send + 'static,
+    activity: impl Fn() + Send + 'static,
+) -> bool {
     let (tx, rx) = mpsc::channel();
     let spawned = std::thread::Builder::new().name("chat-swap tap".into()).spawn(move || {
         let tap = Box::leak(Box::new(Tap {
@@ -203,10 +244,12 @@ pub fn start(try_swap: impl Fn() -> bool + Send + 'static, shot: impl Fn() + Sen
             shot: Box::new(shot),
             gesture: Box::new(gesture),
             taps: Default::default(),
+            card_open,
+            escape_down: Default::default(),
             start: std::time::Instant::now(),
         }));
-        // Session tap, at the head, able to drop events; key downs and modifier changes.
-        let port = unsafe { CGEventTapCreate(1, 0, 0, (1 << 10) | (1 << 12), callback, tap as *mut Tap as *mut c_void) };
+        // Session tap, at the head, able to drop events; key downs, key ups and modifier changes.
+        let port = unsafe { CGEventTapCreate(1, 0, 0, (1 << 10) | (1 << 11) | (1 << 12), callback, tap as *mut Tap as *mut c_void) };
         let _ = tx.send(!port.is_null());
         if port.is_null() {
             return;
@@ -239,10 +282,8 @@ impl Swapper {
         let (tx, rx) = mpsc::sync_channel::<SwapRequest>(0);
         std::thread::spawn(move || {
             use crate::worker::Translator;
-            let mut helper = crate::apple::Helper::start();
-            if let Some(h) = helper.as_mut() {
-                let _ = h.translate("en", &to, "Hello");
-            }
+            let mut helper = crate::apple::Helper::default();
+            let _ = helper.translate("en", &to, "Hello");
             for SwapRequest { pid, accepted } in rx {
                 objc2::rc::autoreleasepool(|_| {
                     if eligible() != Some(pid) {
@@ -253,15 +294,12 @@ impl Swapper {
                     if eligible() != Some(pid) || accepted.send(()).is_err() {
                         return;
                     }
-                    if helper.is_none() {
-                        helper = crate::apple::Helper::start();
-                    }
-                    let result = helper.as_mut().map(|h| h.translate("en", &to, &target.text));
+                    let result = helper.translate("en", &to, &target.text);
                     if eligible() != Some(pid) {
                         return;
                     }
                     let note = match result {
-                        Some(Ok((out, _))) => {
+                        Ok((out, _)) => {
                             if !target.replace(&out) {
                                 return;
                             }
@@ -269,7 +307,6 @@ impl Swapper {
                         }
                         _ => {
                             log("warn", "in-place translation failed");
-                            helper = None;
                             "Couldn't translate".into()
                         }
                     };
@@ -289,9 +326,59 @@ impl Swapper {
     }
 }
 
+/// Exercise the real key-down callback without posting any keyboard events.
+#[cfg(test)]
+pub fn key_latency(activity: impl Fn() + Send + 'static) -> std::time::Duration {
+    use std::time::Instant;
+    unsafe extern "C" {
+        fn CGEventCreateKeyboardEvent(source: Ref, key: u16, down: bool) -> *mut c_void;
+        fn CFRelease(event: Ref);
+    }
+    let event: Ref = unsafe { CGEventCreateKeyboardEvent(std::ptr::null(), 0, true) };
+    assert!(!event.is_null());
+    let mut tap = Tap {
+        port: std::ptr::null(),
+        activity: Box::new(activity),
+        try_swap: Box::new(|| panic!("unexpected swap")),
+        shot: Box::new(|| panic!("unexpected screenshot")),
+        gesture: Box::new(|_| panic!("unexpected gesture")),
+        card_open: Arc::default(),
+        escape_down: Default::default(),
+        taps: Default::default(),
+        start: Instant::now(),
+    };
+    let mut samples = Vec::with_capacity(10_000);
+    for _ in 0..10_000 {
+        let start = Instant::now();
+        let forwarded = callback(std::ptr::null(), 10, event, (&mut tap as *mut Tap).cast());
+        samples.push(start.elapsed());
+        assert_eq!(forwarded, event);
+    }
+    unsafe { CFRelease(event) };
+    samples.sort_unstable();
+    samples[9900]
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn escape_belongs_only_to_an_open_card() {
+        let open = AtomicBool::new(false);
+        let down = std::cell::Cell::new(false);
+        assert!(!card_escape(&open, &down, true, false, 0));
+        open.store(true, Ordering::Release);
+        assert!(!card_escape(&open, &down, true, true, 0));
+        for modifier in [SHIFT, COMMAND, CONTROL, 0x80000] {
+            assert!(!card_escape(&open, &down, true, false, modifier));
+        }
+        assert!(card_escape(&open, &down, true, false, 0));
+        assert!(!open.load(Ordering::Acquire));
+        assert!(card_escape(&open, &down, true, true, 0));
+        assert!(card_escape(&open, &down, false, false, 0));
+        assert!(!card_escape(&open, &down, true, false, 0));
+    }
 
     #[test]
     fn screenshot_keys() {

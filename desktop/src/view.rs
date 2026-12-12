@@ -28,9 +28,11 @@ impl Editor {
     }
 }
 
+type PreviewClick = Box<dyn Fn(isize)>;
+
 thread_local! {
     /// What a click on a word or a card button does (set by the app).
-    pub static CLICK: std::cell::RefCell<Option<Box<dyn Fn(isize)>>> = const { std::cell::RefCell::new(None) };
+    pub static CLICK: std::cell::RefCell<Option<PreviewClick>> = const { std::cell::RefCell::new(None) };
 }
 
 objc2::define_class!(
@@ -138,6 +140,20 @@ fn line_button(mtm: MainThreadMarker, title: &str, clicker: &Clicker) -> Retaine
     Retained::into_super(b)
 }
 
+/// A dictionary may append the number of the base form to an inherited
+/// definition, even though the user clicked the opposite inflection.
+pub fn card_gloss(sub: &str, gloss: &str) -> String {
+    let Some((grammar, _)) = sub.split_once(" · ") else { return gloss.to_owned() };
+    let suffix = match (grammar.contains("👨‍👨‍👧‍👦"), grammar.contains('👤')) {
+        (true, false) => " (singular)",
+        (false, true) => " (plural)",
+        _ => return gloss.to_owned(),
+    };
+    gloss.split('\n').map(|line| {
+        line.split("; ").map(|sense| sense.strip_suffix(suffix).unwrap_or(sense)).collect::<Vec<_>>().join("; ")
+    }).collect::<Vec<_>>().join("\n")
+}
+
 pub struct View {
     panel: Retained<NSPanel>,
     bg: Retained<NSBox>,
@@ -148,7 +164,8 @@ pub struct View {
     pub clicker: Retained<Clicker>,
     card: Retained<NSPanel>,
     card_bg: Retained<NSBox>,
-    pub card_open: std::rc::Rc<std::cell::Cell<bool>>,
+    pub card_open: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    card_meaning: std::cell::RefCell<Option<Retained<NSTextField>>>,
     card_size: std::cell::Cell<(f64, f64)>,
     card_word: std::cell::Cell<isize>,
     /// Shift-scroll starts each translation this many words in, capped at its last full view.
@@ -445,6 +462,7 @@ impl View {
             card,
             card_bg,
             card_open: Default::default(),
+            card_meaning: Default::default(),
             card_size: std::cell::Cell::new((0.0, 0.0)),
             card_word: std::cell::Cell::new(-1),
             offset: Default::default(),
@@ -729,7 +747,7 @@ impl View {
         let (x, y) = spot((w, h), place, primary_h, Rect { x: vis.origin.x, y: vis.origin.y, w: vis.size.width, h: vis.size.height }, editor);
         self.panel.setFrame_display(rect(x, y, w, h), true);
         self.bg.setFrame(rect(0.0, 0.0, w, h));
-        if self.card_open.get() {
+        if self.card_open() {
             self.place_card(mtm);
         }
         if !self.shown.get() {
@@ -746,18 +764,15 @@ impl View {
     /// Remove a stale preview and both hit targets without a fade.
     pub fn dismiss(&self) {
         self.shown.set(false);
-        self.card_open.set(false);
+        self.close_card();
         if self.panel.isVisible() {
             self.panel.orderOut(None);
-        }
-        if self.card.isVisible() {
-            self.card.orderOut(None);
         }
     }
 
     /// Takes the preview down, and its card with it.
     pub fn hide(&self) {
-        if self.card_open.get() {
+        if self.card_open() {
             self.close_card();
         }
         if self.shown.get() {
@@ -790,67 +805,108 @@ impl View {
         self.card.setFrame_display(rect(x, y, w, h), true);
     }
 
-    /// A word's card beside the preview: the word, what it means, Learning and
-    /// Known (lit when it is), Copy, and a way to close it. Button tags: -1
-    /// close, -2 learning, -3 known, -4 copy.
+    pub fn card_open(&self) -> bool {
+        self.card_open.load(std::sync::atomic::Ordering::Acquire)
+    }
+
+    pub fn clicked_outside_card(&self, window: isize) -> bool {
+        self.card_open() && window != self.card.windowNumber()
+    }
+
     pub fn open_card(&self, mtm: MainThreadMarker, head: &str, sub: &str, meaning: &str, status: u8) {
-        let Some(content) = self.card_bg.contentView() else {
-            return;
-        };
+        self.build_card(mtm, head, sub, meaning, status);
+        self.place_card(mtm);
+        self.card.orderFrontRegardless();
+        self.card_open.store(true, std::sync::atomic::Ordering::Release);
+    }
+
+    fn build_card(&self, mtm: MainThreadMarker, head: &str, sub: &str, meaning: &str, status: u8) {
+        const W: f64 = 282.0;
+        const PAD: f64 = 14.0;
+        const FOOTER: f64 = 34.0;
+        let Some(content) = self.card_bg.contentView() else { return };
         for v in content.subviews().iter() {
             v.removeFromSuperview();
         }
-        let w = 300.0;
-        let word = label(mtm, head, 20.0, false);
-        word.setFont(Some(&NSFont::boldSystemFontOfSize(20.0)));
-        word.sizeToFit();
-        let mean = NSTextField::wrappingLabelWithString(&NSString::from_str(meaning), mtm);
-        mean.setFont(Some(&NSFont::systemFontOfSize(13.0)));
-        mean.setTextColor(Some(&rgb(0.85, 0.85, 0.87)));
-        mean.setPreferredMaxLayoutWidth(w - 24.0);
-        let mh = mean.sizeThatFits(NSSize::new(w - 24.0, 200.0)).height.min(90.0);
-        let btn = |title: &str, tag: isize, on: bool| {
-            let t = Tok { text: title.to_string(), reading: String::new(), word: true, key: String::new(), status: if on { 1 } else { 0 } };
-            word_button(mtm, &self.clicker, &t, 13.0, tag)
+        let width = W - 2.0 * PAD;
+        let word = label(mtm, head, 18.0, false);
+        word.setFont(Some(&NSFont::systemFontOfSize_weight(18.0, unsafe { objc2_app_kit::NSFontWeightSemibold })));
+        word.setLineBreakMode(objc2_app_kit::NSLineBreakMode::ByTruncatingTail);
+        word.setAllowsExpansionToolTips(true);
+        let wrapped = |text: &str, size, grey, lines| {
+            let l = NSTextField::wrappingLabelWithString(&NSString::from_str(text), mtm);
+            l.setFont(Some(&NSFont::systemFontOfSize(size)));
+            let color = if grey { rgb(0.70, 0.70, 0.73) } else { rgb(0.91, 0.91, 0.93) };
+            l.setTextColor(Some(&color));
+            l.setMaximumNumberOfLines(lines);
+            l.setAllowsExpansionToolTips(true);
+            l.setPreferredMaxLayoutWidth(width);
+            l
         };
-        let learning = btn("Learning", -2, status == 1);
-        let known = btn("Known", -3, status == 2);
-        let close = btn("✕", -1, false);
-        let copy = btn("Copy", -4, false);
-        // The reading and form, small and grey under the word.
-        let small = (!sub.is_empty()).then(|| label(mtm, sub, 11.5, true));
-        let sh = small.as_ref().map(|l| l.frame().size.height + 1.0).unwrap_or(0.0);
-        let h = 12.0 + word.frame().size.height + sh + 4.0 + mh + 10.0 + 22.0 + 10.0;
-        let mut y = h - 12.0 - word.frame().size.height;
-        word.setFrame(rect(12.0, y, w - 50.0, word.frame().size.height));
-        close.setFrame(rect(w - 30.0, h - 30.0, 20.0, 20.0));
-        if let Some(l) = &small {
-            y -= sh;
-            l.setFrame(rect(12.0, y, w - 24.0, sh));
-            content.addSubview(l);
+        // Keep the full form and any reading together, using text for number.
+        let sub = sub.replace("👨‍👨‍👧‍👦", "plural").replace('👤', "singular");
+        let small = (!sub.is_empty()).then(|| wrapped(&sub, 12.0, true, 2));
+        let measure = |l: &NSTextField| l.sizeThatFits(NSSize::new(width, 200.0)).height.ceil();
+        let sh = small.as_ref().map_or(0.0, |l| measure(l) + 2.0);
+        // Reserve the line break for a picked sense before it arrives.
+        let mean = wrapped(&meaning.replacen("; ", "\n", 1), 14.0, false, 5);
+        let mh = measure(&mean).max(18.0);
+        let h = 12.0 + 23.0 + sh + 7.0 + mh + 12.0 + FOOTER;
+        self.card_size.set((W, h));
+        self.card_bg.setFrame(rect(0.0, 0.0, W, h));
+        let y = h - 12.0 - 23.0;
+        word.setFrame(rect(PAD, y, width - 24.0, 23.0));
+        content.addSubview(&word);
+        if let Some(l) = small {
+            l.setFrame(rect(PAD, y - sh, width, sh - 2.0));
+            content.addSubview(&l);
         }
-        y -= 4.0 + mh;
-        mean.setFrame(rect(12.0, y, w - 24.0, mh));
-        learning.setFrame(rect(12.0, 10.0, 90.0, 22.0));
-        known.setFrame(rect(110.0, 10.0, 90.0, 22.0));
-        copy.setFrame(rect(208.0, 10.0, 80.0, 22.0));
-        for v in [&*word as &objc2_app_kit::NSView, &*mean, &*learning, &*known, &*copy, &*close] {
-            content.addSubview(v);
+        mean.setFrame(rect(PAD, FOOTER + 12.0, width, mh));
+        content.addSubview(&mean);
+        self.card_meaning.replace(Some(mean));
+
+        let rule = |frame| {
+            let b = NSBox::new(mtm);
+            b.setBoxType(NSBoxType::Custom);
+            b.setTitlePosition(NSTitlePosition::NoTitle);
+            b.setBorderWidth(0.0);
+            b.setFillColor(&rgb(0.255, 0.255, 0.27));
+            b.setFrame(frame);
+            content.addSubview(&b);
+        };
+        rule(rect(0.0, FOOTER, W, 1.0));
+        let button = |title: &str, tag, on, size, frame| {
+            let t = Tok { text: title.into(), reading: String::new(), word: false, key: String::new(), status: if on { 1 } else { 0 } };
+            let b = word_button(mtm, &self.clicker, &t, size, tag);
+            b.setFrame(frame);
+            content.addSubview(&b);
+            b
+        };
+        let close = button("×", -1, false, 17.0, rect(W - 34.0, y, 24.0, 24.0));
+        close.setToolTip(Some(&NSString::from_str("Close (Esc)")));
+        let col = W / 3.0;
+        for (index, (name, tag, on)) in [("Learning", -2, status == 1), ("Known", -3, status == 2), ("Copy", -4, false)].into_iter().enumerate() {
+            let x = index as f64 * col;
+            if index > 0 {
+                rule(rect(x, 0.0, 1.0, FOOTER));
+            }
+            button(name, tag, on, 13.0, rect(x, 0.0, col, FOOTER));
         }
-        self.card_size.set((w, h));
-        self.place_card(mtm);
-        self.card_bg.setFrame(rect(0.0, 0.0, w, h));
-        if !self.card_open.get() {
-            self.card_open.set(true);
-            fade(&self.card, true, self.card_open.clone());
+    }
+
+    /// Update just the text. A late answer cannot move the controls or reopen a card.
+    pub fn update_meaning(&self, meaning: &str) {
+        if self.card_open() && let Some(l) = self.card_meaning.borrow().as_ref() {
+            l.setStringValue(&NSString::from_str(meaning));
         }
     }
 
     pub fn close_card(&self) {
-        if self.card_open.get() {
-            self.card_open.set(false);
-            fade(&self.card, false, self.card_open.clone());
+        self.card_open.store(false, std::sync::atomic::Ordering::Release);
+        if self.card.isVisible() {
+            self.card.orderOut(None);
         }
+        self.card_meaning.take();
     }
 }
 
@@ -862,6 +918,13 @@ mod tests {
     const H: f64 = 1080.0;
     const VIS: Rect = Rect { x: 0.0, y: 0.0, w: 1920.0, h: 1050.0 };
     const SIZE: (f64, f64) = (400.0, 150.0);
+
+    #[test]
+    fn number_of_the_base_form_does_not_contradict_the_heading() {
+        assert_eq!(card_gloss("👨‍👨‍👧‍👦 · quelque", "some (singular)"), "some");
+        assert_eq!(card_gloss("", "some (singular)"), "some (singular)");
+        assert_eq!(card_gloss("👤 · aller", "va (familier)"), "va (familier)");
+    }
 
     #[test]
     fn cards_follow_the_clicked_word_and_grow_away_from_the_translation() {

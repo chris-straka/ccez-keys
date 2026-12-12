@@ -691,7 +691,6 @@ dependencies = [
  "sha2",
  "tray-icon",
  "uiautomation",
- "unicode-segmentation",
  "windows",
  "zbus",
  "zip",

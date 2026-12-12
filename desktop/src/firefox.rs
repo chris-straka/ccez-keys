@@ -106,11 +106,11 @@ pub fn as_typed(text: &str) -> String {
 }
 
 impl Translator for Firefox {
-    fn translate(&mut self, from: &str, to: &str, text: &str) -> Result<Translated, String> {
+    fn translate(&mut self, from: &str, to: &str, text: &str) -> Result<Translated, crate::worker::TranslateError> {
         if from != "en" {
-            return Err(format!("only from English ({from})"));
+            return Err(crate::worker::TranslateError::Unsupported);
         }
-        let e = self.engine(to)?;
+        let e = self.engine(to).map_err(crate::worker::TranslateError::Model)?;
         // Readings for Japanese and Chinese come from the core's dictionaries (worker::toks).
         Ok((bytes_back(&e.translate(&as_typed(text))), Vec::new()))
     }

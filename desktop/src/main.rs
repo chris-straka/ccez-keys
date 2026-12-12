@@ -63,7 +63,6 @@ mod app {
         NSWorkspaceScreensDidSleepNotification, NSWorkspaceScreensDidWakeNotification,
     };
     use objc2_foundation::{NSDistributedNotificationCenter, NSNotification, NSNotificationName, NSString, NSTimer};
-    use ccez_keys_core::text::{looks_secret, sentence_of};
 
     use crate::view::{Editor, View};
     use crate::worker::Worker;
@@ -92,6 +91,15 @@ mod app {
         "com.apple.Passwords",
     ];
 
+    struct OpenCard {
+        lang: String,
+        key: String,
+        text: String,
+        sub: String,
+        dictionary: String,
+        context: crate::meaning::Key,
+    }
+
     struct App {
         view: View,
         worker: Worker,
@@ -103,12 +111,8 @@ mod app {
         /// Preserve the order and count of taps between main-thread wakeups.
         gestures: std::sync::mpsc::Receiver<Gesture>,
         engine: std::sync::Arc<ccez_keys_core::Engine>,
-        /** The word whose card is open: language, dictionary form, as shown. */
-        card: RefCell<Option<(String, String, String)>>,
-        /** What the open card shows: its word, the dictionary's meaning, its status, and
-         * the key its meaning-here comes back under. */
-        card_view: RefCell<Option<(String, String, String, u8, String)>>,
-        meanings: std::sync::Arc<crate::meaning::Meanings>,
+        card: RefCell<Option<OpenCard>>,
+        meanings: crate::meaning::Meanings,
         prefs: RefCell<crate::prefs::Prefs>,
         /** The app being typed in (bundle id, name): the menu's "Off in …" is about it. */
         typing_in: RefCell<Option<(String, String)>>,
@@ -126,6 +130,7 @@ mod app {
         chat_swap_on: Arc<AtomicBool>,
         ask_in_flight: Arc<AtomicBool>,
         ax_signal: Arc<(Mutex<AxWake>, Condvar)>,
+        preview_element: Cell<u64>,
         ui_timer: Cell<Option<objc2::rc::Retained<NSTimer>>>,
     }
 
@@ -140,6 +145,8 @@ mod app {
         rechecks: u8,
         field: Option<crate::model::Field>,
         element: u64,
+        edit: Option<ax::PreviewEdit>,
+        replaced: Option<ax::PreviewEdit>,
         dismissed: bool,
     }
 
@@ -204,10 +211,30 @@ mod app {
         }
     }
 
+    fn key_activity(signal: Arc<(Mutex<AxWake>, Condvar)>) -> impl Fn() + Send {
+        move || {
+            if let Ok(mut g) = signal.0.try_lock() && g.key_activity() {
+                signal.1.notify_one();
+            }
+        }
+    }
+
     #[cfg(test)]
     mod focus_tests {
         use super::{AxWake, Duration};
         use crate::model::{Field, Rect};
+
+        #[test]
+        fn typing_latency_with_active_or_busy_field_reader() {
+            let signal: super::Arc<(super::Mutex<AxWake>, super::Condvar)> = Default::default();
+            signal.0.lock().unwrap().watch_preview(true);
+            let active = crate::chatswap::key_latency(super::key_activity(signal.clone()));
+            let guard = signal.0.lock().unwrap();
+            let busy = crate::chatswap::key_latency(super::key_activity(signal.clone()));
+            drop(guard);
+            eprintln!("key callback p99 over 10,000 presses each: active {active:?}, busy {busy:?}");
+            assert!(active.max(busy) < Duration::from_millis(1));
+        }
 
         fn sample() -> Field {
             let frame = Some(Rect { x: -600.0, y: 750.0, w: 350.0, h: 60.0 });
@@ -395,6 +422,7 @@ mod app {
             app.ax_signal.0.lock().unwrap().update(None, 0);
             app.preview.borrow_mut().activate(Instant::now());
         } else {
+            app.card.take();
             app.view.dismiss();
         }
         sync_listening(app);
@@ -456,10 +484,10 @@ mod app {
                 let mut last_opt = false;
                 let (lock, cvar) = &*signal;
                 loop {
-                    let wake_pid = {
+                    let (wake_pid, edit) = {
                         let mut g = lock.lock().unwrap();
                         g.dirty = false;
-                        g.front_pid
+                        (g.front_pid, g.edit.take())
                     };
                     let stopped = !awake.load(Ordering::Relaxed) || paused.load(Ordering::Relaxed) || front_quiet.load(Ordering::Relaxed);
                     // Wake once per listening session. Repeating the request on every
@@ -481,6 +509,7 @@ mod app {
                         }
                         continue;
                     }
+                    let replaced = edit.filter(|e| Some(e.pid) == wake_pid && autoreleasepool(|_| reader.replace_preview(e)));
                     let field = autoreleasepool(|_| reader.read_preview(chat_front.load(Ordering::Relaxed)));
                     let opt = option_held();
                     let active = crate::idle::input_idle() < Duration::from_secs(2) || opt || ask_in_flight.load(Ordering::Relaxed);
@@ -489,7 +518,12 @@ mod app {
                     if g.dirty {
                         continue;
                     }
-                    if g.update(field, reader.element_id) || opt != last_opt {
+                    // Publish a successful edit alongside the next field sample.
+                    // Otherwise the old draft could clear the replacement marker.
+                    if replaced.is_some() {
+                        g.replaced = replaced;
+                    }
+                    if g.update(field, reader.element_id) || opt != last_opt || g.replaced.is_some() {
                         last_opt = opt;
                         wake_main();
                     }
@@ -527,9 +561,10 @@ mod app {
         // An invalidated translation must leave immediately, before any other
         // UI work. This includes an empty field, a new line or a changed draft.
         if !out.show && !loading {
+            app.card.take();
             app.view.dismiss();
         } else if out.close_card {
-            app.view.close_card();
+            close_card(app);
         }
         let watch = out.show || loading || !app.preview.borrow().complete;
         app.ax_signal.0.lock().unwrap().watch_preview(watch);
@@ -540,11 +575,11 @@ mod app {
         }
         // A card's meaning-here, arriving after it opened.
         if let Some((k, here)) = app.meanings.out.lock().unwrap().take()
-            && app.view.card_open.get()
-            && let Some((head, sub, dict, st, key)) = app.card_view.borrow().clone()
-            && key == k
+            && app.view.card_open()
+            && let Some(card) = app.card.borrow().as_ref()
+            && card.context == k
         {
-            app.view.open_card(mtm, &head, &sub, &crate::cards::card_text(Some(&here), &dict), st);
+            app.view.update_meaning(&crate::view::card_gloss(&card.sub, &crate::cards::card_text(Some(&here), &card.dictionary)));
         }
         if let Some(note) = app.swapped.lock().unwrap().take() {
             app.view.toast(mtm, &note);
@@ -637,70 +672,23 @@ mod app {
         }
     }
 
-    /// Right-click on a line: that translation in place of the sentence typed
-    /// (spaces after it kept). Through Accessibility where the app takes it,
-    /// else typed over the selected sentence, else deleted and typed, only
-    /// while the same field still holds the same text; ⌘Z undoes it.
+    /// Queue a replacement on the reader that owns the exact field.
     fn swap(app: &App, row: usize) {
-        use unicode_segmentation::UnicodeSegmentation;
-        let rows = app.preview.borrow().line.clone();
-        let Some(r) = rows.get(row).filter(|r| !r.toks.iter().any(|t| t.key == PENDING)) else {
-            return;
-        };
-        let text: String = r.toks.iter().map(|t| t.text.as_str()).collect::<String>().trim().to_string();
-        let Some(f) = ax::focused().filter(|f| !f.secure) else {
-            return;
-        };
-        let sentence = sentence_of(f.before.clone());
-        // Only a whole translation of the sentence as it is now (not one kept
-        // from fewer words while typing on), never anything secret-looking.
-        let fits = {
-            let p = app.preview.borrow();
-            p.sentence == sentence && p.line_for == sentence && p.complete
-        };
-        if sentence.is_empty() || !fits {
+        let p = app.preview.borrow();
+        let Some(r) = p.line.get(row).filter(|r| !r.toks.iter().any(|t| t.key == PENDING)) else { return };
+        if !p.complete || p.sentence.is_empty() || p.line_for != p.sentence {
             return;
         }
-        if looks_secret(f.before.clone()) || looks_secret(sentence.clone()) {
+        let translation = r.toks.iter().map(|t| t.text.as_str()).collect::<String>().trim().to_string();
+        let (lock, wake) = &*app.ax_signal;
+        let mut g = lock.lock().unwrap();
+        let Some(pid) = g.front_pid else { return };
+        if g.dismissed || g.dirty || g.element == 0 || app.preview_element.get() != g.element || !g.field.as_ref().is_some_and(|f| !f.secure) {
             return;
         }
-        let trimmed = f.before.trim_end();
-        if !trimmed.ends_with(sentence.as_str()) {
-            return;
-        }
-        let front = || NSWorkspace::sharedWorkspace().frontmostApplication().map(|a| a.processIdentifier());
-        let app_then = front();
-        let trailing = f.before[trimmed.len()..].to_string();
-        let end = trimmed.encode_utf16().count();
-        let len = sentence.encode_utf16().count();
-        let how = match ax::replace_range(end - len, len, &text) {
-            ax::Put::Done => "accessibility",
-            put => {
-                // Typing goes to whatever has the keyboard: only if that's still this field, as it was.
-                let now = ax::focused();
-                let same = front() == app_then && now.as_ref().is_some_and(|n| !n.secure);
-                if !same {
-                    log("info", "swap skipped: the field changed");
-                    return;
-                }
-                if put == ax::Put::Selected && ax::selection() == Some((end - len, len)) {
-                    crate::keys::type_text(&text);
-                    "typed over"
-                } else if now.as_ref().is_some_and(|n| n.before == f.before) && ax::selection() == Some((f.before.encode_utf16().count(), 0)) {
-                    // Delete takes a whole visible character (an emoji of several chars too).
-                    let n = sentence.graphemes(true).count() + trailing.graphemes(true).count();
-                    crate::keys::delete(n);
-                    crate::keys::type_text(&format!("{text}{trailing}"));
-                    "retyped"
-                } else {
-                    log("info", "swap skipped: the field moved on");
-                    return;
-                }
-            }
-        };
-        log("info", &format!("swapped a sentence for {} ({how})", r.lang));
-        app.preview.borrow_mut().swapped_in(text);
-        app.view.hide();
+        g.edit = Some(ax::PreviewEdit { element: g.element, pid, source: p.sentence.clone(), translation });
+        g.dirty = true;
+        wake.notify_one();
     }
 
     fn render(app: &App, shown: &worker::Shown) -> Vec<crate::view::Row> {
@@ -995,14 +983,13 @@ mod app {
             view: View::new(mtm),
             worker: Worker::start_with_wake(
                 engine.clone(),
-                Box::new(|| crate::apple::Helper::start().map(|h| Box::new(h) as Box<dyn worker::Translator>)),
+                Box::new(|| Some(Box::new(crate::apple::Helper::default()))),
                 log,
                 wake.clone(),
             ),
             engine: engine.clone(),
             card: RefCell::default(),
-            card_view: RefCell::default(),
-            meanings: crate::meaning::Meanings::new_with_wake(&dirs(), wake.clone()),
+            meanings: crate::meaning::Meanings::new(&dirs(), wake.clone(), log),
             langs,
             flags: flags(),
             summoned: Cell::new(false),
@@ -1020,6 +1007,7 @@ mod app {
             chat_swap_on,
             ask_in_flight,
             ax_signal,
+            preview_element: Cell::new(0),
             ui_timer: Cell::new(None),
         }));
         APP_REF.with(|c| c.set(Some(app)));
@@ -1062,6 +1050,7 @@ mod app {
             }
         };
         let started = crate::chatswap::start(
+            app.view.card_open.clone(),
             {
                 let swapper = app.langs.first().map(|to| crate::chatswap::Swapper::start(to.clone(), app.swapped.clone(), log, wake.clone(), eligible.clone()));
                 move || eligible().is_some_and(|pid| swapper.as_ref().is_some_and(|s| s.press(pid)))
@@ -1076,16 +1065,7 @@ mod app {
                 let _ = gesture_tx.send(gesture);
                 wake_main();
             },
-            {
-                // Signal activity only. The reader checks what the editor
-                // actually changed, without blocking or consuming the key.
-                let signal = app.ax_signal.clone();
-                move || {
-                    if let Ok(mut g) = signal.0.try_lock() && g.key_activity() {
-                        signal.1.notify_one();
-                    }
-                }
-            },
+            key_activity(app.ax_signal.clone()),
         );
         log("info", &format!("chat swap key {}", if started { "on" } else { "unavailable" }));
 
@@ -1167,16 +1147,15 @@ mod app {
                         }
                     }
                     -4 => {
-                        if let Some((_, _, text)) = app.card.borrow().clone() {
-                            copy(&text);
+                        if let Some(card) = app.card.borrow().as_ref() {
+                            copy(&card.text);
                         }
                     }
                     -1 => {
-                        app.view.close_card();
-                        *app.card.borrow_mut() = None;
+                        close_card(app);
                     }
                     -2 | -3 => {
-                        let Some((lang, key, text)) = app.card.borrow().clone() else {
+                        let Some(OpenCard { lang, key, .. }) = app.card.take() else {
                             return;
                         };
                         let want = if tag == -2 { ccez_keys_core::WordStatus::Learning } else { ccez_keys_core::WordStatus::Known };
@@ -1188,9 +1167,7 @@ mod app {
                             let _ = e.sync_words("ccez-keys-mac".into());
                         });
                         log("info", &format!("status {lang} set"));
-                        let _ = text;
-                        app.view.close_card();
-                        *app.card.borrow_mut() = None;
+                        close_card(app);
                         // Asked again: the cached translation comes back with the new status.
                         app.preview.borrow_mut().redo();
                     }
@@ -1248,12 +1225,12 @@ mod app {
                         let here = app.meanings.known(&mkey);
                         if here.is_none() {
                             let senses = crate::cards::card_senses(&app.engine, &lang, card.as_ref());
-                            app.meanings.ask(lang.clone(), tok.text.clone(), sentence, senses);
+                            app.meanings.ask(mkey.clone(), senses);
                         }
                         app.view.anchor_card(t);
-                        app.view.open_card(mtm, &head, &sub, &crate::cards::card_text(here.as_deref(), &meaning), st);
-                        *app.card_view.borrow_mut() = Some((head, sub, meaning, st, mkey));
-                        *app.card.borrow_mut() = Some((lang, key, tok.text.clone()));
+                        let gloss = crate::cards::card_text(here.as_deref(), &meaning);
+                        app.view.open_card(mtm, &head, &sub, &crate::view::card_gloss(&sub, &gloss), st);
+                        *app.card.borrow_mut() = Some(OpenCard { lang, key, text: tok.text, sub, dictionary: meaning, context: mkey });
                         // The card stays as long as the preview, counted from the click.
                         app.preview.borrow_mut().touch(Instant::now());
                     }
@@ -1461,7 +1438,7 @@ mod app {
         (app.awake.load(Ordering::Relaxed) && app.prefs.borrow().words_on_screen > 0)
             || app.floaters.has_activity()
             || app.view.is_shown()
-            || app.view.card_open.get()
+            || app.view.card_open()
             || app.preview.borrow().is_waiting()
     }
 
@@ -1484,10 +1461,15 @@ mod app {
         }
     }
 
+    fn close_card(app: &App) {
+        app.card.take();
+        app.view.close_card();
+    }
+
     fn cycle_language(app: &App, direction: Direction) {
         if listening(app) && !app.front_quiet.load(Ordering::Relaxed) {
             app.preview.borrow_mut().cycle(&app.langs, direction);
-            app.view.close_card();
+            close_card(app);
         }
     }
 
@@ -1495,25 +1477,53 @@ mod app {
         for gesture in app.gestures.try_iter() {
             match gesture {
                 Gesture::Toggle => toggle_translation(mtm, app),
+                Gesture::CloseCard => {
+                    // The tap disarmed Escape. A later click may already have opened another card.
+                    if !app.view.card_open() {
+                        close_card(app);
+                    }
+                }
                 Gesture::Cycle(direction) => cycle_language(app, direction),
             }
         }
-        let field = app.ax_signal.0.lock().unwrap().visible();
+        let (field, replaced) = {
+            let mut g = app.ax_signal.0.lock().unwrap();
+            app.preview_element.set(g.element);
+            (g.visible(), g.replaced.take().filter(|e| e.element == g.element && Some(e.pid) == g.front_pid))
+        };
+        if let Some(edit) = replaced.filter(|e| app.preview.borrow().sentence == e.source) {
+            app.preview.borrow_mut().swapped_in(edit.translation);
+            close_card(app);
+            app.view.hide();
+        }
         tick(mtm, app, field);
         ensure_ui_timer(app, needs_ui_timer(app));
     }
 
     fn start_observers(app: &'static App) {
-        // Global monitors exclude our own panels, so clicking a word or its
-        // card leaves the preview up. Read focus on both sides of the click:
-        // the target app may only commit the change on mouse-up.
+        // Global monitors exclude our panels. A click on the preview,
+        // including a different word, also dismisses the old card.
+        let down_mask = NSEventMask::LeftMouseDown | NSEventMask::RightMouseDown | NSEventMask::OtherMouseDown;
+        let local = RcBlock::new(move |event: NonNull<NSEvent>| {
+            if app.view.clicked_outside_card(unsafe { event.as_ref() }.windowNumber()) {
+                close_card(app);
+            }
+            event.as_ptr()
+        });
+        let token = unsafe { NSEvent::addLocalMonitorForEventsMatchingMask_handler(down_mask, &local) };
+        std::mem::forget((token, local));
+
+        // Read focus on both sides of the click. Editors can commit on mouse-up.
         let clicks = RcBlock::new(move |event: NonNull<NSEvent>| {
             let Some(mtm) = MainThreadMarker::new() else { return };
+            let event = unsafe { event.as_ref() };
+            let down = matches!(event.r#type(), NSEventType::LeftMouseDown | NSEventType::RightMouseDown | NSEventType::OtherMouseDown);
+            if down && app.view.card_open() {
+                close_card(app);
+            }
             if !app.awake.load(Ordering::Relaxed) || app.ax_paused.load(Ordering::Relaxed) || app.front_quiet.load(Ordering::Relaxed) {
                 return;
             }
-            let event = unsafe { event.as_ref() };
-            let down = matches!(event.r#type(), NSEventType::LeftMouseDown | NSEventType::RightMouseDown);
             let point = down.then(|| {
                 let pos = event.locationInWindow();
                 NSScreen::screens(mtm).firstObject().map(|s| (pos.x, s.frame().size.height - pos.y))
@@ -1526,16 +1536,18 @@ mod app {
             };
             cvar.notify_one();
             if dismiss {
+                app.card.take();
                 app.view.dismiss();
                 wake_main();
             }
         });
-        let mask = NSEventMask::LeftMouseDown | NSEventMask::LeftMouseUp | NSEventMask::RightMouseDown | NSEventMask::RightMouseUp;
+        let mask = down_mask | NSEventMask::LeftMouseUp | NSEventMask::RightMouseUp | NSEventMask::OtherMouseUp;
         let token = NSEvent::addGlobalMonitorForEventsMatchingMask_handler(mask, &clicks);
         std::mem::forget((token, clicks));
 
         let nc = NSWorkspace::sharedWorkspace().notificationCenter();
-        let observe_ws = |name: &NSNotificationName, f: Box<dyn Fn(MainThreadMarker, &NSNotification)>| {
+        type WorkspaceObserver = Box<dyn Fn(MainThreadMarker, &NSNotification)>;
+        let observe_ws = |name: &NSNotificationName, f: WorkspaceObserver| {
             let block = RcBlock::new(move |n: NonNull<NSNotification>| {
                 if let Some(mtm) = MainThreadMarker::new() {
                     autoreleasepool(|_| f(mtm, unsafe { n.as_ref() }));

@@ -60,7 +60,8 @@ pub fn run() {
             let t = std::time::Instant::now();
             match f.translate("en", &lang, text) {
                 Ok((out, _)) => println!("{:>5} ms  {out}", t.elapsed().as_millis()),
-                Err(e) => println!("error: {e}"),
+                Err(crate::worker::TranslateError::Model(e)) => println!("error: {e}"),
+                Err(e) => println!("error: {e:?}"),
             }
         }
         return;

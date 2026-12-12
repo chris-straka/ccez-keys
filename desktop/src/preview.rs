@@ -309,6 +309,12 @@ impl Preview {
     }
 }
 
+/// Characters with no look of their own: zero-width spaces and joiners,
+/// direction marks, the byte-order mark.
+fn invisible(c: char) -> bool {
+    matches!(c, '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2060}'..='\u{2064}' | '\u{FEFF}')
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -722,10 +728,4 @@ mod tests {
         r.tick(1000, "Hi. We went to", None);
         assert_eq!(r.tick(1900, "Hi. We went to", None).ask.unwrap().text, "We went to");
     }
-}
-
-/// Characters with no look of their own: zero-width spaces and joiners,
-/// direction marks, the byte-order mark.
-fn invisible(c: char) -> bool {
-    matches!(c, '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2060}'..='\u{2064}' | '\u{FEFF}')
 }

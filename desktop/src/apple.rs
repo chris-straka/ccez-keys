@@ -1,55 +1,142 @@
-//! Apple's on-device translator, through the bundled Swift helper
-//! (ccez-keys-translate, JSON lines over stdin/stdout), for the worker.
+//! Shared, bounded transport for the local Swift helper. Previews, word cards
+//! and in-place translation each have their own independent session.
+use std::io::{BufRead, BufReader, Read, Write};
+use std::process::{Child, Command, Stdio};
+use std::sync::mpsc::{self, Sender};
+use std::time::Duration;
 
-use std::io::{BufRead, BufReader, Write};
-use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
+use crate::worker::{TranslateError as Error, Translated, Translator};
+use serde_json::{Value, json};
 
-use crate::worker::{Translated, Translator};
+const PREVIEW: Duration = Duration::from_secs(4);
+const MEANING: Duration = Duration::from_secs(10);
 
+struct Session {
+    child: Child,
+    tx: Sender<(Value, Sender<Value>)>,
+}
+
+impl Drop for Session {
+    fn drop(&mut self) {
+        // Unblocks a stuck pipe in either direction. Never leave a zombie
+        // or let a late reply be used for the next draft.
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+impl Session {
+    fn spawn(command: &mut Command) -> Result<Self, Error> {
+        let mut child = command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().map_err(|_| Error::Disconnected)?;
+        let (tx, rx) = mpsc::channel::<(Value, Sender<Value>)>();
+        let mut input = child.stdin.take().expect("piped stdin");
+        let mut output = BufReader::new(child.stdout.take().expect("piped stdout"));
+        let session = Self { child, tx };
+        // Bound the entire exchange, including writes when the child stops reading.
+        std::thread::Builder::new()
+            .name("translator-io".into())
+            .spawn(move || {
+                for (request, reply) in rx {
+                    let mut line = String::new();
+                    if writeln!(input, "{request}").and_then(|_| input.flush()).is_err() || output.by_ref().take(1 << 20).read_line(&mut line).is_err() || line.is_empty() {
+                        return;
+                    }
+                    let answer = serde_json::from_str(&line).unwrap_or(Value::Null);
+                    if reply.send(answer).is_err() {
+                        return;
+                    }
+                }
+            })
+            .map_err(|_| Error::Disconnected)?;
+        Ok(session)
+    }
+}
+
+#[derive(Default)]
 pub struct Helper {
-    _child: Child,
-    stdin: ChildStdin,
-    stdout: BufReader<ChildStdout>,
+    session: Option<Session>,
     id: u64,
 }
 
 impl Helper {
-    pub fn start() -> Option<Helper> {
-        let exe = std::env::current_exe().ok()?;
-        let path = exe.with_file_name("ccez-keys-translate");
-        let mut child = Command::new(path).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().ok()?;
-        let stdin = child.stdin.take()?;
-        let stdout = BufReader::new(child.stdout.take()?);
-        Some(Helper { _child: child, stdin, stdout, id: 0 })
+    fn request(&mut self, mut body: Value, timeout: Duration) -> Result<Value, Error> {
+        if self.session.is_none() {
+            let path = std::env::current_exe().map_err(|_| Error::Disconnected)?.with_file_name("ccez-keys-translate");
+            self.session = Some(Session::spawn(&mut Command::new(path))?);
+        }
+        self.id += 1;
+        body["id"] = self.id.into();
+        let (tx, rx) = mpsc::channel();
+        let result = self
+            .session
+            .as_ref()
+            .ok_or(Error::Disconnected)?
+            .tx
+            .send((body, tx))
+            .map_err(|_| Error::Disconnected)
+            .and_then(|_| {
+                rx.recv_timeout(timeout).map_err(|e| match e {
+                    mpsc::RecvTimeoutError::Timeout => Error::Timeout,
+                    mpsc::RecvTimeoutError::Disconnected => Error::Disconnected,
+                })
+            })
+            .and_then(|v| response(v, self.id));
+        if matches!(result, Err(Error::Timeout | Error::Disconnected | Error::BadReply)) {
+            self.session = None;
+        }
+        result
     }
 
+    pub fn meaning(&mut self, lang: &str, word: &str, sentence: &str, senses: &[String]) -> Option<String> {
+        let ask = json!({"meaning":{"lang":lang,"word":word,"sentence":sentence,"senses":senses}});
+        self.request(ask, MEANING).ok()?["text"].as_str().map(str::to_owned)
+    }
+}
+
+fn response(v: Value, id: u64) -> Result<Value, Error> {
+    if v["id"].as_u64() != Some(id) {
+        return Err(Error::BadReply);
+    }
+    match v["error"].as_str() {
+        Some("missing") => Err(Error::Missing),
+        Some("unsupported") => Err(Error::Unsupported),
+        Some(_) => Err(Error::Temporary),
+        None if v["text"].as_str().is_some_and(|t| !t.trim().is_empty()) => Ok(v),
+        _ => Err(Error::BadReply),
+    }
 }
 
 impl Translator for Helper {
-    fn translate(&mut self, from: &str, to: &str, text: &str) -> Result<Translated, String> {
-        self.id += 1;
-        let ask = serde_json::json!({"id": self.id, "from": from, "to": to, "text": text, "readings": true});
-        writeln!(self.stdin, "{ask}").map_err(|e| e.to_string())?;
-        self.stdin.flush().map_err(|e| e.to_string())?;
-        let mut line = String::new();
-        self.stdout.read_line(&mut line).map_err(|e| e.to_string())?;
-        let v: serde_json::Value = serde_json::from_str(&line).map_err(|e| e.to_string())?;
-        let ruby = v
-            .get("ruby")
-            .and_then(|r| r.as_array())
-            .map(|a| {
-                a.iter()
-                    .filter_map(|p| {
-                        let whole = p.get(2).and_then(|w| w.as_str()).unwrap_or("").to_string();
-                        Some((p.get(0)?.as_str()?.to_string(), p.get(1)?.as_str()?.to_string(), whole))
-                    })
-                    .collect()
-            })
-            .unwrap_or_default();
-        match v.get("text").and_then(|t| t.as_str()) {
-            Some(t) => Ok((t.to_string(), ruby)),
-            None => Err(v.get("error").and_then(|e| e.as_str()).unwrap_or("no answer").to_string()),
-        }
+    fn translate(&mut self, from: &str, to: &str, text: &str) -> Result<Translated, Error> {
+        let v = self.request(json!({"from":from,"to":to,"text":text,"readings":true}), PREVIEW)?;
+        let ruby = v["ruby"].as_array().into_iter().flatten().filter_map(|p| Some((p[0].as_str()?.to_string(), p[1].as_str()?.to_string(), p[2].as_str().unwrap_or_default().to_string()))).collect();
+        Ok((v["text"].as_str().ok_or(Error::BadReply)?.to_owned(), ruby))
     }
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_confirmed_missing_models_are_reported() {
+        for (kind, expected) in [("missing", Error::Missing), ("unsupported", Error::Unsupported), ("temporary", Error::Temporary), ("", Error::Temporary)] {
+            assert_eq!(response(json!({"id": 8, "error": kind}), 8), Err(expected));
+        }
+        assert_eq!(response(json!({"id": 7, "text":"gare"}), 8), Err(Error::BadReply));
+        assert_eq!(response(json!({"id":8}), 8), Err(Error::BadReply));
+    }
+
+    #[test]
+    fn timeout_crash_or_bad_reply_discard_the_process_and_allow_restart() {
+        let session = |s: &str| Session::spawn(Command::new("/bin/sh").arg("-c").arg(s)).unwrap();
+        for (script, cause) in [("exec /bin/sleep 10", Error::Timeout), ("exit 2", Error::Disconnected), ("echo invalide", Error::BadReply)] {
+            let mut helper = Helper { session: Some(session(script)), id: 0 };
+            let limit = if cause == Error::Timeout { Duration::from_millis(50) } else { PREVIEW };
+            assert_eq!(helper.request(json!({}), limit), Err(cause));
+            assert!(helper.session.is_none());
+            helper.session = Some(session(r#"read -r line; echo '{"id":2,"text":"gare"}'"#));
+            assert_eq!(helper.translate("de", "fr", "Bahnhof").unwrap().0, "gare");
+        }
+    }
+}

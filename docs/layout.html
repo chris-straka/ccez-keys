@@ -183,14 +183,17 @@ svg.i { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-widt
 .mac-sample { max-width: 980px; margin: auto; padding: 0 16px; }
 .mac-sample .mac-line { margin: 0 0 6px -12px; max-width: 100%; box-sizing: border-box; }
 .mac-word { margin-top: 26px; scroll-margin-top: 24px; }
-.mac-card { box-sizing: border-box; width: min(300px, 100%); padding: 12px; margin: 0 0 6px -12px; border-radius: 9px; background: #202023; color: #ddd; font-size: 13px; box-shadow: 0 4px 14px #0006; }
-.mac-card strong { font-size: 20px; color: white; }
-.mac-card div { margin-top: 12px; display: flex; justify-content: space-around; color: white; }
+.mac-card { box-sizing: border-box; width: min(282px, 100%); padding: 12px 14px 0; margin: 0 0 6px -12px; border-radius: 9px; background: #202023; color: #eee; font-size: 14px; box-shadow: 0 4px 14px #0006; }
+.mac-card strong { display: block; font-size: 18px; font-weight: 600; line-height: 23px; }
+.mac-card small { display: block; color: #b3b3b9; font-size: 12px; margin: 2px 0 7px; }
+.mac-card div { margin: 12px -14px 0; border-top: 1px solid #414143; display: flex; color: white; font-size: 13px; }
+.mac-card div button { flex: 1; height: 34px; }
+.mac-card div button + button { border-left: 1px solid #414143; border-radius: 0; }
 .mac-word button { cursor: pointer; background: none; border: 0; font: inherit; color: inherit; padding: 0; border-radius: 4px; }
 .mac-card button { padding: 3px 6px; }
 .mac-word button:hover, .mac-word button:focus-visible { background: #ffffff20; }
 .mac-word button[aria-pressed="true"] { color: #fa8c73; }
-.mac-word .mac-close { float: right; }
+.mac-word .mac-close { float: right; color: #b3b3b9; font-size: 16px; margin-right: -4px; line-height: 18px; }
 .mac-draft { max-width: 980px; margin: auto; padding: 16px; background: #303030; border-radius: 26px; }
 .mac-draft div { margin-top: 18px; display: flex; justify-content: space-between; }
 .mac-draft b { background: white; color: black; border-radius: 50%; width: 28px; text-align: center; line-height: 28px; }
@@ -588,12 +591,12 @@ svg.i { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-widt
       </div>
       <div class="mac-sample mac-word" id="mac-word">
         <div class="mac-card" id="demo-card">
-          <button class="mac-close" aria-label="Close">✕</button><strong lang="fr">Donc</strong><br><span lang="de">also, folglich</span>
+          <button class="mac-close" aria-label="Close">×</button><strong lang="fr">quelques</strong><small>plural · <span lang="fr">quelque</span></small><span lang="de">einige, ein paar</span>
           <div><button aria-pressed="false">Learning</button><button aria-pressed="true">Known</button><button id="demo-copy">Copy</button></div>
         </div>
-        <div class="mac-line" lang="fr"><span><button id="demo-word" aria-expanded="true" aria-controls="demo-card">Donc</button>, on part demain ?</span></div>
+        <div class="mac-line" lang="fr"><span>Il reste <button id="demo-word" aria-expanded="true" aria-controls="demo-card">quelques</button> places.</span></div>
       </div>
-      <div class="mac-draft" lang="de">Also fahren wir morgen los?
+      <div class="mac-draft" lang="de">Es sind noch ein paar Plätze frei.
         <div aria-hidden="true">＋ <b>↑</b></div>
       </div>
     </div>
@@ -659,10 +662,17 @@ function showSample(open) {
 }
 sampleWord.onclick = () => showSample(sampleCard.hidden);
 sampleCard.querySelector('.mac-close').onclick = () => showSample(false);
+document.addEventListener('pointerdown', e => {
+  if (!sampleCard.contains(e.target) && e.target !== sampleWord) showSample(false);
+});
+document.addEventListener('keydown', e => {
+  if (e.key === 'Escape' && !sampleCard.hidden) showSample(false);
+});
 const states = sampleCard.querySelectorAll('button[aria-pressed]');
 states.forEach(button => button.onclick = () => {
   const active = button.getAttribute('aria-pressed') === 'true';
   states.forEach(b => b.setAttribute('aria-pressed', String(b === button && !active)));
+  showSample(false);
 });
 const copyWord = document.querySelector('#demo-copy');
 copyWord.onclick = async () => {

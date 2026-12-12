@@ -65,9 +65,14 @@ https://claude.ai/artifact/BMPuXSqMHX8s5msaQwv6NV
   and translations identical to the original. Manual cycling allows both.
 - Keyboard abbreviations such as “cmd” carried over from the source are
   dimmed and left out of vocabulary study. They stay in the translation.
-- Word cards open above the clicked word when space permits. The card
-  stays on the same display, with its actions reachable as meanings arrive.
-  Hovering over a word or action shows a pointing hand.
+- Word cards open above the clicked word when space permits. The definition
+  updates in place, keeping Learning, Known and Copy fixed. Clicking outside
+  the card or pressing Escape closes it immediately. Escape goes through to
+  the editor when no card is open. Clicking another word opens its card.
+- Contextual meanings use Apple's on-device model with a ten-second timeout.
+  The dictionary stays visible if the model is unavailable. Context is cached
+  in memory for up to 128 lookups. Startup removes the old meanings.json
+  and meanings.tmp cache files. Vocabulary and learning status are separate.
 - Words show their status as on the phone (a Learning word underlined in coral, a known one dimmed; owner, 2026-11-13: language colours are for the screen words); clicking one opens a card
   (meaning, Learning / Known) without taking focus. Statuses sync with
   ccez-words every 5 minutes; the server comes from
@@ -77,16 +82,20 @@ https://claude.ai/artifact/BMPuXSqMHX8s5msaQwv6NV
 - Click the space around the words to hear and copy the translation.
   Right-click the line to replace the sentence and use ⌘Z to undo.
 
-## Next (owner, 2026-11-09)
+## Reliability and checks
 
-- Card meanings from Apple's on-device model (Foundation Models, macOS 26+):
-  the word's meaning in this sentence, free and offline, kept on disk
-  (meanings.json, 500); the dictionary's alone while the model isn't there.
-  Built; on the owner's Mac the model is still downloading ("not ready"), so
-  its answers are unchecked.
-- The menu's "Translation languages…" (in Translation settings) opens System Settings' Language &
-  Region page (Translation Languages is there) and names any language the
-  Mac couldn't translate into.
+- Translation languages… opens Language & Region and marks a missing model
+  only when macOS confirms a supported language pair needs a download.
+- Each translation request has a four-second deadline. A timeout discards
+  the helper. A crash or temporary error gets one retry per preview after
+  300 ms. A new edit cancels that retry.
+- Right-click requests go to the reader holding the original field.
+  The app checks focus, selection and text again before replacing anything.
+  If direct editing fails, it can type over a verified selection. It never
+  issues a series of Delete keys.
+- Run `cargo test --release -p ccez-keys-desktop typing_latency -- --nocapture`
+  to measure the key handler with the field reader active and busy. The test
+  posts no events and does not capture system-wide input latency.
 
 ## The menu, and words only where no window is (owner, 2026-12-04)
 

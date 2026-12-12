@@ -40,9 +40,7 @@ fn status(s: ccez_keys_core::WordStatus) -> u8 {
 /// sentence for copying and replacement, but is not a vocabulary item.
 fn mark_shortcuts(toks: &mut [crate::model::Tok], source: &str) {
     for t in toks.iter_mut().filter(|t| t.word) {
-        if matches!(t.text.to_ascii_lowercase().as_str(), "cmd" | "ctrl" | "esc" | "fn")
-            && source.split(|c: char| !c.is_alphanumeric()).any(|part| part.eq_ignore_ascii_case(&t.text))
-        {
+        if matches!(t.text.to_ascii_lowercase().as_str(), "cmd" | "ctrl" | "esc" | "fn") && source.split(|c: char| !c.is_alphanumeric()).any(|part| part.eq_ignore_ascii_case(&t.text)) {
             t.word = false;
             t.status = 2;
         }
@@ -114,10 +112,24 @@ pub struct Worker {
 /// (text, reading, the word it's part of when a word is split up).
 pub type Translated = (String, Vec<(String, String, String)>);
 
+/// Keep helper diagnostics independent of the user's text.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub enum TranslateError {
+    Missing,
+    Unsupported,
+    Temporary,
+    Timeout,
+    Disconnected,
+    BadReply,
+    #[cfg(not(target_os = "macos"))]
+    Model(String),
+}
+
 /// An engine that translates one sentence at a time: Apple's on the Mac,
 /// a local model elsewhere.
 pub trait Translator: Send {
-    fn translate(&mut self, from: &str, to: &str, text: &str) -> Result<Translated, String>;
+    fn translate(&mut self, from: &str, to: &str, text: &str) -> Result<Translated, TranslateError>;
 }
 
 /// Starts a translator (again, after it stopped); None when there's none.
@@ -129,26 +141,17 @@ impl Worker {
         Self::start_with_wake(engine, start, log, Arc::new(|| {}))
     }
 
-    pub fn start_with_wake(
-        engine: std::sync::Arc<ccez_keys_core::Engine>,
-        start: Start,
-        log: impl Fn(&str, &str) + Send + 'static,
-        wake: Arc<dyn Fn() + Send + Sync>,
-    ) -> Worker {
+    pub fn start_with_wake(engine: std::sync::Arc<ccez_keys_core::Engine>, start: Start, log: impl Fn(&str, &str) + Send + 'static, wake: Arc<dyn Fn() + Send + Sync>) -> Worker {
         let (tx, rx) = channel::<Option<Ask>>();
         let out: Arc<Mutex<Option<Shown>>> = Arc::default();
         let put = out.clone();
         let missing_out: Arc<Mutex<Vec<String>>> = Arc::default();
         let missing_put = missing_out.clone();
         std::thread::spawn(move || {
-            let mut helper = start();
-            if helper.is_none() {
-                log("error", "translator helper didn't start");
-            }
+            let mut helper: Option<Box<dyn Translator>> = None;
             let mut cache: HashMap<(String, String), Translated> = HashMap::new();
             let mut next = None;
-            'requests: loop {
-                let Some(mut request) = next.take().or_else(|| rx.recv().ok()) else { break };
+            'requests: while let Some(mut request) = next.take().or_else(|| rx.recv().ok()) {
                 // Only the latest request matters. None stops a search between
                 // languages as soon as the draft is edited or translation is off.
                 while let Ok(newer) = rx.try_recv() {
@@ -156,7 +159,8 @@ impl Worker {
                 }
                 let Some(ask) = request else { continue };
                 let mut lines = Vec::new();
-                for (i, lang) in ask.langs.iter().enumerate() {
+                let mut retried = false;
+                'languages: for (i, lang) in ask.langs.iter().enumerate() {
                     if let Ok(newer) = rx.try_recv() {
                         next = Some(newer);
                         continue 'requests;
@@ -164,28 +168,53 @@ impl Worker {
                     let key = (lang.clone(), ask.text.clone());
                     let got = if let Some(t) = cache.get(&key) {
                         Some(t.clone())
-                    } else if let Some(h) = helper.as_mut() {
-                        match h.translate(&ask.from, lang, &ask.text) {
-                            Ok(t) => {
-                                missing_put.lock().unwrap().retain(|l| l != lang);
-                                cache.insert(key, t.clone());
-                                Some(t)
+                    } else {
+                        loop {
+                            if helper.is_none() {
+                                helper = start();
                             }
-                            Err(e) => {
-                                if e.contains("Broken pipe") {
-                                    helper = start();
-                                } else {
+                            let result = helper.as_mut().ok_or(TranslateError::Disconnected).and_then(|h| h.translate(&ask.from, lang, &ask.text));
+                            match result {
+                                Ok(t) => {
+                                    missing_put.lock().unwrap().retain(|l| l != lang);
+                                    cache.insert(key, t.clone());
+                                    break Some(t);
+                                }
+                                Err(TranslateError::Missing) => {
                                     let mut missing = missing_put.lock().unwrap();
                                     if !missing.contains(lang) {
                                         missing.push(lang.clone());
-                                        log("warn", &format!("{lang}: {e}"));
+                                    }
+                                    break None;
+                                }
+                                Err(TranslateError::Unsupported) => break None,
+                                #[cfg(not(target_os = "macos"))]
+                                Err(TranslateError::Model(reason)) => {
+                                    log("warn", &format!("{lang}: {reason}"));
+                                    break None;
+                                }
+                                Err(e) => {
+                                    if e != TranslateError::Temporary {
+                                        helper = None;
+                                    }
+                                    // A broken helper affects every language. Bound the
+                                    // retry to one per draft and let new edits interrupt it.
+                                    if retried || e == TranslateError::Timeout {
+                                        log("warn", &format!("translator: {e:?}"));
+                                        break 'languages;
+                                    }
+                                    retried = true;
+                                    match rx.recv_timeout(std::time::Duration::from_millis(300)) {
+                                        Ok(newer) => {
+                                            next = Some(newer);
+                                            continue 'requests;
+                                        }
+                                        Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => return,
+                                        Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
                                     }
                                 }
-                                None
                             }
                         }
-                    } else {
-                        None
                     };
                     if let Some((t, ruby)) = got {
                         let mut toks = toks(&engine, lang, t.trim(), &ruby);
@@ -233,7 +262,7 @@ mod tests {
     fn automatic_skips_known_french_and_manual_recovers_it_from_cache() {
         struct Local;
         impl Translator for Local {
-            fn translate(&mut self, _: &str, to: &str, _: &str) -> Result<Translated, String> {
+            fn translate(&mut self, _: &str, to: &str, _: &str) -> Result<Translated, TranslateError> {
                 let word = match to {
                     "fr" => "gare",
                     "de" => "Bahnhof",
@@ -247,7 +276,14 @@ mod tests {
         let engine = ccez_keys_core::Engine::new(dir.to_string_lossy().into_owned());
         engine.set_word_status("fr".into(), "gare".into(), ccez_keys_core::WordStatus::Known);
         let (tx, rx) = channel();
-        let worker = Worker::start_with_wake(engine, Box::new(|| Some(Box::new(Local))), |_, _| {}, Arc::new(move || { let _ = tx.send(()); }));
+        let worker = Worker::start_with_wake(
+            engine,
+            Box::new(|| Some(Box::new(Local))),
+            |_, _| {},
+            Arc::new(move || {
+                let _ = tx.send(());
+            }),
+        );
         for (seq, explicit, expected) in [(1, false, "de"), (2, true, "fr")] {
             let langs = vec!["fr".into(), "de".into(), "ja".into()];
             worker.ask(Ask { explicit, seq, text: "estación".into(), from: "es".into(), langs, max: 1 });
@@ -263,6 +299,69 @@ mod tests {
         }
         drop(worker);
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn retry_startup_skip_missing_and_abandon_superseded_requests() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use std::time::Duration;
+        struct Fake(Sender<String>);
+        impl Translator for Fake {
+            fn translate(&mut self, _: &str, lang: &str, _: &str) -> Result<Translated, TranslateError> {
+                self.0.send(lang.to_string()).unwrap();
+                match lang {
+                    "de" => Err(TranslateError::Temporary),
+                    "ja" => Err(TranslateError::Missing),
+                    "ko" => Err(TranslateError::Unsupported),
+                    "es" => Err(TranslateError::Timeout),
+                    "fr" => Ok(("gare".into(), vec![("gare".into(), String::new(), String::new())])),
+                    _ => panic!("unexpected language"),
+                }
+            }
+        }
+        let dir = std::env::temp_dir().join(format!("ccez-keys-retry-{}", std::process::id()));
+        std::fs::create_dir(&dir).unwrap();
+        let engine = ccez_keys_core::Engine::new(dir.to_string_lossy().into_owned());
+        let (waker, rx) = channel();
+        let (calls, seen) = channel();
+        let attempts = Arc::new(AtomicUsize::new(0));
+        let count = attempts.clone();
+        let start: Start = Box::new(move || if count.fetch_add(1, Ordering::Relaxed) == 0 { None } else { Some(Box::new(Fake(calls.clone()))) });
+        let worker = Worker::start_with_wake(
+            engine,
+            start,
+            |_, _| {},
+            Arc::new(move || {
+                let _ = waker.send(());
+            }),
+        );
+        let send = |seq, text: &str, langs: &[&str]| worker.ask(Ask { explicit: true, seq, text: text.into(), from: "it".into(), langs: langs.iter().map(|l| l.to_string()).collect(), max: 1 });
+        let wait = |seq| loop {
+            rx.recv_timeout(Duration::from_secs(4)).unwrap();
+            if let Some(result) = worker.out.lock().unwrap().take()
+                && result.seq == seq
+                && result.pending.is_empty()
+            {
+                break result.lines;
+            }
+        };
+        send(1, "stazione", &["ja", "ko", "fr"]);
+        assert_eq!(wait(1)[0].lang, "fr");
+        assert_eq!(attempts.load(Ordering::Relaxed), 2);
+        assert_eq!(seen.try_iter().collect::<Vec<_>>(), ["ja", "ko", "fr"]);
+        send(2, "posto", &["de", "es"]);
+        assert_eq!(seen.recv_timeout(Duration::from_secs(2)).unwrap(), "de");
+        send(3, "stazione", &["fr"]);
+        assert_eq!(wait(3)[0].lang, "fr");
+        assert!(seen.try_recv().is_err());
+        send(4, "treno", &["es", "fr"]);
+        assert!(wait(4).is_empty());
+        send(5, "treno", &["fr"]);
+        assert_eq!(wait(5)[0].lang, "fr");
+        assert_eq!(attempts.load(Ordering::Relaxed), 3);
+        assert_eq!(*worker.missing.lock().unwrap(), ["ja"]);
+        drop(worker);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

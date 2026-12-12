@@ -411,6 +411,7 @@ pub struct FocusReader {
     pub element_id: u64,
     skip_empty_geometry: bool,
     last_el: Option<Owned>,
+    last_selection: Option<(usize, usize)>,
     last_secret_label: bool,
     // Avoid walking the same composer on each rapid recheck after a key.
     last_layout: Option<(u64, Rect, std::time::Instant, Option<Rect>)>,
@@ -487,6 +488,7 @@ impl FocusReader {
         }
         let at = range.location.max(0) as usize;
         let sel_len = range.length.max(0) as usize;
+        self.last_selection = Some((at, sel_len));
         // Nothing before the cursor and no selection means no preview.
         // Don't wait on three more AX requests for bounds just to hide it.
         if self.skip_empty_geometry && at == 0 && sel_len == 0 {
@@ -619,7 +621,7 @@ pub struct SwapTarget {
     selection: (usize, usize),
     start: usize,
     pub text: String,
-    chat: bool,
+    allow_typing: bool,
 }
 
 fn swap_span(value: &str, (at, len): (usize, usize), chat: bool) -> Option<(usize, String)> {
@@ -656,8 +658,56 @@ fn same_focus(el: Ref, pid: i32) -> bool {
         && focused_element(0.08).is_some_and(|now| unsafe { CFEqual(el, now.0) != 0 })
 }
 
+/// A request from a displayed line. Only the reader thread owns its AX
+/// element, so do the edit there too. Never use a new field at the same offset.
+pub struct PreviewEdit {
+    pub element: u64,
+    pub pid: i32,
+    pub source: String,
+    pub translation: String,
+}
+
+impl FocusReader {
+    pub fn replace_preview(&self, request: &PreviewEdit) -> bool {
+        let Some(original) = &self.last_el else { return false };
+        if self.element_id != request.element {
+            return false;
+        }
+        let Some(target) = SwapTarget::capture_for(request.pid, Some(&request.source)) else { return false };
+        if unsafe { CFEqual(original.0, target.el.0) } == 0 || Some(target.selection) != self.last_selection {
+            return false;
+        }
+        target.replace(&request.translation)
+    }
+}
+
+fn preview_span(value: &str, (at, len): (usize, usize), expected: &str) -> Option<(usize, String)> {
+    use ccez_keys_core::text::{looks_secret, sentence_of};
+    if expected.is_empty() || is_bullet_masked(expected) || looks_secret(expected.into()) {
+        return None;
+    }
+    let units: Vec<_> = value.encode_utf16().collect();
+    let before = String::from_utf16(units.get(..at)?).ok()?;
+    if looks_secret(before.clone()) {
+        return None;
+    }
+    if len != 0 {
+        let selected = String::from_utf16(units.get(at..at.checked_add(len)?)?).ok()?;
+        return (selected.trim() == expected).then(|| (at + selected[..selected.len() - selected.trim_start().len()].encode_utf16().count(), expected.into()));
+    }
+    if sentence_of(before.clone()) != expected {
+        return None;
+    }
+    let start = before.trim_end().strip_suffix(expected)?.encode_utf16().count();
+    Some((start, expected.into()))
+}
+
 impl SwapTarget {
     pub fn capture(pid: i32) -> Option<Self> {
+        Self::capture_for(pid, None)
+    }
+
+    fn capture_for(pid: i32, sentence: Option<&str>) -> Option<Self> {
         if unsafe { IsSecureEventInputEnabled() } {
             return None;
         }
@@ -684,8 +734,11 @@ impl SwapTarget {
         }
         let selection = selection_in(el.0)?;
         let value = attr(el.0, "AXValue").and_then(|r| string(&r))?;
-        let (start, text) = swap_span(&value, selection, chat)?;
-        same_focus(el.0, pid).then_some(Self { el, pid, value, selection, start, text, chat })
+        let (start, text) = match sentence {
+            Some(expected) => preview_span(&value, selection, expected)?,
+            None => swap_span(&value, selection, chat)?,
+        };
+        same_focus(el.0, pid).then_some(Self { el, pid, value, selection, start, text, allow_typing: chat || sentence.is_some() })
     }
 
     pub fn replace(&self, out: &str) -> bool {
@@ -701,10 +754,10 @@ impl SwapTarget {
         match replace_in(el, self.start, len, out, || same_focus(el, self.pid)
             && attr(el, "AXValue").and_then(|r| string(&r)).as_ref() == Some(&self.value)) {
             Put::Done => true,
-            // Keep the existing typing fallback confined to the chat composers.
-            Put::Selected if self.chat && same_focus(el, self.pid) && selection_in(el) == Some((self.start, len)) => {
-                crate::keys::type_text(out);
-                true
+            Put::Selected if self.allow_typing && same_focus(el, self.pid)
+                && selection_in(el) == Some((self.start, len))
+                && attr(el, "AXValue").and_then(|r| string(&r)).as_ref() == Some(&self.value) => {
+                crate::keys::type_text(self.pid, out, || same_focus(el, self.pid))
             }
             // A field can advertise writing support but reject the actual edit.
             Put::Selected => {
@@ -718,28 +771,11 @@ impl SwapTarget {
     }
 }
 
-/// The focused field's selection (UTF-16 units), if it says.
-pub fn selection() -> Option<(usize, usize)> {
-    let el = focused_element(0.5)?;
-    selection_in(el.0)
-}
-
 fn selection_in(el: Ref) -> Option<(usize, usize)> {
     let r = attr(el, "AXSelectedTextRange")?;
     let mut got = CFRange::default();
     let ok = unsafe { AXValueGetValue(r.0, AX_CFRANGE, &mut got as *mut _ as *mut c_void) };
     (ok && got.location >= 0 && got.length >= 0).then_some((got.location as usize, got.length as usize))
-}
-
-/// The focused field's text range `start..start+len` (UTF-16 units, as AX
-/// counts) replaced by `text` through Accessibility. Web and Electron fields
-/// apply changes a moment later, so it looks again after a pause; a field
-/// that took neither the text nor the selection is left alone.
-pub fn replace_range(start: usize, len: usize, text: &str) -> Put {
-    let Some(el) = focused_element(0.5) else {
-        return Put::Nothing;
-    };
-    replace_in(el.0, start, len, text, || focused_element(0.5).is_some_and(|now| unsafe { CFEqual(el.0, now.0) != 0 }))
 }
 
 fn select_in(el: Ref, start: usize, len: usize) {
@@ -750,6 +786,9 @@ fn select_in(el: Ref, start: usize, len: usize) {
 }
 
 fn replace_in(el: Ref, start: usize, len: usize, text: &str, valid: impl Fn() -> bool) -> Put {
+    if !valid() {
+        return Put::Nothing;
+    }
     select_in(el, start, len);
     std::thread::sleep(std::time::Duration::from_millis(120));
     if selection_in(el) != Some((start, len)) || !valid() {
@@ -774,6 +813,19 @@ fn replace_in(el: Ref, start: usize, len: usize, text: &str, valid: impl Fn() ->
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn right_click_matches_the_whole_sentence_or_selection_at_a_utf16_offset() {
+        let prefix = "🚂 ".repeat(750) + "Alors. ";
+        let n = prefix.encode_utf16().count();
+        let value = prefix + "Ça va ?  Salut.";
+        assert_eq!(preview_span(&value, (n + 9, 0), "Ça va ?"), Some((n, "Ça va ?".into())));
+        assert_eq!(preview_span(&value, (n + 1, 0), "Ça va ?"), None);
+        assert_eq!(preview_span(&value, (n + 8, 6), "Salut"), Some((n + 9, "Salut".into())));
+        assert_eq!(preview_span(&value, (n + 8, 7), "Salut"), None);
+        assert_eq!(preview_span("Ça va ?", (7, 0), "Ça va !"), None);
+        assert_eq!(preview_span("🚂", (1, 0), "🚂"), None);
+    }
 
     #[test]
     fn distinguish_attachments_from_normal_padding_and_toolbars() {

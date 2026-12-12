@@ -45,9 +45,11 @@ const EVERY: Duration = Duration::from_secs(4);
 /// side of the screen (owner, 2026-11-13: "the right side is annoying").
 const RESTS: Duration = Duration::from_secs(30);
 
+type WordClick = Box<dyn Fn(isize, u8)>;
+
 thread_local! {
     /// What a click on a word does: (its index, 0 left / 1 right / 2 middle).
-    pub static CLICK: RefCell<Option<Box<dyn Fn(isize, u8)>>> = const { RefCell::new(None) };
+    pub static CLICK: RefCell<Option<WordClick>> = const { RefCell::new(None) };
 }
 
 fn fire(tag: isize, kind: u8) {
@@ -1269,12 +1271,14 @@ fn a_click_copies_the_word_without_its_article() {
     assert_eq!(without_article("ja", "議席"), "議席");
 }
 
-/// A grey label that wraps at `max` points wide, sized to its text.
+type HanParts = Vec<(String, String, bool)>;
+type HanTable = std::collections::HashMap<char, HanParts>;
+
 /// Each common Han character's parts (cjk-decomp and Unihan, data/han.tsv,
 /// as ccez-tube's card shows them): the part, its meaning, whether it's the
 /// character's radical.
-fn han_table() -> &'static std::collections::HashMap<char, Vec<(String, String, bool)>> {
-    static TABLE: std::sync::OnceLock<std::collections::HashMap<char, Vec<(String, String, bool)>>> = std::sync::OnceLock::new();
+fn han_table() -> &'static HanTable {
+    static TABLE: std::sync::OnceLock<HanTable> = std::sync::OnceLock::new();
     TABLE.get_or_init(|| {
         include_str!("../../data/han.tsv")
             .lines()
@@ -1295,7 +1299,7 @@ fn han_table() -> &'static std::collections::HashMap<char, Vec<(String, String, 
 }
 
 /// A word's characters with their parts: (character, [(part, meaning, radical)]), those the table has.
-fn han_parts(word: &str) -> Vec<(char, Vec<(String, String, bool)>)> {
+fn han_parts(word: &str) -> Vec<(char, HanParts)> {
     let t = han_table();
     let mut seen = Vec::new();
     word.chars().filter_map(|c| t.get(&c).map(|p| (c, p.clone()))).filter(|(c, _)| if seen.contains(c) { false } else { seen.push(*c); true }).collect()
@@ -1351,7 +1355,7 @@ fn a_part_is_named_in_a_word_or_two() {
 /// The meaning, then a line per character with its parts and their names
 /// ("治  氵 water   台 platform", the radical underlined), smaller and
 /// dimmer, wrapped within `max`.
-fn wrapped_with_parts(mtm: MainThreadMarker, meaning: &str, parts: &[(char, Vec<(String, String, bool)>)], size: f64, max: f64) -> Retained<NSTextField> {
+fn wrapped_with_parts(mtm: MainThreadMarker, meaning: &str, parts: &[(char, HanParts)], size: f64, max: f64) -> Retained<NSTextField> {
     use objc2_foundation::{NSDictionary, NSMutableAttributedString, NSNumber, NSRange};
     let l = wrapped(mtm, meaning, size, max);
     if parts.is_empty() {

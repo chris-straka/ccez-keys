@@ -7,47 +7,37 @@ use std::ffi::c_void;
 unsafe extern "C" {
     fn CGEventCreateKeyboardEvent(source: *const c_void, key: u16, down: bool) -> *mut c_void;
     fn CGEventKeyboardSetUnicodeString(event: *mut c_void, len: usize, chars: *const u16);
-    fn CGEventPost(tap: u32, event: *mut c_void);
+    fn CGEventPostToPid(pid: i32, event: *mut c_void);
     fn CFRelease(r: *const c_void);
 }
 
-const DELETE: u16 = 51;
-
-fn key(code: u16, chars: Option<&[u16]>) {
-    for down in [true, false] {
-        unsafe {
-            let e = CGEventCreateKeyboardEvent(std::ptr::null(), code, down);
-            if let Some(c) = chars {
-                CGEventKeyboardSetUnicodeString(e, c.len(), c.as_ptr());
-            }
-            CGEventPost(0, e);
-            CFRelease(e);
+/// Only send to the verified process. Stop between chunks if the editor
+/// loses focus, including when the user changes windows within the same app.
+pub fn type_text(pid: i32, text: &str, valid: impl Fn() -> bool) -> bool {
+    let mut chars = text.chars().peekable();
+    while chars.peek().is_some() {
+        let mut chunk = [0u16; 16];
+        let mut len = 0;
+        while let Some(ch) = chars.next_if(|c| len + c.len_utf16() <= chunk.len()) {
+            len += ch.encode_utf16(&mut chunk[len..]).len();
         }
-    }
-}
-
-/// `n` presses of Delete.
-pub fn delete(n: usize) {
-    for _ in 0..n {
-        key(DELETE, None);
-        std::thread::sleep(std::time::Duration::from_millis(4));
-    }
-}
-
-/// `text` typed, a few characters per event (a key event carries at most 20 UTF-16 units).
-pub fn type_text(text: &str) {
-    let mut chunk: Vec<u16> = Vec::new();
-    for ch in text.chars() {
-        let mut buf = [0u16; 2];
-        let u = ch.encode_utf16(&mut buf);
-        if chunk.len() + u.len() > 16 {
-            key(0, Some(&chunk));
-            chunk.clear();
+        if !valid() {
+            return false;
+        }
+        for down in [true, false] {
+            unsafe {
+                let event = CGEventCreateKeyboardEvent(std::ptr::null(), 0, down);
+                if event.is_null() {
+                    return false;
+                }
+                CGEventKeyboardSetUnicodeString(event, len, chunk.as_ptr());
+                CGEventPostToPid(pid, event);
+                CFRelease(event);
+            }
+        }
+        if chars.peek().is_some() {
             std::thread::sleep(std::time::Duration::from_millis(4));
         }
-        chunk.extend_from_slice(u);
     }
-    if !chunk.is_empty() {
-        key(0, Some(&chunk));
-    }
+    true
 }
