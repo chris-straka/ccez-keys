@@ -31,6 +31,10 @@ const EN_CAPS: &[&str] = &[
 ];
 
 fn main() {
+    if matches!(std::env::args().nth(1).as_deref(), Some("-h" | "--help")) {
+        println!("Build ranked keyboard word lists.\nUsage: keys-words <freq-dir> <out-dir> [--de-dict de.tsv.gz] [--fw <dir>]");
+        return;
+    }
     let args: Vec<String> = std::env::args().collect();
     if args.len() < 3 {
         eprintln!("usage: keys-words <freq dir> <out dir> [--de-dict de.tsv.gz]");

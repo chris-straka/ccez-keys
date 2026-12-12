@@ -73,6 +73,10 @@ fn words(s: &str) -> Vec<String> {
 }
 
 fn main() {
+    if matches!(std::env::args().nth(1).as_deref(), Some("-h" | "--help")) {
+        println!("Extract hyphenated words and contractions.\nUsage: keys-joined <lang> <word-list> < sentences.tsv");
+        return;
+    }
     let mut args = std::env::args().skip(1);
     let (Some(lang), Some(list)) = (args.next(), args.next()) else {
         eprintln!("usage: keys-joined <lang> <data/words/<lang>.txt> < sentences.tsv");

@@ -113,6 +113,10 @@ fn segmented(s: &str) -> Vec<(String, bool)> {
 }
 
 fn main() {
+    if matches!(std::env::args().nth(1).as_deref(), Some("-h" | "--help")) {
+        println!("Build next-word suggestions from a Tatoeba sentence export.\nUsage: keys-next <lang> [--cedict cedict.txt.gz] < sentences.tsv");
+        return;
+    }
     let lang = std::env::args().nth(1).expect("usage: keys-next <lang> < sentences.tsv");
     let no_spaces = matches!(lang.as_str(), "ja" | "zh" | "th");
     // Chinese: traditional characters made simplified (the keyboard types

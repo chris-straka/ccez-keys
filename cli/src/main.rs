@@ -42,9 +42,34 @@ fn adb() -> String {
 
 const URI: &str = "content://uk.ccez.keys.control";
 
+const HELP: &str = "Manage the Android keyboard, vocabulary and keyring from a Mac.
+
+Usage: keys <command> [arguments]
+  status | schema | keymap         Inspect version, settings or layout
+  get [key] | set <key> <value>    Read or change keyboard settings
+  use <lang> | update              Switch language or check for an update
+  log [-n N] | mistakes            Review events or corrections
+  word <lang> <word> [new|learning|known]   Read or change a synced word
+  forget <lang> <word>             Forget a learned word
+  key ls                           List key names and locations, never values
+  key add <name> [--stdin]         Store and distribute a key to configured apps
+  key test [name] | key rm <name>  Check or remove a key
+  keyring [allow|deny|drop <package>]      List or change app grants
+  clip [now|ls|get <id>]           Inspect the phone clipboard
+  clip put <text|-> | rm <id> | clear      Change the phone clipboard
+  backup [dir] | restore <file>    Save settings or restore and restart
+  -h, --help                       Print this menu without contacting a device
+
+Set KEYS_SERIAL to select an authorized adb device. Treat clipboard data,
+logs and backups as private. Use the hidden prompt or stdin for secrets.";
+
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let (method, arg, value) = match args.iter().map(String::as_str).collect::<Vec<_>>().as_slice() {
+        ["--help" | "-h" | "help"] | ["key" | "clip" | "keyring", "--help" | "-h"] => {
+            println!("{HELP}");
+            return;
+        }
         ["status"] => ("status", None, None),
         ["keymap"] => ("keymap", None, None),
         ["get"] => ("get", None, None),
@@ -116,7 +141,7 @@ fn main() {
             exit(keystore::main(&rest));
         }
         _ => {
-            eprintln!("usage: keys status | get [key] | set <key> <value> | schema | use <lang> | log [-n N] | key add <name> | key ls | key rm <name> | key test [<name>] | ai-key [--test] | keyring [allow|deny|drop <package>] | clip [put <text|-> | now | ls | get <id> | rm <id> | clear] | backup [dir] | restore <file>");
+            eprintln!("Invalid arguments. Run keys --help for usage.");
             exit(2);
         }
     };
