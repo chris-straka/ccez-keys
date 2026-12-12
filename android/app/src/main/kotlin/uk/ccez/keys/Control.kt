@@ -87,11 +87,13 @@ class Control : ContentProvider() {
                 "sync" -> kotlinx.coroutines.runBlocking(kotlinx.coroutines.Dispatchers.IO) {
                     uk.ccez.keys.learn.WordSync.syncNow().toString()
                 }
-                "connect" -> {
-                    if (arg == "test") {
+                "connect" -> when (arg) {
+                    "receipt" -> Connect.pairingReceipt(app)
+                    "test" -> {
                         val r = Connect.translate(app, "fr", "de", "Bonjour, comment allez-vous ?")
                         r.getString("via") ?: r.getString("status").orEmpty()
-                    } else if (Connect.paired(app)) "paired" else "unpaired"
+                    }
+                    else -> if (Connect.paired(app)) "paired" else "unpaired"
                 }
                 // Where each key is on screen (tests tap any layout with it).
                 "keymap" -> {

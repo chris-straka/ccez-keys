@@ -3,6 +3,8 @@
 Pair the keyboard once from a trusted Mac using Connect's pairing tool over
 adb. The shell-only control provider accepts the pairing over a pipe. The
 phone keeps it encrypted with Android Keystore in its no-backup directory.
+Each setup includes a random receipt. The Mac checks that Keys saved that
+exact setup before testing translation. Existing pairings continue to work.
 The credentials are separate from the keyring's lendable keys.
 
 While translating an eligible sentence, the strip keeps its quick ML Kit

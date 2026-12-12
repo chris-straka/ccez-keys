@@ -109,6 +109,21 @@ mod tests {
     }
 
     #[test]
+    fn failed_save_does_not_hide_a_review_from_the_next_round() {
+        let dir = std::env::temp_dir().join(format!("keys-review-retry-{}", std::process::id()));
+        let blocked = dir.join("screen-words.tmp");
+        std::fs::create_dir_all(&blocked).unwrap();
+        let mut local = Review::load(&dir);
+        let reply = json!({"cards":{"fr\tsoleil":{"at":100,"due":300}}}).to_string();
+        assert!(local.merge_for_sync(&reply).is_err());
+        assert_eq!(local.due_at("fr", "soleil"), None);
+        std::fs::remove_dir(blocked).unwrap();
+        assert_eq!(local.merge_for_sync(&reply).unwrap().0, 1);
+        assert_eq!(Review::load(&dir).due_at("fr", "soleil"), Some(300));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn a_large_schedule_uploads_in_bounded_batches() {
         let mut local = Review::default();
         for n in 0..513 {

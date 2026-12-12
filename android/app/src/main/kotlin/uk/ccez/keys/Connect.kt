@@ -54,6 +54,9 @@ object Connect {
         val stream = f.startWrite()
         try { stream.write(blob); f.finishWrite(stream) }
         catch (ex: Exception) { f.failWrite(stream); throw ex }
+        // AtomicFile can report a failed rename only through its log.
+        // Never acknowledge a pairing that would vanish on restart.
+        check(f.readFully().contentEquals(blob))
         cached = link
     }
 
@@ -67,7 +70,10 @@ object Connect {
     }
 
     fun paired(ctx: Context) = file(ctx).baseFile.exists()
+    fun pairingReceipt(ctx: Context) = "v1:" + link(ctx)?.receipt.orEmpty()
+
     private class Link(config: JSONObject) {
+        val receipt = config.optString("receipt").also { require(it.isEmpty() || it.matches(Regex("[0-9a-f]{32}"))) }
         private fun parse(bytes: String) = Base64.decode(bytes, Base64.DEFAULT)
         private val send = SecretKeySpec(parse(config.getString("send")).also { require(it.size == 32) }, "AES")
         private val receive = SecretKeySpec(parse(config.getString("receive")).also { require(it.size == 32) }, "AES")

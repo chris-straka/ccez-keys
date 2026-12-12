@@ -74,12 +74,11 @@ impl Review {
         Review { cards, path: Some(path) }
     }
 
-    fn save(&self) {
-        let Some(path) = &self.path else { return };
+    fn save(&self, cards: &HashMap<String, Card>) -> std::io::Result<()> {
+        let Some(path) = &self.path else { return Ok(()) };
         let tmp = path.with_extension("tmp");
-        if std::fs::write(&tmp, json_of(&self.cards).to_string()).is_ok() {
-            let _ = std::fs::rename(&tmp, path);
-        }
+        std::fs::write(&tmp, json_of(cards).to_string())?;
+        std::fs::rename(tmp, path)
     }
 
     /// The whole schedule as kept on disk (and as sent to ccez-words).
@@ -93,7 +92,7 @@ impl Review {
         let Ok(v) = serde_json::from_str::<serde_json::Value>(json) else { return 0 };
         // The server wraps it as {"cards": …}; a bare map is taken too.
         let incoming = cards_of(v.get("cards").unwrap_or(&v));
-        self.merge_cards(incoming)
+        self.merge_cards(incoming).unwrap_or(0)
     }
 
     /// Pull first and only send grades newer than the remote copy. A lost
@@ -121,21 +120,20 @@ impl Review {
         if !batch.is_empty() {
             batches.push(serde_json::json!({"cards": batch}).to_string());
         }
-        Ok((self.merge_cards(incoming), batches))
+        Ok((self.merge_cards(incoming)?, batches))
     }
 
-    fn merge_cards(&mut self, incoming: HashMap<String, Card>) -> usize {
-        let mut took = 0;
-        for (k, c) in incoming {
-            if self.cards.get(&k).is_none_or(|l| c.at > l.at) {
-                self.cards.insert(k, c);
-                took += 1;
-            }
-        }
+    fn merge_cards(&mut self, mut incoming: HashMap<String, Card>) -> Result<usize, String> {
+        incoming.retain(|k, c| self.cards.get(k).is_none_or(|l| c.at > l.at));
+        let took = incoming.len();
         if took > 0 {
-            self.save();
+            // Keep the previous schedule on failure so a retry still sees the changes.
+            let mut next = self.cards.clone();
+            next.extend(incoming);
+            self.save(&next).map_err(|e| format!("saving reviews: {e}"))?;
+            self.cards = next;
         }
-        took
+        Ok(took)
     }
 
     /// FSRS's own short steps: Again in 2 min, a new word's first Good in
@@ -160,7 +158,7 @@ impl Review {
         {
             card.due = now + secs;
         }
-        self.save();
+        let _ = self.save(&self.cards);
     }
 
     /// A word's schedule as it is now, to put back after a mistaken answer.
@@ -179,7 +177,7 @@ impl Review {
                 self.cards.remove(&key(lang, word));
             }
         }
-        self.save();
+        let _ = self.save(&self.cards);
     }
 
     /// When it may show again (Unix seconds), once graded.
@@ -233,7 +231,7 @@ impl Review {
 }
 
 /// One round with ccez-words at `server`: what was graded elsewhere comes
-/// down (newest grade per word wins), then the merged schedule goes up.
+/// down (newest grade per word wins), then missing or newer grades go up.
 /// Returns how many cards changed here. A server without `/review` is not
 /// an error: nothing syncs.
 pub async fn sync(server: &str, review: &std::sync::Mutex<Review>) -> Result<u32, String> {
@@ -247,17 +245,18 @@ pub async fn sync(server: &str, review: &std::sync::Mutex<Review>) -> Result<u32
         return Err(format!("review: {}", res.status()));
     }
     let down = res.text().await.map_err(|e| e.to_string())?;
-    let (took, up) = {
-        let mut r = review.lock().unwrap_or_else(|e| e.into_inner());
-        let took = r.merge(&down);
-        (took, serde_json::json!({"cards": json_of(&r.cards)}).to_string())
-    };
-    let posted = http.post(format!("{base}/review")).header("content-type", "application/json").body(up).send().await;
-    match posted {
-        Ok(r) if r.status().is_success() || r.status() == reqwest::StatusCode::NOT_FOUND => Ok(took as u32),
-        Ok(r) => Err(format!("review: {}", r.status())),
-        Err(e) => Err(e.to_string()),
+    let (took, batches) = review.lock().unwrap_or_else(|e| e.into_inner()).merge_for_sync(&down)?;
+    for body in batches {
+        let r = http.post(format!("{base}/review")).header("content-type", "application/json")
+            .body(body).send().await.map_err(|e| e.to_string())?;
+        if r.status() == reqwest::StatusCode::NOT_FOUND {
+            break;
+        }
+        if !r.status().is_success() {
+            return Err(format!("review: {}", r.status()));
+        }
     }
+    Ok(took as u32)
 }
 
 /// The words with the languages taking turns (fr, de, ja, fr, de, …), each
