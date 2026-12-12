@@ -17,8 +17,8 @@ use crate::worker::{Ask, Shown};
 pub const PENDING: &str = "\u{1}pending";
 /// The pause in typing that asks for a translation.
 const PAUSE: Duration = Duration::from_millis(200);
-/// Typing has stopped this long: the preview may show (never while typing).
-const STILL: Duration = Duration::from_millis(500);
+/// Wait for a deliberate pause before searching the full language list.
+const SEARCH_PAUSE: Duration = Duration::from_millis(650);
 
 /// What the system reports this tick.
 pub struct Inputs<'a> {
@@ -46,13 +46,12 @@ pub struct Outputs {
     pub close_card: bool,
 }
 
-enum Request {
-    Waiting(Instant),
-    Draft { before: String, selected: String },
-}
-
 pub struct Preview {
-    request: Option<Request>,
+    /// Opening a session skips the pause for text already in the field.
+    opening: Option<Instant>,
+    immediate: bool,
+    /// Manual override for this sentence, in learning order.
+    manual: Option<usize>,
     pub sentence: String,
     pub place: Place,
     /// What's shown, the sentence it translates, and whether every language is in.
@@ -72,7 +71,9 @@ pub struct Preview {
 impl Preview {
     pub fn new(now: Instant) -> Preview {
         Preview {
-            request: None,
+            opening: None,
+            immediate: false,
+            manual: None,
             sentence: String::new(),
             place: Place::default(),
             line: Vec::new(),
@@ -87,27 +88,37 @@ impl Preview {
         }
     }
 
-    fn reset(&mut self, now: Instant) {
+    pub fn reset(&mut self, now: Instant) {
         let next = self.seq + 1;
         *self = Self::new(now);
         self.seq = next;
     }
 
     #[cfg(any(target_os = "macos", test))]
-    pub fn request_once(&mut self, now: Instant) {
+    pub fn activate(&mut self, now: Instant) {
         self.reset(now);
-        self.request = Some(Request::Waiting(now));
+        self.opening = Some(now);
     }
 
-    pub fn requested(&self) -> bool {
-        self.request.is_some()
+    #[cfg(any(target_os = "macos", test))]
+    pub fn loading(&self) -> bool {
+        self.opening.is_some() || (self.immediate && !self.complete)
     }
 
-    #[cfg(target_os = "macos")]
-    pub fn cancel_request(&mut self, now: Instant) {
-        if self.requested() {
-            self.reset(now);
+    /// The first cycle recovers the first language even if it was skipped.
+    /// Advance from the actual result when an unavailable language was skipped.
+    #[cfg(any(target_os = "macos", test))]
+    pub fn cycle(&mut self, langs: &[String]) {
+        if self.sentence.is_empty() || langs.is_empty() || !self.swapped.is_empty() {
+            return;
         }
+        let visible = self.line.first().filter(|_| self.complete && self.asked).and_then(|r| langs.iter().position(|l| l == &r.lang));
+        self.manual = Some(match self.manual {
+            None if visible != Some(0) => 0,
+            Some(index) => (visible.unwrap_or(index) + 1) % langs.len(),
+            None => 1 % langs.len(),
+        });
+        self.redo();
     }
 
     /// Something was clicked on it: it stays a while from now.
@@ -117,12 +128,15 @@ impl Preview {
 
     /// Whether a translation ask is still pending or lines are held for display.
     pub fn is_waiting(&self) -> bool {
-        self.requested() || (!self.asked && !self.sentence.is_empty()) || !self.complete || !self.line.is_empty()
+        self.opening.is_some() || (!self.asked && !self.sentence.is_empty()) || !self.complete || !self.line.is_empty()
     }
 
     /// Asked again on the next tick (a word's status changed: its colour).
     pub fn redo(&mut self) {
-        self.sentence.clear();
+        self.drop_answers();
+        self.line.clear();
+        self.asked = false;
+        self.immediate = true;
     }
 
     /// A translation now stands in place of the sentence.
@@ -146,36 +160,20 @@ impl Preview {
             }
             return out;
         }
-        // Accessibility may need a moment to expose the focused field. Once
-        // captured, even a trailing space ends the request. Never translate
-        // the next draft just because an old answer arrived late.
-        if let Some(request) = &self.request {
-            match (request, i.field.as_ref()) {
-                (_, Some(f)) if f.secure => {}
-                (Request::Waiting(since), _) if i.now.duration_since(*since) >= Duration::from_secs(3) => {}
-                (Request::Waiting(_), None) => return out,
-                (Request::Waiting(_), Some(f)) if f.before.is_empty() && f.selected.is_empty() => {
-                    self.place = Place { frame: f.frame, caret: f.caret };
-                    return out;
-                }
-                (Request::Waiting(_), Some(_)) => return self.capture(i, answer, render),
-                (Request::Draft { before, selected }, Some(f)) if before == &f.before && selected == &f.selected && self.swapped.is_empty() => {
-                    return self.capture(i, answer, render);
-                }
-                _ => {}
+        // The field reader may take a moment to wake. Never carry the
+        // immediate request forward to text typed into an empty field.
+        if let Some(since) = self.opening {
+            if i.field.is_none() && i.now.duration_since(since) < Duration::from_secs(3) {
+                return out;
             }
-            self.reset(i.now);
-            out.close_card = true;
-            return out;
+            self.opening = None;
+            self.immediate = i.field.is_some();
         }
-        self.capture(i, answer, render)
-    }
-
-    fn capture(&mut self, i: Inputs, answer: Option<Shown>, render: &dyn Fn(&Shown) -> Vec<Row>) -> Outputs {
-        let mut out = Outputs::default();
         let Some(field) = i.field.filter(|f| !f.secure) else {
-            self.sentence.clear();
-            self.line.clear();
+            if self.immediate || !self.sentence.is_empty() || self.is_waiting() {
+                self.reset(i.now);
+                out.close_card = true;
+            }
             return out;
         };
         // Text selected: that (owner, 2026-11-11). Else the sentence up to the
@@ -197,32 +195,20 @@ impl Preview {
         // Nothing secret is ever shown or translated: the sentence, or what's near it.
         let tail: String = field.before.chars().rev().take(300).collect::<Vec<_>>().into_iter().rev().collect();
         if sentence.trim().is_empty() || looks_secret(tail) || looks_secret(sentence.clone()) || looks_secret(field.selected.clone()) {
-            if self.requested() {
+            if self.immediate || !self.sentence.is_empty() || self.is_waiting() {
                 self.reset(i.now);
-                return out;
+                out.close_card = true;
             }
-            if !self.sentence.is_empty() {
-                // An answer still on its way for the old sentence is dropped.
-                self.drop_answers();
-            }
-            self.sentence.clear();
-            // A new or emptied field starts blank, not with the last translation.
-            self.line.clear();
             return out;
         }
-        if matches!(self.request, Some(Request::Waiting(_))) {
-            self.request = Some(Request::Draft { before: field.before, selected: field.selected });
-        }
         if self.sentence != sentence {
-            // Another sentence (not this one typed on): the old translation goes at once.
-            let n = self.sentence.chars().count().min(sentence.chars().count()).min(12);
-            if n == 0 || self.sentence.chars().take(n).ne(sentence.chars().take(n)) {
-                self.line.clear();
-                out.close_card = true;
-            } else {
-                // Typed on: lines still waiting were for the old words.
-                self.line.retain(|r| !r.toks.iter().any(|t| t.key == PENDING));
+            if !self.sentence.is_empty() {
+                self.immediate = false;
             }
+            self.manual = None;
+            self.line.clear();
+            self.complete = true;
+            out.close_card = true;
             self.sentence = sentence.clone();
             // Answers for what was there before don't belong to this one.
             self.drop_answers();
@@ -233,13 +219,27 @@ impl Preview {
             self.place = Place { caret: field.caret, frame: field.frame };
         }
         // Translated once typing pauses a moment, not for every letter.
-        if !self.asked && (self.requested() || i.now.duration_since(self.changed) >= PAUSE) {
+        let pause = if i.shown == 1 { SEARCH_PAUSE } else { PAUSE };
+        if !self.asked && (self.immediate || i.now.duration_since(self.changed) >= pause) {
             self.asked = true;
             self.complete = false;
             self.drop_answers();
-            let langs: Vec<String> = if i.shown == 0 { i.langs.to_vec() } else { i.langs.iter().take(i.shown + 2).cloned().collect() };
+            let mut langs = i.langs.to_vec();
+            let max = if let Some(index) = self.manual.filter(|&index| index < langs.len()) {
+                langs.rotate_left(index);
+                1
+            } else if i.shown == 0 {
+                usize::MAX
+            } else {
+                // In single-language mode, keep searching until a translation
+                // has an unfamiliar word, even beyond the first three.
+                if i.shown > 1 {
+                    langs.truncate(i.shown + 2);
+                }
+                i.shown
+            };
             self.asking = sentence.clone();
-            out.ask = Some(Ask { explicit: self.requested(), seq: self.seq, text: sentence, from: "en".into(), langs, max: if i.shown == 0 { usize::MAX } else { i.shown } });
+            out.ask = Some(Ask { explicit: self.manual.is_some(), seq: self.seq, text: sentence, from: "en".into(), langs, max });
         }
         if let Some(shown) = answer.filter(|s| s.seq == self.seq) {
             self.line = render(&shown);
@@ -250,19 +250,8 @@ impl Preview {
             }
             self.complete = shown.pending.is_empty();
         }
-        // Not while typing; once stopped, when every language is in, all
-        // together; then for as long as the field has the sentence (owner,
-        // 2026-11-12: it shouldn't go away over time). It goes with typing,
-        // an emptied field, or leaving the field.
-        // Every line already in for this very sentence (from the session's
-        // cache, say): it may show once typing pauses, not after the full wait
-        // (owner, 2026-11-11: show it sooner when it's ready).
-        let ready = self.complete && self.line_for == self.sentence;
-        let typing = i.now.duration_since(self.changed) < if ready { PAUSE } else { STILL };
-        out.show = (self.requested() || (!typing && self.complete) || i.held) && !self.line.is_empty();
-        if self.requested() && self.complete && self.line.is_empty() {
-            self.reset(i.now);
-        }
+        // Edits clear the previous lines. Only results for this request remain.
+        out.show = (self.complete || i.held) && !self.line.is_empty();
         out
     }
 }
@@ -309,41 +298,88 @@ mod tests {
     }
 
     #[test]
-    fn one_request_is_immediate_and_ends_on_an_edit() {
+    fn single_language_search_waits_for_a_pause_after_edits() {
         let mut r = Run::new();
-        r.p.request_once(r.t0);
-        let a = r.tick(0, "Bonjour. Où est la gare ?", None).ask.unwrap();
-        assert!(a.explicit);
-        assert_eq!(a.text, "Où est la gare ?");
-        assert!(r.tick(1, "Bonjour. Où est la gare ?", Some(answer(a.seq, "Wo ist der Bahnhof?", &[]))).show);
-        let edit = r.tick(2, "Bonjour. Où est la gare ? ", None);
-        assert!(edit.close_card && !edit.show && edit.ask.is_none());
-        assert!(!r.p.requested() && !r.p.is_waiting());
+        for (ms, text, ask) in [(0, "Où", false), (400, "Où", false), (500, "Où est", false), (1000, "Où est", false), (1150, "Où est", true)] {
+            let i = Inputs { now: r.t0 + Duration::from_millis(ms), off: false, field: field(text), held: false, shown: 1, langs: &r.langs };
+            assert_eq!(r.p.tick(i, None, &render).ask.is_some(), ask);
+        }
     }
 
     #[test]
-    fn an_edited_request_cannot_reopen_when_an_answer_arrives() {
+    fn activation_is_immediate_and_edits_keep_the_session_alive() {
         let mut r = Run::new();
-        r.p.request_once(r.t0);
-        let a = r.tick(0, "Bonjour", None).ask.unwrap();
-        assert!(r.tick(1, "Bonjour à tous", None).close_card);
-        assert!(!r.p.requested());
-        r.p.request_once(r.t0 + Duration::from_millis(2));
-        let next = r.tick(2, "Bonjour", Some(answer(a.seq, "Guten Tag", &[])));
-        assert!(!next.show && next.ask.unwrap().seq != a.seq);
+        r.p.activate(r.t0);
+        assert!(r.p.loading());
+        let first = r.tick(0, "Hola", None).ask.unwrap();
+        assert!(!first.explicit && r.p.loading());
+        assert!(r.tick(20, "Hola", Some(answer(first.seq, "Salut", &[]))).show);
+        assert!(!r.p.loading());
+        assert!(!r.tick(30, "Hola a todos", None).show);
+        assert!(!r.p.loading());
+        let next = r.tick(300, "Hola a todos", None).ask.unwrap();
+        assert!(!next.explicit);
+        assert!(r.tick(400, "Hola a todos", Some(answer(next.seq, "Bonjour à tous", &[]))).show);
     }
 
     #[test]
-    fn explicit_requests_still_protect_sensitive_fields_and_time_out() {
+    fn automatic_search_can_reach_later_languages_and_manual_can_recover_french() {
         let mut r = Run::new();
-        r.p.request_once(r.t0);
-        assert!(r.tick(0, "sk-1234567890123456", None).ask.is_none());
-        assert!(!r.p.requested());
-        r.p.request_once(r.t0);
+        r.langs.extend(["es".into(), "ja".into()]);
+        r.p.activate(r.t0);
+        let draft = "Wo ist der Bahnhof?";
+        let i = Inputs { now: r.t0, off: false, field: field(draft), held: false, shown: 1, langs: &r.langs };
+        let auto = r.p.tick(i, None, &render).ask.unwrap();
+        assert_eq!(auto.max, 1);
+        assert_eq!(auto.langs, r.langs);
+        assert!(!auto.explicit);
+        let mut later = answer(auto.seq, "駅はどこですか？", &[]);
+        later.lines[0].lang = "ja".into();
+        assert!(r.tick(50, draft, Some(later)).show);
+        r.p.cycle(&r.langs);
+        let french = r.tick(51, draft, None).ask.unwrap();
+        assert!(french.explicit && french.max == 1 && french.langs[0] == "fr");
+        assert!(r.tick(52, draft, Some(answer(french.seq, "Où est la gare ?", &[]))).show);
+        for lang in ["de", "es", "ja", "fr"] {
+            r.p.cycle(&r.langs);
+            let next = r.tick(60, draft, None).ask.unwrap();
+            assert!(next.explicit && next.max == 1 && next.langs[0] == lang);
+        }
+        assert!(!r.tick(65, "Wie spät ist es?", Some(answer(french.seq, "Où est la gare ?", &[]))).show);
+        assert!(!r.tick(400, "Wie spät ist es?", None).ask.unwrap().explicit);
+    }
+
+    #[test]
+    fn can_cycle_without_a_visible_result_and_skip_the_already_visible_first_language() {
+        let mut r = Run::new();
+        r.p.activate(r.t0);
+        let first = r.tick(0, "Hallo", None).ask.unwrap();
+        let empty = Shown { seq: first.seq, lines: vec![], pending: vec![] };
+        assert!(!r.tick(80, "Hallo", Some(empty)).show);
+        assert!(!r.p.loading());
+        r.p.cycle(&r.langs);
+        let next = r.tick(90, "Hallo", None).ask.unwrap();
+        assert!(next.explicit && next.langs[0] == "fr");
+        r.tick(100, "Guten Tag", None);
+        let auto = r.tick(350, "Guten Tag", None).ask.unwrap();
+        assert!(r.tick(400, "Guten Tag", Some(answer(auto.seq, "Bonjour", &[]))).show);
+        r.p.cycle(&r.langs);
+        let second = r.tick(410, "Guten Tag", None).ask.unwrap();
+        assert!(second.explicit && second.langs[0] == "de");
+    }
+
+    #[test]
+    fn secure_and_empty_fields_clear_the_override_and_activation() {
+        let mut r = Run::new();
+        r.p.activate(r.t0);
         assert!(r.tick(0, "", None).ask.is_none());
-        assert!(r.p.is_waiting());
-        assert!(r.tick(3000, "", None).ask.is_none());
-        assert!(!r.p.requested());
+        assert!(!r.p.loading());
+        assert!(r.tick(10, "Salut", None).ask.is_none());
+        r.p.cycle(&r.langs);
+        let i = Inputs { now: r.t0, off: false, field: Some(Field { secure: true, before: "Salut".into(), ..Default::default() }), held: false, shown: 1, langs: &r.langs };
+        assert!(r.p.tick(i, None, &render).ask.is_none());
+        r.p.cycle(&r.langs);
+        assert!(!r.p.is_waiting() && r.p.manual.is_none());
     }
 
     #[test]
@@ -374,11 +410,11 @@ mod tests {
     }
 
     #[test]
-    fn a_line_still_coming_waits_for_the_full_pause() {
+    fn a_pending_translation_hides_the_previous_line() {
         let mut r = Run::new();
         r.tick(0, "Je", None);
         let ask = r.tick(250, "Je", None).ask.unwrap();
-        // Typed on: the line in hand was for "Je", so the full wait holds.
+        // The line in hand was for "Je".
         r.tick(300, "Je", Some(answer(ask.seq, "I", &[])));
         assert!(!r.tick(350, "Je v", None).show);
         assert!(!r.tick(600, "Je v", None).show);

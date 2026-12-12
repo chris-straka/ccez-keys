@@ -107,11 +107,12 @@ mod app {
         langs: Vec<String>,
         flags: std::collections::HashMap<String, String>,
         paused: Cell<bool>,
-        /// A one-time preview, cancelled by the next key or a change of app.
-        summoned: Arc<AtomicBool>,
+        /// Preview enabled by ⌘⌘ in the foreground app.
+        summoned: Cell<bool>,
         summoned_in: RefCell<Option<String>>,
         /** A ⌘⌘ from the key tap's thread, for the main thread. */
         summon_flip: Arc<AtomicBool>,
+        cycle_language: Arc<AtomicBool>,
         engine: std::sync::Arc<ccez_keys_core::Engine>,
         /** The word whose card is open: language, dictionary form, as shown. */
         card: RefCell<Option<(String, String, String)>>,
@@ -227,7 +228,7 @@ mod app {
     /// The typed field is read and previewed now: "Translate as I type" on,
     /// and with "Only after ⌘⌘", turned on by ⌘⌘.
     fn listening(app: &App) -> bool {
-        !app.paused.get() && (!app.prefs.borrow().shortcut || app.summoned.load(Ordering::Acquire))
+        !app.paused.get() && (!app.prefs.borrow().shortcut || app.summoned.get())
     }
 
     /// The field reader told whether to read.
@@ -238,19 +239,20 @@ mod app {
         cvar.notify_all();
     }
 
-    fn dismiss_request(app: &App) {
-        app.summoned.store(false, Ordering::Release);
+    fn end_session(app: &App) {
+        app.summoned.set(false);
         *app.summoned_in.borrow_mut() = None;
         sync_listening(app);
     }
 
-    /// Ask once, or dismiss an open request. The reader wakes only on demand.
-    fn toggle_summon(app: &App) {
+    /// Toggle translation for this app. Edits only dismiss the old result.
+    fn toggle_summon(mtm: MainThreadMarker, app: &App) {
         if app.paused.get() || !app.prefs.borrow().shortcut {
             return;
         }
-        if app.summoned.load(Ordering::Acquire) {
-            dismiss_request(app);
+        if app.summoned.get() {
+            end_session(app);
+            app.view.toast(mtm, "Translate off");
             return;
         }
         sync_front_app(app);
@@ -259,8 +261,9 @@ mod app {
         }
         *app.ax_field.lock().unwrap() = None;
         *app.summoned_in.borrow_mut() = frontmost();
-        app.preview.borrow_mut().request_once(Instant::now());
-        app.summoned.store(true, Ordering::Release);
+        app.preview.borrow_mut().activate(Instant::now());
+        app.summoned.set(true);
+        app.view.toast(mtm, "Translate on");
         sync_listening(app);
     }
 
@@ -280,8 +283,8 @@ mod app {
         app.chat_front.store(crate::chatswap::APPS.contains(&bundle.as_str()), Ordering::Relaxed);
         let pid = a.processIdentifier();
         // Turned on in one app by ⌘⌘: another in front turns it off.
-        if app.summoned.load(Ordering::Acquire) && bundle != "uk.ccez.keys.mac" && bundle != "uk.ccez.clip" && app.summoned_in.borrow().as_deref() != Some(bundle.as_str()) {
-            dismiss_request(app);
+        if app.summoned.get() && bundle != "uk.ccez.keys.mac" && bundle != "uk.ccez.clip" && app.summoned_in.borrow().as_deref() != Some(bundle.as_str()) {
+            end_session(app);
         }
         if bundle != "uk.ccez.keys.mac" && bundle != "uk.ccez.clip" && !bundle.is_empty() {
             let name = a.localizedName().map(|s| s.to_string()).unwrap_or_else(|| bundle.clone());
@@ -378,15 +381,15 @@ mod app {
         let langs = app.langs.clone();
         let shown = app.prefs.borrow().shown;
         let inputs = crate::preview::Inputs { now: Instant::now(), off, field, held: option_held(), shown, langs: &langs };
+        let was_translating = !app.preview.borrow().complete;
         let out = app.preview.borrow_mut().tick(inputs, answer, &|s| render(app, s));
-        if app.summoned.load(Ordering::Acquire) && !app.preview.borrow().requested() {
-            dismiss_request(app);
-        }
         if out.close_card {
             app.view.close_card();
         }
         if let Some(ask) = out.ask {
             app.worker.ask(ask);
+        } else if was_translating && out.close_card {
+            app.worker.cancel();
         }
         // A card's meaning-here, arriving after it opened.
         if let Some((k, here)) = app.meanings.out.lock().unwrap().take()
@@ -425,7 +428,7 @@ mod app {
         let chat = app.chat_front.load(Ordering::Relaxed);
         if out.show {
             app.view.show(mtm, &p.line, p.place, chat);
-        } else if p.requested() {
+        } else if p.loading() {
             app.view.loading(mtm, p.place, chat);
         } else {
             app.view.hide();
@@ -860,9 +863,10 @@ mod app {
             langs,
             flags: flags(),
             paused: Cell::new(prefs.paused),
-            summoned: Arc::default(),
+            summoned: Cell::new(false),
             summoned_in: RefCell::default(),
             summon_flip: Arc::default(),
+            cycle_language: Arc::default(),
             prefs: RefCell::new(prefs),
             typing_in: RefCell::default(),
             preview: RefCell::new(crate::preview::Preview::new(Instant::now())),
@@ -934,17 +938,11 @@ mod app {
             },
             {
                 let flip = app.summon_flip.clone();
-                move || {
-                    flip.store(true, Ordering::Release);
+                let cycle = app.cycle_language.clone();
+                move |shifted| {
+                    let action = if shifted { &cycle } else { &flip };
+                    action.store(true, Ordering::Release);
                     wake_main();
-                }
-            },
-            {
-                let open = app.summoned.clone();
-                move || {
-                    if open.swap(false, Ordering::AcqRel) {
-                        wake_main();
-                    }
                 }
             },
         );
@@ -1199,7 +1197,7 @@ mod app {
                     p.paused = next;
                     p.save(&dirs());
                 }
-                sync_listening(app);
+                end_session(app);
             }
             "shortcut" => {
                 {
@@ -1207,8 +1205,8 @@ mod app {
                     p.shortcut = !p.shortcut;
                     p.save(&dirs());
                 }
-                dismiss_request(app);
-                app.preview.borrow_mut().cancel_request(Instant::now());
+                end_session(app);
+                app.preview.borrow_mut().reset(Instant::now());
                 sync_front_app(app);
             }
             "readings" => {
@@ -1482,9 +1480,11 @@ mod app {
     fn drain_and_tick(mtm: MainThreadMarker, app: &'static App) {
         // 0. A ⌘⌘ from the key tap.
         if app.summon_flip.swap(false, Ordering::AcqRel) {
-            toggle_summon(app);
-        } else if !app.summoned.load(Ordering::Acquire) && app.preview.borrow().requested() {
-            dismiss_request(app);
+            toggle_summon(mtm, app);
+        }
+        if app.cycle_language.swap(false, Ordering::AcqRel) && listening(app) && !app.front_quiet.load(Ordering::Relaxed) {
+            app.preview.borrow_mut().cycle(&app.langs);
+            app.view.close_card();
         }
         // 1. IPC menu/action requests from ccez-clip.
         let jobs: Vec<crate::menu_ipc::Job> = std::mem::take(&mut *app.ipc_queue.lock().unwrap());

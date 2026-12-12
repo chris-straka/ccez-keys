@@ -42,20 +42,19 @@ struct Tap {
     fire: Box<dyn Fn() + Send>,
     /// ⇧⌘3, 4, 5 or 6 pressed (a screenshot coming); the key goes on.
     shot: Box<dyn Fn() + Send>,
-    /// ⌘ tapped twice (owner, 2026-12-11: the preview only when asked for).
-    summon: Box<dyn Fn() + Send>,
-    dismiss: Box<dyn Fn() + Send>,
+    /// ⌘ tapped twice, with Shift held for language cycling.
+    summon: Box<dyn Fn(bool) + Send>,
     taps: std::cell::RefCell<DoubleTap>,
     start: std::time::Instant,
 }
 
-/// ⌘ pressed and let go alone, twice in a row: each press short, no key or
-/// other modifier with it, the second soon after the first.
+/// Two short ⌘ presses, either alone or with Shift held throughout.
 #[derive(Default)]
 pub struct DoubleTap {
     down_at: Option<u64>,
     clean: bool,
     last_tap: Option<u64>,
+    shifted: bool,
 }
 
 impl DoubleTap {
@@ -66,7 +65,19 @@ impl DoubleTap {
     pub fn flags(&mut self, flags: u64, now: u64) -> bool {
         const CMD: u64 = 0x0010_0000;
         const MODS: u64 = 0x0002_0000 | 0x0004_0000 | 0x0008_0000 | CMD | 0x0080_0000; // shift, control, option, command, fn
-        let mods = flags & MODS;
+        const SHIFT: u64 = 0x0002_0000;
+        let shifted = flags & SHIFT != 0;
+        // Shift has to be held before both taps and through both releases.
+        // Changing it mid-press, or pressing a shortcut, invalidates the pair.
+        if shifted != self.shifted {
+            self.shifted = shifted;
+            self.key();
+            if flags & CMD != 0 {
+                self.down_at = Some(now);
+                return false;
+            }
+        }
+        let mods = flags & MODS & !SHIFT;
         if mods == CMD {
             if self.down_at.is_none() {
                 self.down_at = Some(now);
@@ -118,8 +129,9 @@ extern "C" fn callback(_proxy: Ref, kind: u32, event: Ref, info: *mut c_void) ->
     // Modifiers changed (12): the double ⌘. The event always goes on.
     if kind == 12 {
         let now = tap.start.elapsed().as_millis() as u64;
-        if tap.taps.borrow_mut().flags(unsafe { CGEventGetFlags(event) }, now) {
-            (tap.summon)();
+        let mut taps = tap.taps.borrow_mut();
+        if taps.flags(unsafe { CGEventGetFlags(event) }, now) {
+            (tap.summon)(taps.shifted);
         }
         return event;
     }
@@ -129,11 +141,6 @@ extern "C" fn callback(_proxy: Ref, kind: u32, event: Ref, info: *mut c_void) ->
     if kind == 10 && is_screenshot_key(unsafe { CGEventGetIntegerValueField(event, 9) }, unsafe { CGEventGetFlags(event) }) {
         (tap.shot)();
         return event;
-    }
-    // Dismiss before an edit, including while the focused editor is waking.
-    // Only a signal leaves the tap, never the key.
-    if kind == 10 {
-        (tap.dismiss)();
     }
     // Key down only (10); the keycode field is 9.
     if kind == 10 && is_swap_key(unsafe { CGEventGetIntegerValueField(event, 9) }, unsafe { CGEventGetFlags(event) }) && (tap.on)() {
@@ -194,7 +201,7 @@ pub fn scroll_tap(on: impl Fn() -> bool + 'static, step: impl Fn(f64, bool) + 's
 /// `on` says whether it applies now (the app in front, the switch); `fire`
 /// does the swap; `shot` runs before a screenshot key goes on; `summon` on a
 /// double ⌘ (it sees modifier changes too). All run on the tap's thread.
-pub fn start(on: impl Fn() -> bool + Send + 'static, fire: impl Fn() + Send + 'static, shot: impl Fn() + Send + 'static, summon: impl Fn() + Send + 'static, dismiss: impl Fn() + Send + 'static) -> bool {
+pub fn start(on: impl Fn() -> bool + Send + 'static, fire: impl Fn() + Send + 'static, shot: impl Fn() + Send + 'static, summon: impl Fn(bool) + Send + 'static) -> bool {
     let (tx, rx) = std::sync::mpsc::channel();
     let spawned = std::thread::Builder::new().name("chat-swap tap".into()).spawn(move || {
         let tap = Box::leak(Box::new(Tap {
@@ -203,7 +210,6 @@ pub fn start(on: impl Fn() -> bool + Send + 'static, fire: impl Fn() + Send + 's
             fire: Box::new(fire),
             shot: Box::new(shot),
             summon: Box::new(summon),
-            dismiss: Box::new(dismiss),
             taps: Default::default(),
             start: std::time::Instant::now(),
         }));
@@ -327,6 +333,32 @@ mod tests {
         // A third tap starts over.
         assert!(!d.flags(CMD, 350));
         assert!(!d.flags(0, 400));
+    }
+
+    #[test]
+    fn shift_held_across_two_taps_cycles_only() {
+        let mut d = DoubleTap::default();
+        let shift = 0x0002_0000;
+        for (i, flags) in [shift, CMD_SHIFT, shift, CMD_SHIFT, shift, 0, CMD, 0, CMD, 0].into_iter().enumerate() {
+            if d.flags(flags, i as u64 * 65) {
+                assert!(matches!(i, 4 | 9));
+                assert_eq!(d.shifted, i == 4);
+            } else {
+                assert!(!matches!(i, 4 | 9));
+            }
+        }
+    }
+
+    #[test]
+    fn mixed_taps_and_shift_command_shortcuts_do_nothing() {
+        let shift = 0x0002_0000;
+        let mut d = DoubleTap::default();
+        for (i, flags) in [CMD, 0, shift, CMD_SHIFT, shift, CMD_SHIFT, shift, CMD_SHIFT, shift, 0, CMD, 0].into_iter().enumerate() {
+            if i == 6 {
+                d.key();
+            }
+            assert!(!d.flags(flags, i as u64 * 45));
+        }
     }
 
     #[test]

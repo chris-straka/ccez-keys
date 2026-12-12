@@ -3,7 +3,7 @@
 //! always the newest asked for, answers kept for the session.
 
 use std::collections::HashMap;
-use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::mpsc::{Sender, channel};
 use std::sync::{Arc, Mutex};
 
 /// A sentence to show in `langs`, in order.
@@ -104,7 +104,7 @@ pub struct Shown {
 }
 
 pub struct Worker {
-    tx: Sender<Ask>,
+    tx: Sender<Option<Ask>>,
     pub out: Arc<Mutex<Option<Shown>>>,
     /// Languages the Mac couldn't translate into (not downloaded), for the menu.
     pub missing: Arc<Mutex<Vec<String>>>,
@@ -135,7 +135,7 @@ impl Worker {
         log: impl Fn(&str, &str) + Send + 'static,
         wake: Arc<dyn Fn() + Send + Sync>,
     ) -> Worker {
-        let (tx, rx): (Sender<Ask>, Receiver<Ask>) = channel();
+        let (tx, rx) = channel::<Option<Ask>>();
         let out: Arc<Mutex<Option<Shown>>> = Arc::default();
         let put = out.clone();
         let missing_out: Arc<Mutex<Vec<String>>> = Arc::default();
@@ -146,23 +146,20 @@ impl Worker {
                 log("error", "translator helper didn't start");
             }
             let mut cache: HashMap<(String, String), Translated> = HashMap::new();
-            let mut next: Option<Ask> = None;
-            loop {
-                let Some(mut ask) = next.take().or_else(|| rx.recv().ok()) else { break };
-                // Only the newest: typing moved on past the others.
+            let mut next = None;
+            'requests: loop {
+                let Some(mut request) = next.take().or_else(|| rx.recv().ok()) else { break };
+                // Only the latest request matters. None stops a search between
+                // languages as soon as the draft is edited or translation is off.
                 while let Ok(newer) = rx.try_recv() {
-                    ask = newer;
+                    request = newer;
                 }
+                let Some(ask) = request else { continue };
                 let mut lines = Vec::new();
-                'langs: for (i, lang) in ask.langs.iter().enumerate() {
-                    // A newer sentence: this one's done with.
+                for (i, lang) in ask.langs.iter().enumerate() {
                     if let Ok(newer) = rx.try_recv() {
-                        let mut n = newer;
-                        while let Ok(more) = rx.try_recv() {
-                            n = more;
-                        }
-                        next = Some(n);
-                        break 'langs;
+                        next = Some(newer);
+                        continue 'requests;
                     }
                     let key = (lang.clone(), ask.text.clone());
                     let got = if let Some(t) = cache.get(&key) {
@@ -218,7 +215,12 @@ impl Worker {
     }
 
     pub fn ask(&self, a: Ask) {
-        let _ = self.tx.send(a);
+        let _ = self.tx.send(Some(a));
+    }
+
+    #[cfg(target_os = "macos")]
+    pub fn cancel(&self) {
+        let _ = self.tx.send(None);
     }
 }
 
@@ -226,6 +228,42 @@ impl Worker {
 mod tests {
     use super::*;
     use crate::model::Tok;
+
+    #[test]
+    fn automatic_skips_known_french_and_manual_recovers_it_from_cache() {
+        struct Local;
+        impl Translator for Local {
+            fn translate(&mut self, _: &str, to: &str, _: &str) -> Result<Translated, String> {
+                let word = match to {
+                    "fr" => "gare",
+                    "de" => "Bahnhof",
+                    _ => panic!("search should stop after a single result"),
+                };
+                Ok((word.into(), vec![(word.into(), String::new(), String::new())]))
+            }
+        }
+        let dir = std::env::temp_dir().join(format!("ccez-keys-cycle-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let engine = ccez_keys_core::Engine::new(dir.to_string_lossy().into_owned());
+        engine.set_word_status("fr".into(), "gare".into(), ccez_keys_core::WordStatus::Known);
+        let (tx, rx) = channel();
+        let worker = Worker::start_with_wake(engine, Box::new(|| Some(Box::new(Local))), |_, _| {}, Arc::new(move || { let _ = tx.send(()); }));
+        for (seq, explicit, expected) in [(1, false, "de"), (2, true, "fr")] {
+            let langs = vec!["fr".into(), "de".into(), "ja".into()];
+            worker.ask(Ask { explicit, seq, text: "estación".into(), from: "es".into(), langs, max: 1 });
+            loop {
+                rx.recv_timeout(std::time::Duration::from_secs(2)).unwrap();
+                let Some(result) = worker.out.lock().unwrap().take() else { continue };
+                if result.seq == seq && result.pending.is_empty() {
+                    assert_eq!(result.lines.len(), 1);
+                    assert_eq!(result.lines[0].lang, expected);
+                    break;
+                }
+            }
+        }
+        drop(worker);
+        let _ = std::fs::remove_dir_all(dir);
+    }
 
     #[test]
     fn explicit_requests_keep_familiar_or_unchanged_translations() {

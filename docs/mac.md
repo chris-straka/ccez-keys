@@ -11,8 +11,8 @@ https://claude.ai/artifact/BMPuXSqMHX8s5msaQwv6NV
    any app. Use the space below if needed. In a tall document, use the
    line being edited.
 2. Use the selected number of languages in learning order.
-3. With “Only after ⌘⌘” checked, show just the requested sentence until
-   the next edit. Automatic previews wait for a pause.
+3. Double-tap ⌘ to turn previews on or off in the current app. Hold Shift
+   through both taps to cycle through languages, including familiar ones.
 4. Skip password fields and the apps excluded in the menu.
 5. Click a word for its meaning and the Learning and Known controls.
 
@@ -44,9 +44,9 @@ https://claude.ai/artifact/BMPuXSqMHX8s5msaQwv6NV
 
 ## Built so far
 
-- Languages appear in order (1/2/4/6/8/All, default 6), with furigana and
+- Languages appear in order (1/2/4/6/8/All, default 1), with furigana and
   per-character pinyin. Automatic previews skip fully known translations
-  and translations identical to the original. Double-⌘ shows both.
+  and translations identical to the original. Shift-double-⌘ allows both.
 - Keyboard abbreviations such as “cmd” carried over from the source are
   dimmed and left out of vocabulary study. They stay in the translation.
 - Word cards open above the clicked word when space permits. The card
@@ -102,16 +102,23 @@ want. Pause is not the right word for it." So:
 
 ## Only after ⌘⌘
 
-Type a sentence or select text, then double-tap ⌘. The panel appears
-immediately while the app locates the field and translates on the Mac.
-Results appear as they arrive, starting with the first learning language.
-The next edit, another double-⌘ or a switch to another app dismisses both
-the preview and the card. To see a new translation, double-tap ⌘ again.
+Double-tap ⌘ to turn translation on in the current app. The preview
+starts immediately for existing text. With one language selected, after
+an edit it waits for 650 ms of quiet, then checks the languages in learning
+order and shows the first translation with an unfamiliar word. A new edit
+hides the old preview and card. Double-tap ⌘ again or switch apps to stop.
 
-“Only after ⌘⌘” is on by default. With it checked, the app waits for
-the gesture before reading the field. Uncheck it for automatic previews.
-The two taps must each take under 0.3 s, with less than 0.45 s between
-them. Other keys or modifiers cancel the gesture.
+While translation is on, hold Shift and double-tap ⌘ to see the first
+learning language even if every word is known. This also works when the
+automatic search found nothing. If the first language is already showing,
+the gesture goes straight to the next one. Repeat to cycle in learning
+order, one language at a time. Unavailable languages are skipped. Editing
+the sentence restores automatic choice. Vocabulary marks stay intact.
+
+“Only after ⌘⌘” is on by default. Uncheck it for automatic previews in
+all enabled apps. Shift-double-⌘ works in either mode. Each tap must take
+under 0.3 s, with less than 0.45 s between taps. Pressing another key or
+changing modifiers during the gesture cancels it.
 
 Right-click a translated line to replace the sentence. ⌘Z undoes it.
 In Claude and ChatGPT, ⌥⏎ translates the whole draft into the first
