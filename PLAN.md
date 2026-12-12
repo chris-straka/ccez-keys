@@ -1,3 +1,40 @@
+# Owner note, 2026-12-11: "I typed better on my SwiftKey keyboard"
+
+"Maybe the auto complete needs better work too." Measured first: the typo
+benchmark (thumb slips) was already 85% fixed, so the gap was looked for
+in what it doesn't make: 3,932 one-word pairs from Wikipedia's list of
+common misspellings (fetched for the measurement, not kept in the repo),
+typed on English with French and German loaded: 73.8% fixed, 344 changed
+into another word. Now 79.3% fixed, 324 wrong; the typo benchmark and
+`broke` (a right word changed) are where they were. What changed:
+
+- A double letter typed once costs half an edit ("admited", "dificile",
+  "komen", "partialy"): it lost to a neighbour slip before ("admired").
+- A long word (8 letters and up) may be two whole slips away
+  ("enviorment", "accomadation", "gouvernment"), only when no other word
+  comes near (`FAR_CLEAR`).
+- A letter over the space bar typed for the space (c v b n on QWERTY: the
+  bottom row less its two left keys and its right one): "thisbis" → this
+  is, "ivwas" → I was, "nousbavons" → nous avons. Put in when the second
+  word is known to follow the first, else offered first in the bar; never
+  in the languages that don't get a left-out space back.
+- A rare word of the lists that is two very common words run together
+  ("inthe", "tothe": the web writes them, so wordfreq counts them) is put
+  right when the two are far likelier; "wherein", "thereby" stay.
+- Tried and dropped: one vowel for another at 0.75 ("calculater"): +19
+  misspellings, but 0.5-1 point off the thumb typos in each language.
+
+Not done, and what would tell: the keys take a tap where the finger went
+down and know nothing of where on the key it landed. `keys log` now has a
+`typing-taps` line per field (sums only, never which keys): taps, their
+mean offset from the key's centre across and per row down (% of the key),
+the share landing in a key's outer part, deletes, fixes, fixes taken back,
+bar picks. A week of those says whether the keys should lean (thumbs
+usually land low and toward the middle) and how often a fix is undone.
+Each key also costs 14-17 ms in apps that answer slowly (two or three
+text reads per key: the cache is dropped on every edit and the text
+after the cursor isn't cached); in the test field it's 5 ms.
+
 # Owner notes, 2026-12-10 (from ccez-keeps): done
 
 - "No auto correct in other languages for ccez keys." (Français,

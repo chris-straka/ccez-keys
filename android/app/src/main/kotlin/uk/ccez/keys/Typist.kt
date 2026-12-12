@@ -696,7 +696,7 @@ class Typist(private val service: KeysService, private val ui: UiState) : Keyboa
         val fixed = if (correct && !noCorrect) suggestFor(typed).correction?.let { head + it } else null
         val out = fixed ?: (head + typed)
         ic.commitText(out, 1)
-        fix = fixed?.let { (head + typed) to it }
+        fix = fixed?.let { Stats.fixes.incrementAndGet(); (head + typed) to it }
         clearWord()
         // What was typed tells the language, not what it became; the word is
         // learned in the language it turned out to be ("chez" in French, never
@@ -830,6 +830,7 @@ class Typist(private val service: KeysService, private val ui: UiState) : Keyboa
     /** Delete; a field it empties brings the word to review back, whichever way it went (owner,
      * 2026-12-11: a word typed and deleted letter by letter left the strip blank). */
     private fun backspace() {
+        Stats.deletes.incrementAndGet()
         deleteOne()
         reviewIfEmptied()
     }
@@ -862,6 +863,7 @@ class Typist(private val service: KeysService, private val ui: UiState) : Keyboa
                 ic.deleteSurroundingText(tail.length, 0)
                 word.append(typed)
                 ic.setComposingText(word, 1)
+                Stats.undone.incrementAndGet()
                 if (learnsHere()) learn(lang, prevWord(typed.length), typed, true)
                 buzz(HapticFeedbackConstants.CONTEXT_CLICK)
                 updateBar()
@@ -949,6 +951,7 @@ class Typist(private val service: KeysService, private val ui: UiState) : Keyboa
     /** A cell tapped: that word, then a space. */
     fun pick(text: String, isTyped: Boolean) {
         val ic = ic ?: return
+        Stats.picks.incrementAndGet()
         acted()
         lastFace = null
         colon?.let { name ->

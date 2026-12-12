@@ -277,7 +277,14 @@ pub fn suggest_in(lang: &Lang, others: &[&Lang], typed: &str, ctx: &Context, key
     let taught = lang.user.words.get(typed).or_else(|| lang.user.used.get(typed)).is_some_and(|n| *n >= ACCEPT);
     let fix = lang.fixes.get(&typed.to_lowercase()).filter(|_| !taught).map(|f| with_case(typed, f));
     // Two words typed as one ("Donnezmoi", "jesuis"), when it's no word anywhere.
-    let joined = if own.is_none() && !typed_known && n >= 3 { join(lang, typed, keys) } else { None };
+    // A rare "word" of the lists that is two very common words run together
+    // ("inthe", "ofthe": the web writes them) counts as no word for this.
+    let run_together = own.is_some_and(|o| o < RARE) && other.is_none();
+    let joined = if (own.is_none() && !typed_known || run_together) && n >= 3 {
+        join(lang, typed, keys).filter(|j| !run_together || j.sure && j.word.contains(' ') && own.is_some_and(|o| j.score >= o + RUN_TOGETHER))
+    } else {
+        None
+    };
     let best = scored.first().map(|c| c.score);
     let mut words: Vec<String> = fix.iter().cloned().collect();
     for (_, word) in &ranked {
@@ -304,6 +311,8 @@ pub fn suggest_in(lang: &Lang, others: &[&Lang], typed: &str, ctx: &Context, key
         None
     } else if let Some(f) = fix {
         Some(f).filter(|f| f != typed)
+    } else if run_together && joined.is_some() {
+        joined.as_ref().map(|j| j.word.clone())
     } else {
         // A word written with a hyphen or an apostrophe is put in for one typed
         // without only when the marks are all that differ ("donnezmoi", "jai"):
@@ -343,6 +352,8 @@ struct Joined {
 /// A space left out costs this much (an edit is 1.0); a hyphen or an
 /// apostrophe [MARK]'s 0.3, plus [PIECE] for the piece itself.
 const SPACE_COST: f32 = 0.5;
+/// A letter over the space bar typed for the space ("thisbis"): a slip, and a letter to drop.
+const SPACE_SLIP: f32 = 0.8;
 const JOIN_COST: f32 = 0.3;
 const PIECE: f32 = 1.5;
 /// How much likelier two words must be than the one-word fix to replace it.
@@ -429,6 +440,26 @@ fn join(lang: &Lang, typed: &str, keys: &Neighbours) -> Option<Joined> {
                 keep(format!("{x} {y}"), la + lb - EDIT_WEIGHT * SPACE_COST, sure);
             }
         }
+        // The space's place taken by a letter over the space bar ("thisbis",
+        // "ivwas"): the two words either side of it, the second known to follow.
+        let mut rest = b.chars();
+        if j.space
+            && rest.next().is_some_and(|c| keys.over_space(c.to_lowercase().next().unwrap_or(c)))
+            && !rest.as_str().is_empty()
+            && let Some((x, la)) = &wa
+            && let Some((y, lb)) = spelled(lang, rest.as_str(), keys)
+            && *la > listed
+            && lb > listed
+            && short_ok(a, *la)
+            && short_ok(rest.as_str(), lb)
+        {
+            let key = fold(x);
+            let lower = y.to_lowercase();
+            let follows = lang.next.get(&key).is_some_and(|n| n.iter().any(|w| w.to_lowercase() == lower))
+                || lang.user.next.get(&key).is_some_and(|n| n.keys().any(|w| w.to_lowercase() == lower));
+            let sure = follows && *la > very_common && lb > very_common && typed.chars().count() >= 5;
+            keep(format!("{x} {y}"), la + lb - EDIT_WEIGHT * SPACE_SLIP, sure);
+        }
     }
     best
 }
@@ -485,6 +516,11 @@ struct Scored<'a> {
 const COMMON: f32 = -8.5;
 /// A spelling this much commoner (e^2.5 ≈ 12×) wins over a rare one.
 const MUCH_COMMONER: f32 = 2.5;
+const FAR_CLEAR: f32 = 2.5;
+/// Rarer than about the 20,000th word.
+const RARE: f32 = -9.9;
+/// Two very common words must be this much likelier than the rare word they spell run together.
+const RUN_TOGETHER: f32 = 3.0;
 
 /// Among the language's 10000 commonest words (case aside).
 pub fn common(lang: &Lang, word: &str) -> bool {
@@ -582,7 +618,9 @@ fn correct(typed: &str, n: usize, own: Option<f32>, other: Option<f32>, scored: 
             let limit = match n {
                 1..=2 => 0.3,
                 3..=4 => 1.0,
-                _ => 1.6,
+                5..=7 => 1.6,
+                // A long word has room for two whole slips ("enviorment", "accomadation").
+                _ => 2.0,
             };
             // Ahead of the next other word ("Einer" is "einer" again, not a rival).
             // Rivals too far off to be picked themselves don't count ("diesw": not "die").
@@ -590,7 +628,8 @@ fn correct(typed: &str, n: usize, own: Option<f32>, other: Option<f32>, scored: 
                 .iter()
                 .filter(|c| c.word.to_lowercase() != best.word.to_lowercase() && c.cost <= limit)
                 .find(|c| !c.completion)
-                .is_none_or(|c2| best.score - c2.score >= 0.5);
+                // Two whole slips away, only when nothing else comes near.
+                .is_none_or(|c2| best.score - c2.score >= if best.cost > 1.6 { FAR_CLEAR } else { 0.5 });
             if best.cost <= limit && clear { pick(best.word) } else { None }
         }
     }

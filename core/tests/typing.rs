@@ -456,3 +456,55 @@ fn real_words_are_not_split() {
     // German writes words together: no space put back.
     assert_eq!(fix(&e, "de", "Haustür"), None);
 }
+
+#[test]
+fn a_double_letter_typed_once() {
+    // The commonest misspelling there is: one letter where the word has two.
+    let e = engine(&["fr", "de", "en"]);
+    assert_eq!(fix(&e, "fr", "dificile").as_deref(), Some("difficile"));
+    assert_eq!(fix(&e, "fr", "atendre").as_deref(), Some("attendre"));
+    assert_eq!(fix(&e, "fr", "comencer").as_deref(), Some("commencer"));
+    assert_eq!(fix(&e, "de", "komen").as_deref(), Some("kommen"));
+    assert_eq!(fix(&e, "en", "admited").as_deref(), Some("admitted"));
+    assert_eq!(fix(&e, "en", "partialy").as_deref(), Some("partially"));
+}
+
+#[test]
+fn long_words_two_slips_away() {
+    // Only when nothing else comes near.
+    let e = engine(&["fr", "en"]);
+    assert_eq!(fix(&e, "en", "enviorment").as_deref(), Some("environment"));
+    assert_eq!(fix(&e, "en", "accomadation").as_deref(), Some("accommodation"));
+    assert_eq!(fix(&e, "fr", "gouvernment").as_deref(), Some("gouvernement"));
+    assert_eq!(fix(&e, "fr", "developement").as_deref(), Some("développement"));
+}
+
+#[test]
+fn a_letter_typed_for_the_space() {
+    // A thumb going for space lands on the letter over it (c v b n).
+    let e = engine_with_next(&["fr", "en"]);
+    assert_eq!(fix(&e, "fr", "jebsuis").as_deref(), Some("je suis"));
+    assert_eq!(fix(&e, "fr", "nousbavons").as_deref(), Some("nous avons"));
+    assert_eq!(fix(&e, "fr", "vousnavez").as_deref(), Some("vous avez"));
+    assert_eq!(fix(&e, "fr", "cestbun").as_deref(), Some("c'est un"));
+    // Not known to go together: offered first, not put in.
+    assert_eq!(e.suggest("fr".into(), "jebpense".into()).words.first().map(String::as_str), Some("je pense"));
+    assert_eq!(fix(&e, "en", "thisbis").as_deref(), Some("this is"));
+    assert_eq!(fix(&e, "en", "ivwas").as_deref(), Some("I was"));
+    assert_eq!(fix(&e, "en", "thankbyou").as_deref(), Some("thank you"));
+    // Words with those letters in them stay.
+    for (lang, w) in [("fr", "tunisie"), ("fr", "souvenir"), ("fr", "convenir"), ("en", "canvas"), ("en", "number"), ("en", "invite"), ("en", "turbine")] {
+        assert_eq!(fix(&e, lang, w), None, "{w}");
+    }
+}
+
+#[test]
+fn rare_list_words_that_are_two_run_together() {
+    // The web writes "inthe"; the lists count it. Two very common words, far likelier.
+    let e = engine_with_next(&["en"]);
+    assert_eq!(fix(&e, "en", "inthe").as_deref(), Some("in the"));
+    assert_eq!(fix(&e, "en", "tothe").as_deref(), Some("to the"));
+    for w in ["wherein", "thereby", "hereby", "whoever", "nowhere", "into", "onto", "today", "anyone", "become", "together"] {
+        assert_eq!(fix(&e, "en", w), None, "{w}");
+    }
+}

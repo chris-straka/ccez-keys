@@ -113,7 +113,7 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
     private val side = 3 * dp
     private val gap = 5 * dp
 
-    private class Placed(val key: Key, val cell: RectF, val face: RectF)
+    private class Placed(val key: Key, val cell: RectF, val face: RectF, val row: Int)
     private var placed: List<Placed> = emptyList()
 
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -154,7 +154,7 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
                     if (k.kind == KeyKind.SHIFT || k.kind == KeyKind.MORE || (k.kind == KeyKind.SYMBOLS && r < l.rows.size - 1)) face.right -= trim
                     if (k.kind == KeyKind.BACKSPACE) face.left += trim
                 }
-                out += Placed(k, cell, face)
+                out += Placed(k, cell, face, r)
                 x += w
             }
         }
@@ -331,6 +331,7 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
                 downX = e.getX(i)
                 downY = e.getY(i)
                 downAt = android.os.SystemClock.uptimeMillis()
+                if (p.key.kind == KeyKind.CHAR) Stats.tap((downX - p.face.centerX()) / p.face.width(), (downY - p.face.centerY()) / p.face.height(), p.row)
                 swiped = 0f
                 held = false
                 listener.onPress(p.key)

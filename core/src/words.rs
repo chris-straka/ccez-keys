@@ -188,7 +188,7 @@ fn walk_to<T: Trie>(t: &T, folded: &str) -> Option<usize> {
 
 /// Which keys sit next to which, from a layout's letter rows.
 #[derive(Default, Clone)]
-pub struct Neighbours(HashMap<char, Vec<char>>);
+pub struct Neighbours(HashMap<char, Vec<char>>, Vec<char>);
 
 impl Neighbours {
     /// Rows of letters; each row is shifted the way a phone keyboard
@@ -211,7 +211,20 @@ impl Neighbours {
                 }
             }
         }
-        Neighbours(map)
+        // The letters over the space bar: the bottom row's, less the two at
+        // its left and the one at its right (c v b n on QWERTY).
+        let over_space = rows
+            .iter()
+            .rev()
+            .find(|r| r.len() >= 5)
+            .map(|r| r[2..r.len() - 1].iter().filter_map(|k| k.chars().next()).filter(|c| c.is_alphabetic()).collect())
+            .unwrap_or_default();
+        Neighbours(map, over_space)
+    }
+
+    /// A thumb going for space lands on this letter often enough ("thisbis").
+    pub fn over_space(&self, c: char) -> bool {
+        self.1.contains(&c)
     }
 
     fn near(&self, a: char, b: char) -> bool {
@@ -223,6 +236,7 @@ impl Neighbours {
 const SLIP: f32 = 0.55; // a neighbouring key
 const SWAP: f32 = 0.7; // two letters the wrong way round
 const DOUBLED: f32 = 0.5; // a letter typed twice ("helllo")
+const UNDOUBLED: f32 = 0.5; // a double letter typed once ("admited", "realy")
 const MARK: f32 = 0.3; // a left-out apostrophe or hyphen ("jai" for "j'ai")
 
 #[derive(Clone, Copy, Debug)]
@@ -468,7 +482,7 @@ impl Walk<'_> {
                 let tj = self.t[j - 1];
                 let sub = row[j - 1] + self.sub_cost(c, tj);
                 // A letter in the word the typist left out.
-                let left_out = row[j] + self.insert_cost(c);
+                let left_out = row[j] + if path.last() == Some(&c) { UNDOUBLED } else { self.insert_cost(c) };
                 // A letter typed that the word doesn't have.
                 let extra = next[j - 1] + self.extra_cost(j);
                 let mut best = sub.min(left_out).min(extra);

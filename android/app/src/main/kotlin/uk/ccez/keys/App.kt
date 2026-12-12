@@ -163,7 +163,40 @@ object Stats {
 
     @Synchronized fun key(ns: Long) { if (keyNs.size < 5000) keyNs += ns }
 
+    // Where taps land on the letter keys and how often typing is taken back:
+    // sums only, never which keys (for tuning the keys to the owner's thumbs).
+    private var taps = 0
+    private var edge = 0
+    private var sumDx = 0f
+    private val rowDy = FloatArray(4)
+    private val rowN = IntArray(4)
+    val deletes = java.util.concurrent.atomic.AtomicInteger()
+    val fixes = java.util.concurrent.atomic.AtomicInteger()
+    val undone = java.util.concurrent.atomic.AtomicInteger()
+    val picks = java.util.concurrent.atomic.AtomicInteger()
+
+    /** A letter tapped: how far from its key's centre (in key widths and heights, down and right positive), on which row. */
+    @Synchronized fun tap(dx: Float, dy: Float, row: Int) {
+        taps++
+        sumDx += dx
+        if (row in rowDy.indices) { rowDy[row] += dy; rowN[row]++ }
+        if (kotlin.math.abs(dx) > 0.35f || kotlin.math.abs(dy) > 0.35f) edge++
+    }
+
+    @Synchronized private fun flushTaps() {
+        val d = deletes.getAndSet(0)
+        val f = fixes.getAndSet(0)
+        val u = undone.getAndSet(0)
+        val p = picks.getAndSet(0)
+        if (taps < 20) { taps = 0; edge = 0; sumDx = 0f; rowDy.fill(0f); rowN.fill(0); return }
+        fun pct(v: Float) = (v * 100).toInt()
+        val rows = rowN.indices.filter { rowN[it] > 0 }.joinToString(" ") { "${it}:${pct(rowDy[it] / rowN[it])}" }
+        App.instance.log("info", "typing-taps", "taps" to taps, "dx_pct" to pct(sumDx / taps), "dy_pct_by_row" to rows, "edge_pct" to edge * 100 / taps, "deletes" to d, "fixes" to f, "undone" to u, "picks" to p)
+        taps = 0; edge = 0; sumDx = 0f; rowDy.fill(0f); rowN.fill(0)
+    }
+
     @Synchronized fun flush() {
+        flushTaps()
         val t = translations.getAndSet(0)
         val a = ai.getAndSet(0)
         if (keyNs.isEmpty()) return
