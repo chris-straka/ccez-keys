@@ -44,7 +44,8 @@ struct Tap {
     /// Wake an idle field reader without forwarding the key.
     activity: Box<dyn Fn() + Send>,
     /// ⇧⌘3, 4, 5 or 6 pressed (a screenshot coming); the key goes on.
-    shot: Box<dyn Fn() + Send>,
+    shot: Box<dyn Fn(bool) + Send>,
+    selecting: Arc<AtomicBool>,
     gesture: Box<dyn Fn(Gesture) + Send>,
     taps: std::cell::RefCell<ModifierTaps>,
     card_open: Arc<AtomicBool>,
@@ -145,18 +146,35 @@ extern "C" fn callback(_proxy: Ref, kind: u32, event: Ref, info: *mut c_void) ->
     // Modifiers always go on to macOS.
     if kind == 12 {
         let now = tap.start.elapsed().as_millis() as u64;
-        if let Some(gesture) = tap.taps.borrow_mut().flags(unsafe { CGEventGetFlags(event) }, now) {
+        if let Some(gesture) = tap.taps.borrow_mut().flags(unsafe { CGEventGetFlags(event) }, now)
+            && !tap.selecting.load(Ordering::Acquire)
+        {
             (tap.gesture)(gesture);
         }
         return event;
     }
     let key = unsafe { CGEventGetIntegerValueField(event, 9) };
+    if kind != 10 && key != 53 {
+        return event;
+    }
+    let flags = unsafe { CGEventGetFlags(event) };
     if kind == 10 {
         tap.taps.borrow_mut().key();
+        if is_screenshot_key(key, flags) {
+            // The 4 and 5 shortcuts open an interactive picker. 3 and 6
+            // take an immediate picture and never take over the mouse.
+            (tap.shot)(matches!(key, 21 | 23));
+            return event;
+        }
+        // Shot owns Escape, Space and Return while framing the picture.
+        // A key-up already claimed by the card must still be consumed.
+        if tap.selecting.load(Ordering::Acquire) && !(key == 53 && tap.escape_down.get()) {
+            return event;
+        }
     }
     if key == 53 {
         let repeat = unsafe { CGEventGetIntegerValueField(event, 8) } != 0;
-        if card_escape(&tap.card_open, &tap.escape_down, kind == 10, repeat, unsafe { CGEventGetFlags(event) }) {
+        if card_escape(&tap.card_open, &tap.escape_down, kind == 10, repeat, flags) {
             if kind == 10 && !repeat {
                 (tap.gesture)(Gesture::CloseCard);
             }
@@ -167,11 +185,6 @@ extern "C" fn callback(_proxy: Ref, kind: u32, event: Ref, info: *mut c_void) ->
         return event;
     }
     (tap.activity)();
-    let flags = unsafe { CGEventGetFlags(event) };
-    if is_screenshot_key(key, flags) {
-        (tap.shot)();
-        return event;
-    }
     // Key down only (10); the keycode field is 9.
     if is_swap_key(key, flags) && (tap.try_swap)() {
         return std::ptr::null();
@@ -230,8 +243,9 @@ pub fn scroll_tap(on: impl Fn() -> bool + 'static, step: impl Fn(f64, bool) + 's
 /// forwards the toggle and language taps. All run on the tap's thread.
 pub fn start(
     card_open: Arc<AtomicBool>,
+    selecting: Arc<AtomicBool>,
     try_swap: impl Fn() -> bool + Send + 'static,
-    shot: impl Fn() + Send + 'static,
+    shot: impl Fn(bool) + Send + 'static,
     gesture: impl Fn(Gesture) + Send + 'static,
     activity: impl Fn() + Send + 'static,
 ) -> bool {
@@ -242,6 +256,7 @@ pub fn start(
             try_swap: Box::new(try_swap),
             activity: Box::new(activity),
             shot: Box::new(shot),
+            selecting,
             gesture: Box::new(gesture),
             taps: Default::default(),
             card_open,
@@ -340,7 +355,8 @@ pub fn key_latency(activity: impl Fn() + Send + 'static) -> std::time::Duration 
         port: std::ptr::null(),
         activity: Box::new(activity),
         try_swap: Box::new(|| panic!("unexpected swap")),
-        shot: Box::new(|| panic!("unexpected screenshot")),
+        shot: Box::new(|_| panic!("unexpected screenshot")),
+        selecting: Arc::default(),
         gesture: Box::new(|_| panic!("unexpected gesture")),
         card_open: Arc::default(),
         escape_down: Default::default(),
@@ -384,6 +400,60 @@ mod tests {
     fn screenshot_keys() {
         assert!(is_screenshot_key(21, 0x0012_0000));
         assert!(!is_screenshot_key(21, 0x0010_0000));
+    }
+
+    #[test]
+    fn screenshot_controls_pass_through_without_closing_or_cycling() {
+        // Drive the actual event tap without posting anything to the desktop.
+        unsafe extern "C" {
+            fn CGEventCreateKeyboardEvent(source: Ref, key: u16, down: bool) -> *mut c_void;
+            fn CGEventSetFlags(event: *mut c_void, flags: u64);
+            fn CFRelease(event: Ref);
+        }
+        let selecting = Arc::new(AtomicBool::new(false));
+        let open = Arc::new(AtomicBool::new(true));
+        let (tx, rx) = mpsc::channel();
+        let capture = selecting.clone();
+        let mut tap = Tap {
+            port: std::ptr::null(),
+            activity: Box::new(|| panic!("unexpected field read")),
+            try_swap: Box::new(|| panic!("unexpected swap")),
+            shot: Box::new(move |interactive| capture.store(interactive, Ordering::Release)),
+            selecting: selecting.clone(),
+            gesture: Box::new(move |g| tx.send(g).unwrap()),
+            card_open: open.clone(),
+            escape_down: Default::default(),
+            taps: Default::default(),
+            start: std::time::Instant::now(),
+        };
+        let mut passes = |kind, key, flags| {
+            let event = unsafe { CGEventCreateKeyboardEvent(std::ptr::null(), key, kind != 11) };
+            assert!(!event.is_null());
+            unsafe { CGEventSetFlags(event, flags) };
+            let passed = callback(std::ptr::null(), kind, event, (&mut tap as *mut Tap).cast()) == event;
+            unsafe { CFRelease(event) };
+            passed
+        };
+        for (key, mods) in [(21, COMMAND), (23, COMMAND | CONTROL)] {
+            assert!(passes(12, 55, mods));
+            assert!(passes(12, 56, mods | SHIFT));
+            assert!(passes(10, key, mods | SHIFT));
+            assert!(passes(12, 56, mods));
+            assert!(passes(12, 55, 0));
+            assert!(selecting.load(Ordering::Acquire));
+            assert!(passes(10, 49, 0)); // Space picks a window
+            assert!(passes(10, 53, 0)); // Escape cancels the selection
+            selecting.store(false, Ordering::Release);
+            assert!(passes(11, 53, 0));
+            assert!(open.load(Ordering::Acquire));
+            assert!(rx.try_recv().is_err());
+        }
+        assert!(passes(10, 20, COMMAND | SHIFT));
+        assert!(!selecting.load(Ordering::Acquire));
+        assert!(!passes(10, 53, 0));
+        assert!(!passes(11, 53, 0));
+        assert_eq!(rx.try_recv(), Ok(Gesture::CloseCard));
+        assert!(!open.load(Ordering::Acquire));
     }
 
     // Include a device-specific flag as macOS does.

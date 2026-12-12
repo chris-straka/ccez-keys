@@ -72,6 +72,9 @@ https://claude.ai/artifact/BMPuXSqMHX8s5msaQwv6NV
   appears above two pairs of buttons, Learning and Known, Dictionary and Copy. Clicking outside
   the card or pressing Escape closes it immediately. Escape goes through to
   the editor when no card is open. Clicking another word opens its card.
+  During a Shot selection (⇧⌘4 or ⇧⌘5), the preview and card stay in place.
+  Escape cancels selection first. Drag an area for the card in context or
+  press Space and click the card for just that window.
   One blue figure marks singular and two mint figures mark plural.
   A lavender badge with an outlined second figure says “Singular or plural”
   when the dictionary allows both. Forms without a number tag have no badge.

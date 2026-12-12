@@ -162,6 +162,8 @@ mod app {
         prefs: RefCell<crate::prefs::Prefs>,
         /** The app being typed in (bundle id, name): the menu's "Off in …" is about it. */
         typing_in: RefCell<Option<(String, String)>>,
+        /// The keyboard tap and the mouse monitors must agree on who owns Escape and clicks.
+        selecting: Arc<AtomicBool>,
         /** When it shows and what it says (the same on every system). */
         preview: RefCell<crate::preview::Preview>,
         /** Learning words on screen (float.rs). */
@@ -194,9 +196,22 @@ mod app {
         edit: Option<ax::PreviewEdit>,
         replaced: Option<ax::PreviewEdit>,
         dismissed: bool,
+        /// Park the reader while Shot's nonactivating shield owns focus.
+        shot_until: Option<Instant>,
     }
 
     impl AxWake {
+        fn set_selection(&mut self, until: Option<Instant>, selecting: &AtomicBool) {
+            self.shot_until = until;
+            // Discard any AX read already in progress on either transition.
+            self.dirty = true;
+            selecting.store(until.is_some(), Ordering::Release);
+        }
+
+        fn hold_frame(&self, now: Instant, enabled: bool) -> bool {
+            enabled && self.shot_until.is_some_and(|until| now < until)
+        }
+
         // The key tap fires before the editor handles the key. Recheck briefly
         // if the first read still sees the old draft, including after a send.
         fn key_activity(&mut self) -> bool {
@@ -288,6 +303,29 @@ mod app {
         }
 
         #[test]
+        fn screenshot_parks_the_reader_until_cancel_sample_or_timeout() {
+            let mut g = AxWake::default();
+            let selecting = super::AtomicBool::default();
+            let now = super::Instant::now();
+            let later = now + Duration::from_secs(5);
+            g.update(Some(sample()), 1);
+            g.set_selection(Some(now + Duration::from_millis(750)), &selecting);
+            assert!(g.hold_frame(now, true));
+            assert!(!g.hold_frame(later, true)); // shortcut with no picker
+            g.set_selection(Some(now + Duration::from_secs(120)), &selecting);
+            assert!(g.dirty && selecting.load(super::Ordering::Acquire));
+            assert!(g.hold_frame(later, true));
+            assert!(!g.hold_frame(later, false)); // lock or translation turned off
+            assert!(!g.hold_frame(now + Duration::from_secs(121), true));
+            g.dirty = false;
+            g.set_selection(None, &selecting);
+            assert!(g.dirty && !selecting.load(super::Ordering::Acquire));
+            assert!(!g.hold_frame(later, true));
+            assert_eq!(g.visible(), Some(sample()));
+            assert!(g.mouse_down(0.0, 0.0) && g.visible().is_none());
+        }
+
+        #[test]
         fn clearing_the_editor_wakes_the_reader_even_during_active_typing() {
             let mut g = AxWake::default();
             g.update(Some(sample()), 1);
@@ -371,7 +409,24 @@ mod app {
         }
     }
 
-    extern "C" fn on_shot(_ctx: *mut std::ffi::c_void) {
+    fn set_selection(app: &App, until: Option<Instant>) {
+        if until.is_some() && !app.view.is_shown() && !app.view.card_open() {
+            return;
+        }
+        let (lock, wake) = &*app.ax_signal;
+        lock.lock().unwrap().set_selection(until, &app.selecting);
+        wake.notify_one();
+    }
+
+    fn finish_selection(mtm: MainThreadMarker, app: &'static App) {
+        if app.selecting.load(Ordering::Acquire) {
+            set_selection(app, None);
+            sync_front_app(app);
+            drain_and_tick(mtm, app);
+        }
+    }
+
+    extern "C" fn on_shot(_: *mut std::ffi::c_void) {
         APP_REF.with(|c| {
             if let Some(app) = c.get() {
                 app.floaters.screenshot();
@@ -379,15 +434,26 @@ mod app {
         });
     }
 
+    extern "C" fn on_picker(ctx: *mut std::ffi::c_void) {
+        // Cover the gap before Shot announces its selection. If a
+        // shortcut is unbound, the preview must not get stuck.
+        APP_REF.with(|c| {
+            if let Some(app) = c.get().filter(|app| !app.selecting.load(Ordering::Acquire)) {
+                set_selection(app, Some(Instant::now() + Duration::from_millis(750)));
+            }
+        });
+        on_shot(ctx);
+    }
+
     /// The words on screen hidden for a screenshot, from the key tap's
     /// thread: waits for the main thread to do it, as the tap did when it
     /// ran there, so the picture is taken without them.
-    fn screenshot_on_main() {
+    fn screenshot_on_main(interactive: bool) {
         unsafe extern "C" {
             static _dispatch_main_q: u8;
             fn dispatch_sync_f(queue: *const u8, context: *mut std::ffi::c_void, work: extern "C" fn(*mut std::ffi::c_void));
         }
-        unsafe { dispatch_sync_f(&_dispatch_main_q as *const u8, std::ptr::null_mut(), on_shot) };
+        unsafe { dispatch_sync_f(&_dispatch_main_q as *const u8, std::ptr::null_mut(), if interactive { on_picker } else { on_shot }) };
     }
 
     fn wake_main() {
@@ -488,6 +554,14 @@ mod app {
             return;
         };
         let bundle = a.bundleIdentifier().map(|s| s.to_string()).unwrap_or_default();
+        if app.selecting.load(Ordering::Acquire) {
+            if bundle == "uk.ccez.shot" {
+                return;
+            }
+            if app.ax_signal.0.lock().unwrap().front_pid != Some(a.processIdentifier()) {
+                set_selection(app, None);
+            }
+        }
         app.chat_front.store(crate::chatswap::APPS.contains(&bundle.as_str()), Ordering::Relaxed);
         let pid = a.processIdentifier();
         // Turned on in one app by ⌘⌘: another in front turns it off.
@@ -532,6 +606,9 @@ mod app {
                 loop {
                     let (wake_pid, edit) = {
                         let mut g = lock.lock().unwrap();
+                        while g.shot_until.is_some() {
+                            g = cvar.wait(g).unwrap();
+                        }
                         g.dirty = false;
                         (g.front_pid, g.edit.take())
                     };
@@ -1071,6 +1148,7 @@ mod app {
             chat_swap_on,
             ask_in_flight,
             ax_signal,
+            selecting: Arc::default(),
             preview_element: Cell::new(0),
             ui_timer: Cell::new(None),
         }));
@@ -1115,14 +1193,15 @@ mod app {
         };
         let started = crate::chatswap::start(
             app.view.card_open.clone(),
+            app.selecting.clone(),
             {
                 let swapper = app.langs.first().map(|to| crate::chatswap::Swapper::start(to.clone(), app.swapped.clone(), log, wake.clone(), eligible.clone()));
                 move || eligible().is_some_and(|pid| swapper.as_ref().is_some_and(|s| s.press(pid)))
             },
             // A screenshot key: the words on screen get out of the picture,
             // on the main thread, before the key goes on to macOS.
-            || {
-                screenshot_on_main();
+            |interactive| {
+                screenshot_on_main(interactive);
                 wake_main();
             },
             move |gesture| {
@@ -1139,7 +1218,7 @@ mod app {
         {
             let acc = Cell::new(0.0f64);
             let on = crate::chatswap::scroll_tap(
-                move || app.view.is_shown() && app.view.interactive(),
+                move || !app.selecting.load(Ordering::Acquire) && app.view.is_shown() && app.view.interactive(),
                 move |d: f64, precise: bool| {
                     let Some(mtm) = MainThreadMarker::new() else { return };
                     acc.set(acc.get() + d / if precise { 12.0 } else { 1.0 });
@@ -1544,6 +1623,15 @@ mod app {
         }
         let (field, replaced) = {
             let mut g = app.ax_signal.0.lock().unwrap();
+            if g.shot_until.is_some() {
+                let enabled = app.awake.load(Ordering::Relaxed) && !app.front_quiet.load(Ordering::Relaxed) && listening(app);
+                if g.hold_frame(Instant::now(), enabled) {
+                    // Keep the exact frame, even if a definition arrives.
+                    return;
+                }
+                g.set_selection(None, &app.selecting);
+                app.ax_signal.1.notify_one();
+            }
             app.preview_element.set(g.element);
             (g.visible(), g.replaced.take().filter(|e| e.element == g.element && Some(e.pid) == g.front_pid))
         };
@@ -1561,7 +1649,7 @@ mod app {
         // including a different word, also dismisses the old card.
         let down_mask = NSEventMask::LeftMouseDown | NSEventMask::RightMouseDown | NSEventMask::OtherMouseDown;
         let local = RcBlock::new(move |event: NonNull<NSEvent>| {
-            if app.view.clicked_outside_card(unsafe { event.as_ref() }.windowNumber()) {
+            if !app.selecting.load(Ordering::Acquire) && app.view.clicked_outside_card(unsafe { event.as_ref() }.windowNumber()) {
                 close_card(app);
             }
             event.as_ptr()
@@ -1571,6 +1659,9 @@ mod app {
 
         // Read focus on both sides of the click. Editors can commit on mouse-up.
         let clicks = RcBlock::new(move |event: NonNull<NSEvent>| {
+            if app.selecting.load(Ordering::Acquire) {
+                return;
+            }
             let Some(mtm) = MainThreadMarker::new() else { return };
             let event = unsafe { event.as_ref() };
             let down = matches!(event.r#type(), NSEventType::LeftMouseDown | NSEventType::RightMouseDown | NSEventType::OtherMouseDown);
@@ -1645,6 +1736,9 @@ mod app {
             unsafe { NSWorkspaceDidTerminateApplicationNotification },
             Box::new(move |mtm, n| {
                 let Some(b) = bundle_of(n) else { return };
+                if b == "uk.ccez.shot" {
+                    finish_selection(mtm, app);
+                }
                 if b == "com.apple.screencaptureui" {
                     crate::float::set_capturing_ui(false);
                     drain_and_tick(mtm, app);
@@ -1675,6 +1769,21 @@ mod app {
         );
 
         let dnc = NSDistributedNotificationCenter::defaultCenter();
+        // The Shot process runs all day. Only its selection owns input.
+        // Bound the hold in case a cancellation or termination is missed.
+        for (name, began) in [("uk.ccez.shot.selectionBegan", true), ("uk.ccez.shot.selectionEnded", false)] {
+            let n = NSString::from_str(name);
+            let block = RcBlock::new(move |_n: NonNull<NSNotification>| {
+                let Some(mtm) = MainThreadMarker::new() else { return };
+                if began {
+                    set_selection(app, Some(Instant::now() + Duration::from_secs(120)));
+                } else {
+                    finish_selection(mtm, app);
+                }
+            });
+            let tok = unsafe { dnc.addObserverForName_object_queue_usingBlock(Some(&n), None, None, &block) };
+            std::mem::forget((tok, block));
+        }
         for (name, woke) in [("com.apple.screenIsLocked", false), ("com.apple.screenIsUnlocked", true)] {
             let n = NSString::from_str(name);
             let block = RcBlock::new(move |_n: NonNull<NSNotification>| {
