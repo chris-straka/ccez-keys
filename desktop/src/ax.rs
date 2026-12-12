@@ -362,6 +362,45 @@ fn is_bullet_masked(s: &str) -> bool {
     !s.is_empty() && s.chars().all(|c| matches!(c, '•' | '●' | '∙' | '*'))
 }
 
+/// A padded chat composer can grow upwards while its text field stays put.
+/// Look only at the bounds of controls above the field, never file contents.
+fn expanded_composer(field: Rect, parent: Rect) -> bool {
+    let inset = field.x - parent.x;
+    let bottom = parent.y + parent.h - field.y - field.h;
+    (0.0..=40.0).contains(&inset)
+        && (0.0..=40.0).contains(&(parent.w - field.w - inset))
+        && (0.0..=100.0).contains(&bottom)
+        && field.y - parent.y >= 56.0
+}
+
+fn attachment_bounds(field: Rect, parent: Rect, items: impl Iterator<Item = Rect>) -> Rect {
+    // The rightmost thumbnail or remove button marks the occupied edge.
+    // With no reliable bounds, keep the whole row clear.
+    let right = items
+        .filter(|r| r.y >= parent.y - 2.0 && r.y + r.h <= field.y + 2.0 && r.w >= 12.0 && r.h >= 12.0)
+        .map(|r| r.x + r.w)
+        .filter(|x| *x >= field.x + 36.0 && *x <= parent.x + parent.w + 2.0)
+        .reduce(f64::max)
+        .unwrap_or(parent.x + parent.w);
+    Rect { x: parent.x, y: parent.y, w: right - parent.x, h: field.y - parent.y }
+}
+
+fn attachments(el: Ref, field: Rect) -> Option<Rect> {
+    let parent = attr(el, "AXParent")?;
+    let bounds = frame_of(parent.0).filter(|p| expanded_composer(field, *p))?;
+    let mut items = Vec::new();
+    for child in children(parent.0).iter().take(24) {
+        let Some(r) = frame_of(child.0).filter(|r| r.y < field.y) else { continue };
+        // Some editors report the row as a single full-width group.
+        if r.w >= field.w - 4.0 {
+            items.extend(children(child.0).iter().take(24).filter_map(|item| frame_of(item.0)));
+        } else {
+            items.push(r);
+        }
+    }
+    Some(attachment_bounds(field, bounds, items.into_iter()))
+}
+
 /// Stateful reader for the focused text field: caches label attributes per
 /// AXUIElement across polls and reads only a window around the cursor when the
 /// app supports `AXStringForRange`.
@@ -373,11 +412,30 @@ pub struct FocusReader {
     skip_empty_geometry: bool,
     last_el: Option<Owned>,
     last_secret_label: bool,
+    // Avoid walking the same composer on each rapid recheck after a key.
+    last_layout: Option<(u64, Rect, std::time::Instant, Option<Rect>)>,
 }
 
 impl FocusReader {
     pub fn for_preview() -> Self {
         Self { skip_empty_geometry: true, ..Default::default() }
+    }
+
+    pub fn read_preview(&mut self, chat: bool) -> Option<Field> {
+        let mut field = self.read()?;
+        if chat && !field.secure && let (Some(el), Some(frame)) = (&self.last_el, field.frame) {
+            field.attachments = match self.last_layout {
+                Some((id, f, at, files)) if id == self.element_id && f == frame && at.elapsed().as_millis() < 250 => files,
+                _ => {
+                    let files = attachments(el.0, frame);
+                    self.last_layout = Some((self.element_id, frame, std::time::Instant::now(), files));
+                    files
+                }
+            };
+        } else {
+            self.last_layout = None;
+        }
+        Some(field)
     }
 
     pub fn read(&mut self) -> Option<Field> {
@@ -487,7 +545,7 @@ impl FocusReader {
         // text typed ends, laid out in the box (owner, 2026-11-11: the preview
         // sat at the box's left edge, far from the cursor).
         let caret = caret.or_else(|| frame.map(|f| crate::model::estimate_caret(f, &before, text_width, 20.0, 2.0)));
-        Some(Field { secure: false, before, caret, frame, selected })
+        Some(Field { secure: false, before, caret, frame, selected, attachments: None })
     }
 }
 
@@ -560,7 +618,7 @@ pub struct SwapTarget {
     value: String,
     selection: (usize, usize),
     start: usize,
-    pub text: String,
+    text: String,
     chat: bool,
 }
 
@@ -628,6 +686,13 @@ impl SwapTarget {
         let value = attr(el.0, "AXValue").and_then(|r| string(&r))?;
         let (start, text) = swap_span(&value, selection, chat)?;
         same_focus(el.0, pid).then_some(Self { el, pid, value, selection, start, text, chat })
+    }
+
+    pub fn translation_input(&self) -> std::borrow::Cow<'_, str> {
+        match crate::apple::typed_statement(&self.text, self.selection.1 != 0) {
+            Some(statement) => statement.into(),
+            None => self.text.as_str().into(),
+        }
     }
 
     pub fn replace(&self, out: &str) -> bool {
@@ -716,6 +781,21 @@ fn replace_in(el: Ref, start: usize, len: usize, text: &str, valid: impl Fn() ->
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn distinguish_attachments_from_normal_padding_and_toolbars() {
+        let f = Rect { x: 665., y: 940., w: 997., h: 57. };
+        let composer = Rect { x: 648., y: 738., w: 1031., h: 320. };
+        assert!(expanded_composer(f, composer));
+        assert!(!expanded_composer(f, Rect { y: 920., h: 138., ..composer }));
+        assert!(!expanded_composer(f, Rect { x: 0., w: 1920., ..composer }));
+        let item = Rect { x: 665., y: 756., w: 170., h: 170. };
+        let second = Rect { x: 842., ..item };
+        let toolbar = Rect { x: 1628., y: 1007., w: 40., h: 40. };
+        let row = attachment_bounds(f, composer, [item, f, second, toolbar].into_iter());
+        assert_eq!(row.x + row.w, 1012.);
+        assert_eq!(attachment_bounds(f, composer, [f, toolbar].into_iter()).w, composer.w);
+    }
 
     #[test]
     fn shortcut_targets_a_selection_then_a_draft_or_one_paragraph() {

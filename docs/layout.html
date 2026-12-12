@@ -194,6 +194,10 @@ svg.i { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-widt
 .mac-draft { max-width: 980px; margin: auto; padding: 16px; background: #303030; border-radius: 26px; }
 .mac-draft div { margin-top: 18px; display: flex; justify-content: space-between; }
 .mac-draft b { background: white; color: black; border-radius: 50%; width: 28px; text-align: center; line-height: 28px; }
+#mac-attachments { margin-top: 24px; scroll-margin-top: 24px; }
+.mac-draft .mac-files { margin: 0 0 10px; align-items: end; justify-content: start; gap: 8px; }
+.mac-files .mac-line { margin: 0; }
+.mac-files .mac-thumb { width: 120px; aspect-ratio: 1; border-radius: 14px; background: linear-gradient(145deg, transparent 50%, #45615e 50%), linear-gradient(40deg, #688987 46%, #b6cbd9 46%); }
 #mac-menu { margin: 32px auto; scroll-margin: 20px }
 .keys-menu { font: 14px/1.4 -apple-system, system-ui, sans-serif; width: min(100%, 304px); margin: auto; color: #f2f2f2 }
 .keys-menu .bar { text-align: right; background: #080808; padding: 6px 24px }
@@ -564,6 +568,20 @@ svg.i { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-widt
       <div class="mac-sample"><div class="mac-line" lang="fr"><span>Si le temps reste aussi beau demain, on pourrait prendre le premier train pour la côte et se promener sur la plage avant de rentrer dîner.</span></div></div>
       <div class="mac-draft" lang="de">Wenn das Wetter morgen so schön bleibt, könnten wir den ersten Zug an die Küste nehmen und vor dem Abendessen am Strand spazieren gehen.
         <div aria-hidden="true">＋ <b>↑</b></div>
+      </div>
+      <div id="mac-attachments">
+        <div class="mac-sample"><div class="mac-line" lang="fr"><span>Je teste.</span></div></div>
+        <div class="mac-draft" lang="de">Ich teste.
+          <div aria-hidden="true">＋ <b>↑</b></div>
+        </div>
+        <div class="mac-draft" lang="de" style="margin-top:24px">
+          <div class="mac-files">
+            <span class="mac-thumb" role="img" aria-label="Foto"></span>
+            <div class="mac-line" lang="fr"><span>Je teste.</span></div>
+          </div>
+          Ich teste.
+          <div aria-hidden="true">＋ <b>↑</b></div>
+        </div>
       </div>
       <div class="mac-sample mac-word" id="mac-word">
         <div class="mac-card" id="demo-card">

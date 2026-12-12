@@ -31,6 +31,9 @@ pub struct Field {
     pub frame: Option<Rect>,
     /// Text selected in it (empty: just a cursor).
     pub selected: String,
+    /// Occupied area above a Mac chat editor, separate from its click target.
+    #[cfg(target_os = "macos")]
+    pub attachments: Option<Rect>,
 }
 
 /// A word on the preview (or a space or mark between words).

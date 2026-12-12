@@ -12,6 +12,22 @@ const MAX_W: f64 = 880.0;
 const PAD_X: f64 = 12.0;
 const PAD_Y: f64 = 7.0;
 
+#[derive(Clone, Copy, Default)]
+pub enum Editor {
+    #[default]
+    Standard,
+    Chat,
+    Attached(Rect),
+}
+
+impl Editor {
+    fn beside_files(self, field: Rect) -> Option<(f64, f64)> {
+        let Self::Attached(files) = self else { return None };
+        let x = files.x + files.w + 8.0;
+        Some((x, field.x + field.w - x))
+    }
+}
+
 thread_local! {
     /// What a click on a word or a card button does (set by the app).
     pub static CLICK: std::cell::RefCell<Option<Box<dyn Fn(isize)>>> = const { std::cell::RefCell::new(None) };
@@ -138,7 +154,7 @@ pub struct View {
     /// Shift-scroll starts each translation this many words in, capped at its last full view.
     offset: std::cell::Cell<usize>,
     layout: std::cell::Cell<(f64, usize)>,
-    chat: std::cell::Cell<bool>,
+    editor: std::cell::Cell<Editor>,
     flag_visible: std::cell::Cell<bool>,
     place: std::cell::Cell<Place>,
     toast: Retained<NSPanel>,
@@ -342,7 +358,7 @@ pub(crate) fn new_panel(mtm: MainThreadMarker) -> (Retained<NSPanel>, Retained<N
 ///
 /// Align the translation with the start of the editor, above it when possible.
 /// A document too tall to step around uses the line being edited instead.
-fn spot((w, h): (f64, f64), place: Place, primary_h: f64, vis: Rect, chat: bool) -> (f64, f64) {
+fn spot((w, h): (f64, f64), place: Place, primary_h: f64, vis: Rect, editor: Editor) -> (f64, f64) {
     const GAP: f64 = 6.0;
     let (floor, ceil) = (vis.y + 4.0, vis.y + vis.h - 4.0);
     let (left, right) = (vis.x + 4.0, vis.x + vis.w - 4.0);
@@ -362,10 +378,24 @@ fn spot((w, h): (f64, f64), place: Place, primary_h: f64, vis: Rect, chat: bool)
         let padded = if inset { [above + 20.0, below - 60.0] } else { [above, below] };
         padded.into_iter().chain([above, below]).find(|&y| fits(y))
     };
-    if let Some(f) = frame
-        && let Some(y) = around(f, chat)
-    {
-        return (clamp(f.x - PAD_X), y);
+    if let Some(f) = frame {
+        if let Editor::Attached(files) = editor {
+            // Sit just above the text beside the thumbnails. If they take up
+            // the row, step outside the composer instead of covering an image.
+            let y = primary_h - f.y + GAP;
+            if let Some((x, room)) = editor.beside_files(f)
+                && w <= room && x >= left && x + w <= right && fits(y)
+            {
+                return (x, y);
+            }
+            let composer = Rect { y: files.y, h: f.y + f.h - files.y + 60.0, ..f };
+            if let Some(y) = around(composer, false) {
+                return (clamp(f.x - PAD_X), y);
+            }
+        }
+        if let Some(y) = around(f, matches!(editor, Editor::Chat)) {
+            return (clamp(f.x - PAD_X), y);
+        }
     }
     if let Some(c) = caret.or(frame) {
         let x = frame.map_or(c.x, |f| f.x);
@@ -420,7 +450,7 @@ impl View {
             card_word: std::cell::Cell::new(-1),
             offset: Default::default(),
             layout: Default::default(),
-            chat: Default::default(),
+            editor: Default::default(),
             flag_visible: Default::default(),
             place: std::cell::Cell::new(Place::default()),
             toast,
@@ -659,30 +689,30 @@ impl View {
         self.offset.set(next);
         let rows = self.rows.borrow().clone();
         self.size.set(self.build(mtm, &rows));
-        self.show(mtm, &rows, self.place.get(), self.chat.get(), self.flag_visible.get());
+        self.show(mtm, &rows, self.place.get(), self.editor.get(), self.flag_visible.get());
     }
 
     /// The same panel provides immediate, non-interactive feedback while
     /// the editor wakes and the translator prepares its first result.
-    pub fn loading(&self, mtm: MainThreadMarker, place: Place, chat: bool) {
-        self.display(mtm, &[], place, chat, false);
+    pub fn loading(&self, mtm: MainThreadMarker, place: Place, editor: Editor) {
+        self.display(mtm, &[], place, editor, false);
     }
 
     pub fn interactive(&self) -> bool {
         !self.panel.ignoresMouseEvents()
     }
 
-    pub fn show(&self, mtm: MainThreadMarker, rows: &[Row], place: Place, chat: bool, show_flag: bool) {
+    pub fn show(&self, mtm: MainThreadMarker, rows: &[Row], place: Place, editor: Editor, show_flag: bool) {
         if rows.iter().all(pending) {
             return self.hide();
         }
-        self.display(mtm, rows, place, chat, show_flag);
+        self.display(mtm, rows, place, editor, show_flag);
     }
 
-    fn display(&self, mtm: MainThreadMarker, rows: &[Row], place: Place, chat: bool, show_flag: bool) {
+    fn display(&self, mtm: MainThreadMarker, rows: &[Row], place: Place, editor: Editor, show_flag: bool) {
         self.panel.setIgnoresMouseEvents(rows.is_empty());
         self.place.set(place);
-        self.chat.set(chat);
+        self.editor.set(editor);
         let screens = NSScreen::screens(mtm);
         let primary_h = screens.firstObject().map(|p| p.frame().size.height).unwrap_or(900.0);
         let anchor = place.frame.or(place.caret);
@@ -697,6 +727,9 @@ impl View {
         // Each language gets at most two lines. On short screens or with
         // many languages keep one line per language.
         let width = place.frame.map_or(560.0, |f| f.w.clamp(560.0, MAX_W)).min(vis.size.width - 8.0);
+        // Wrap long translations into the free part of a wide attachment row.
+        let room = place.frame.and_then(|f| editor.beside_files(f)).map(|(_, room)| room);
+        let width = room.filter(|&room| room >= 400.0).map_or(width, |room| width.min(room));
         let lines = if rows.len() as f64 * 2.0 * 40.0 <= vis.size.height / 2.0 { 2 } else { 1 };
         let resized = self.layout.replace((width, lines)) != (width, lines);
         let flag_changed = self.flag_visible.replace(show_flag) != show_flag;
@@ -709,7 +742,7 @@ impl View {
             *self.rows.borrow_mut() = rows.to_vec();
         }
         let (w, h) = self.size.get();
-        let (x, y) = spot((w, h), place, primary_h, Rect { x: vis.origin.x, y: vis.origin.y, w: vis.size.width, h: vis.size.height }, chat);
+        let (x, y) = spot((w, h), place, primary_h, Rect { x: vis.origin.x, y: vis.origin.y, w: vis.size.width, h: vis.size.height }, editor);
         self.panel.setFrame_display(rect(x, y, w, h), true);
         self.bg.setFrame(rect(0.0, 0.0, w, h));
         if self.card_open.get() {
@@ -870,9 +903,9 @@ mod tests {
     fn short_and_long_translations_start_at_the_same_place_across_apps() {
         let frame = Rect { x: 665., y: 940., w: 997., h: 57. };
         let place = Place { frame: Some(frame), caret: None };
-        for chat in [false, true] {
+        for editor in [Editor::Standard, Editor::Chat] {
             for size in [(250., 32.), (880., 54.)] {
-                let (x, y) = spot(size, place, H, VIS, chat);
+                let (x, y) = spot(size, place, H, VIS, editor);
                 assert_eq!(x + PAD_X, frame.x);
                 assert!(H - y < frame.y);
             }
@@ -929,16 +962,36 @@ mod tests {
     }
 
     #[test]
+    fn keep_the_preview_close_to_the_draft_and_clear_of_files() {
+        let frame = Rect { x: 665., y: 940., w: 997., h: 57. };
+        let place = Place { frame: Some(frame), caret: None };
+        let files = Rect { x: 648., y: 738., w: 187., h: 202. };
+        let editor = Editor::Attached(files);
+        for size in [(38., 32.), (330., 32.), (819., 54.)] {
+            let (x, y) = spot(size, place, H, VIS, editor);
+            assert_eq!(x, 843.);
+            assert_eq!(H - y, 934.);
+            assert!(x + size.0 <= frame.x + frame.w);
+        }
+        for width in [818., 1031.] {
+            let occupied = Editor::Attached(Rect { w: width, ..files });
+            let (x, y) = spot((330., 32.), place, H, VIS, occupied);
+            assert_eq!(x + PAD_X, frame.x);
+            assert_eq!(H - y, files.y - 6.);
+        }
+    }
+
+    #[test]
     fn a_short_chat_preview_is_above_the_whole_composer() {
         let frame = Rect { x: 665., y: 940., w: 997., h: 57. };
         let place = Place { frame: Some(frame), caret: None };
         for size in [(550., 32.), (880., 54.)] {
-            let (x, y) = spot(size, place, H, VIS, true);
+            let (x, y) = spot(size, place, H, VIS, Editor::Chat);
             assert_eq!(x + PAD_X, frame.x);
             assert_eq!(H - y, 914.);
         }
         let top = Rect { y: 40., ..frame };
-        let (_, y) = spot(SIZE, Place { frame: Some(top), caret: None }, H, VIS, true);
+        let (_, y) = spot(SIZE, Place { frame: Some(top), caret: None }, H, VIS, Editor::Chat);
         assert!(span(y).0 >= top.y + top.h + 60.);
     }
 
@@ -946,18 +999,18 @@ mod tests {
     fn a_message_box_at_the_foot_is_kept_clear() {
         // Claude's box, no cursor position given: over the box, not on it.
         let frame = Rect { x: 672.0, y: 979.0, w: 921.0, h: 53.0 };
-        let (x, y) = spot(SIZE, Place { caret: None, frame: Some(frame) }, H, VIS, false);
+        let (x, y) = spot(SIZE, Place { caret: None, frame: Some(frame) }, H, VIS, Editor::Standard);
         let (_, bottom) = span(y);
         assert!(bottom <= frame.y, "covers the box: {bottom} > {}", frame.y);
         // Aligned to the start, cursor or none.
         assert_eq!(x, frame.x - PAD_X);
         let caret = Rect { x: 900.0, y: 995.0, w: 1.0, h: 18.0 };
-        let (x, y) = spot(SIZE, Place { caret: Some(caret), frame: Some(frame) }, H, VIS, false);
+        let (x, y) = spot(SIZE, Place { caret: Some(caret), frame: Some(frame) }, H, VIS, Editor::Standard);
         assert!(span(y).1 <= frame.y);
         assert_eq!(x, frame.x - PAD_X);
         // A cursor guessed off the end of a wrapped line (Claude gives none): still left aligned.
         let guessed = Rect { x: 1580.0, y: 1000.0, w: 1.0, h: 18.0 };
-        assert_eq!(spot(SIZE, Place { caret: Some(guessed), frame: Some(frame) }, H, VIS, false).0, frame.x - PAD_X);
+        assert_eq!(spot(SIZE, Place { caret: Some(guessed), frame: Some(frame) }, H, VIS, Editor::Standard).0, frame.x - PAD_X);
     }
 
     /// The panel, in Accessibility's coordinates, overlaps `r`.
@@ -972,16 +1025,16 @@ mod tests {
         // lines, the cursor at the end near its foot. It went on the last lines.
         let frame = Rect { x: 672.0, y: 700.0, w: 921.0, h: 330.0 };
         let caret = Rect { x: 900.0, y: 1000.0, w: 1.0, h: 18.0 };
-        let at = spot(SIZE, Place { caret: Some(caret), frame: Some(frame) }, H, VIS, false);
+        let at = spot(SIZE, Place { caret: Some(caret), frame: Some(frame) }, H, VIS, Editor::Standard);
         assert!(!covers(at, frame), "covers the composer: {at:?}");
         assert_eq!(at.0, frame.x - PAD_X);
         // A guessed cursor a few lines short of the real one (line heights differ): still clear.
         let guess = Rect { x: 900.0, y: 900.0, w: 2.0, h: 20.0 };
-        assert!(!covers(spot(SIZE, Place { caret: Some(guess), frame: Some(frame) }, H, VIS, false), frame));
+        assert!(!covers(spot(SIZE, Place { caret: Some(guess), frame: Some(frame) }, H, VIS, Editor::Standard), frame));
         // Higher up the screen: under it.
         let frame = Rect { x: 672.0, y: 100.0, w: 921.0, h: 300.0 };
         let caret = Rect { x: 900.0, y: 370.0, w: 1.0, h: 18.0 };
-        let at = spot(SIZE, Place { caret: Some(caret), frame: Some(frame) }, H, VIS, false);
+        let at = spot(SIZE, Place { caret: Some(caret), frame: Some(frame) }, H, VIS, Editor::Standard);
         assert!(span(at.1).0 >= frame.y + frame.h);
         assert!(span(at.1).0 - (frame.y + frame.h) < 10.0, "not just under the field");
     }
@@ -990,7 +1043,7 @@ mod tests {
     fn a_bogus_cursor_falls_back_to_the_field() {
         let frame = Rect { x: 672.0, y: 700.0, w: 921.0, h: 200.0 };
         for caret in [None, Some(Rect::default()), Some(Rect { x: 0.0, y: 0.0, w: 0.0, h: 18.0 }), Some(Rect { x: 50.0, y: 40.0, w: 1.0, h: 18.0 })] {
-            let at = spot(SIZE, Place { caret, frame: Some(frame) }, H, VIS, false);
+            let at = spot(SIZE, Place { caret, frame: Some(frame) }, H, VIS, Editor::Standard);
             assert_eq!(at.0, frame.x - PAD_X, "{caret:?}");
             assert!(!covers(at, frame), "{caret:?}");
         }
@@ -1003,7 +1056,7 @@ mod tests {
                 let frame = Rect { x: 300.0, y: fy as f64, w: 700.0, h: fh };
                 let room = frame.y - 30.0 - 4.0 - 6.0 >= SIZE.1 || H - (frame.y + frame.h) - 4.0 - 6.0 >= SIZE.1;
                 let caret = Rect { x: 640.0, y: frame.y + fh - 20.0, w: 1.0, h: 18.0 };
-                let at = spot(SIZE, Place { caret: Some(caret), frame: Some(frame) }, H, VIS, false);
+                let at = spot(SIZE, Place { caret: Some(caret), frame: Some(frame) }, H, VIS, Editor::Standard);
                 let (top, bottom) = span(at.1);
                 assert!(top >= 30.0 && bottom <= H, "off screen: {frame:?}");
                 assert!(at.0 >= 0.0 && at.0 + SIZE.0 <= VIS.w);
@@ -1018,7 +1071,7 @@ mod tests {
     fn a_search_box_at_the_top_has_it_under() {
         let frame = Rect { x: 100.0, y: 60.0, w: 300.0, h: 28.0 };
         let caret = Rect { x: 150.0, y: 65.0, w: 1.0, h: 18.0 };
-        let (_, y) = spot(SIZE, Place { caret: Some(caret), frame: Some(frame) }, H, VIS, false);
+        let (_, y) = spot(SIZE, Place { caret: Some(caret), frame: Some(frame) }, H, VIS, Editor::Standard);
         assert!(span(y).0 >= frame.y + frame.h);
     }
 
@@ -1027,25 +1080,25 @@ mod tests {
         // TextEdit's page is far too big to step around: above the line typed on.
         let frame = Rect { x: 200.0, y: 80.0, w: 900.0, h: 2400.0 };
         let caret = Rect { x: 500.0, y: 300.0, w: 1.0, h: 16.0 };
-        let (x, y) = spot(SIZE, Place { caret: Some(caret), frame: Some(frame) }, H, VIS, false);
+        let (x, y) = spot(SIZE, Place { caret: Some(caret), frame: Some(frame) }, H, VIS, Editor::Standard);
         assert!(span(y).1 <= caret.y);
         assert_eq!(x, frame.x - PAD_X);
         // Near the foot of the screen: over the line instead.
         let caret = Rect { x: 500.0, y: 1000.0, w: 1.0, h: 16.0 };
-        let (_, y) = spot(SIZE, Place { caret: Some(caret), frame: Some(frame) }, H, VIS, false);
+        let (_, y) = spot(SIZE, Place { caret: Some(caret), frame: Some(frame) }, H, VIS, Editor::Standard);
         assert!(span(y).1 <= caret.y);
     }
 
     #[test]
     fn nothing_to_go_by_is_the_foot_of_the_screen() {
-        let (x, y) = spot(SIZE, Place::default(), H, VIS, false);
+        let (x, y) = spot(SIZE, Place::default(), H, VIS, Editor::Standard);
         assert_eq!((x, y), (760.0, 24.0));
     }
 
     #[test]
     fn never_off_the_right_edge() {
         let caret = Rect { x: 1900.0, y: 300.0, w: 1.0, h: 16.0 };
-        let (x, _) = spot(SIZE, Place { caret: Some(caret), frame: None }, H, VIS, false);
+        let (x, _) = spot(SIZE, Place { caret: Some(caret), frame: None }, H, VIS, Editor::Standard);
         assert!(x + SIZE.0 <= VIS.w);
     }
 }

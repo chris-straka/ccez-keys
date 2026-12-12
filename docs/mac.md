@@ -46,8 +46,18 @@ https://claude.ai/artifact/BMPuXSqMHX8s5msaQwv6NV
   when present. If it disappears, the command opens Keyboard Settings.
   To bring back Apple's menu, use Keyboard → Text Input → Edit → Show Input
   menu in menu bar. The system's input sources stay installed either way.
-- Apple's on-device translation (macOS 15+, Translation framework) through
-  a small Swift helper; the AI rewords after a pause, answers cached.
+- A small Swift helper calls Apple's on-device translator (macOS 15+).
+  The worker caches answers by language and the text sent to the helper.
+- For a typed status update consisting of just “testing”, “checking”,
+  “waiting”, “trying” or “thinking” followed by a single period or
+  exclamation point, the preview and ⌥⏎ supply the implied “I am” to the
+  translator. “Testing.” then gives “Je teste.” in French. The draft and
+  replacement range stay intact. Selections and questions stay literal.
+- In a chat composer that expands above the field, Accessibility bounds
+  place the preview beside the attachments, 6 pt above the text field.
+  If the row is full or its items have no usable bounds, prefer the space
+  above the composer. The ordinary 20 pt top inset still applies in chats
+  without attachments.
 
 ## Built so far
 

@@ -69,6 +69,7 @@ pub struct Preview {
     cycling: bool,
     flag_until: Option<Instant>,
     pub sentence: String,
+    implied_subject: bool,
     pub place: Place,
     /// What's shown, the sentence it translates, and whether every language is in.
     pub line: Vec<Row>,
@@ -94,6 +95,7 @@ impl Preview {
             cycling: false,
             flag_until: None,
             sentence: String::new(),
+            implied_subject: false,
             place: Place::default(),
             line: Vec::new(),
             line_for: String::new(),
@@ -246,7 +248,15 @@ impl Preview {
             }
             return out;
         }
-        if self.sentence != sentence {
+        // Only the translator sees the longer phrasing. Edits and replacement
+        // ranges still refer to exactly what was typed. Selecting that same
+        // text must invalidate an answer that inferred a speaker.
+        #[cfg(target_os = "macos")]
+        let statement = crate::apple::typed_statement(&sentence, !picked.is_empty());
+        #[cfg(not(target_os = "macos"))]
+        let statement: Option<String> = None;
+        if self.sentence != sentence || self.implied_subject != statement.is_some() {
+            self.implied_subject = statement.is_some();
             if !self.sentence.is_empty() {
                 self.immediate = false;
             }
@@ -285,7 +295,7 @@ impl Preview {
                 i.shown
             };
             self.asking = sentence.clone();
-            out.ask = Some(Ask { explicit: self.manual.is_some(), seq: self.seq, text: sentence, from: "en".into(), langs, max });
+            out.ask = Some(Ask { explicit: self.manual.is_some(), seq: self.seq, text: statement.unwrap_or(sentence), from: "en".into(), langs, max });
         }
         if let Some(shown) = answer.filter(|s| s.seq == self.seq) {
             self.line = render(&shown);
@@ -323,6 +333,37 @@ mod tests {
     fn answer(seq: u64, text: &str, pending: &[&str]) -> Shown {
         let tok = Tok { text: text.into(), reading: String::new(), word: true, key: text.into(), status: 0 };
         Shown { seq, lines: vec![Line { lang: "fr".into(), toks: vec![tok] }], pending: pending.iter().map(|p| p.to_string()).collect() }
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn implied_speaker_changes_only_the_translation_request() {
+        let mut r = Run::new();
+        r.p.activate(r.t0);
+        let ask = r.tick(0, "Testing.", None).ask.unwrap();
+        assert_eq!(ask.text, "I am testing.");
+        assert!(r.tick(10, "Testing.", Some(answer(ask.seq, "Je teste.", &[]))).show);
+        assert_eq!(r.p.sentence, "Testing.");
+        assert_eq!(r.p.line_for, "Testing.");
+        let select = |ms| Inputs {
+            now: r.t0 + Duration::from_millis(ms), off: false, held: false, shown: 1, langs: &r.langs,
+            field: Some(Field { selected: "Testing.".into(), ..Default::default() }),
+        };
+        assert!(!r.p.tick(select(20), None, &render).show);
+        let literal = r.p.tick(select(700), None, &render).ask.unwrap();
+        assert_eq!(literal.text, "Testing.");
+        assert!(!r.tick(710, "Testing.", Some(answer(literal.seq, "Tests.", &[]))).show);
+        assert_eq!(r.tick(830, "Testing.", None).ask.unwrap().text, ask.text);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn keep_questions_nouns_and_longer_sentences_literal() {
+        use crate::apple::typed_statement;
+        assert_eq!(typed_statement("testing!", false).as_deref(), Some("I am testing!"));
+        for text in ["Testing", "Testing?", "Testing...", "Testing the microphone.", "Meeting.", "Morning!", "En attendant.", "試験中。"] {
+            assert_eq!(typed_statement(text, false), None);
+        }
     }
 
     /// Ticks with `before` typed, `at` ms after the start.

@@ -65,7 +65,7 @@ mod app {
     use objc2_foundation::{NSDistributedNotificationCenter, NSNotification, NSNotificationName, NSString, NSTimer};
     use ccez_keys_core::text::{looks_secret, sentence_of};
 
-    use crate::view::View;
+    use crate::view::{Editor, View};
     use crate::worker::Worker;
     use crate::{ax, worker};
 
@@ -439,6 +439,7 @@ mod app {
     fn start_ax_thread(
         awake: Arc<AtomicBool>,
         front_quiet: Arc<AtomicBool>,
+        chat_front: Arc<AtomicBool>,
         paused: Arc<AtomicBool>,
         ask_in_flight: Arc<AtomicBool>,
         signal: Arc<(Mutex<AxWake>, Condvar)>,
@@ -477,7 +478,7 @@ mod app {
                         }
                         continue;
                     }
-                    let field = autoreleasepool(|_| reader.read());
+                    let field = autoreleasepool(|_| reader.read_preview(chat_front.load(Ordering::Relaxed)));
                     let opt = option_held();
                     let active = crate::idle::input_idle() < Duration::from_secs(2) || opt || ask_in_flight.load(Ordering::Relaxed);
                     let mut g = lock.lock().unwrap();
@@ -511,6 +512,11 @@ mod app {
         let answer = app.worker.out.lock().unwrap().take();
         let langs = app.langs.clone();
         let shown = app.prefs.borrow().shown;
+        let editor = if app.chat_front.load(Ordering::Relaxed) {
+            field.as_ref().and_then(|f| f.attachments).map_or(Editor::Chat, Editor::Attached)
+        } else {
+            Editor::Standard
+        };
         let inputs = crate::preview::Inputs { now: Instant::now(), off, field, held: option_held(), shown, langs: &langs };
         let was_translating = !app.preview.borrow().complete;
         let out = app.preview.borrow_mut().tick(inputs, answer, &|s| render(app, s));
@@ -563,11 +569,10 @@ mod app {
             |lang: &str, word: &str| screen_meaning(&app.engine, lang, word),
         );
         let p = app.preview.borrow();
-        let chat = app.chat_front.load(Ordering::Relaxed);
         if out.show {
-            app.view.show(mtm, &p.line, p.place, chat, out.show_flag);
+            app.view.show(mtm, &p.line, p.place, editor, out.show_flag);
         } else if loading {
-            app.view.loading(mtm, p.place, chat);
+            app.view.loading(mtm, p.place, editor);
         }
         app.ask_in_flight.store(!p.complete, Ordering::Relaxed);
     }
@@ -713,7 +718,7 @@ mod app {
                 toks: vec![crate::view::Tok { text: t.to_string(), reading: String::new(), word: true, key: t.to_string(), status: 0 }],
             })
             .collect();
-        view.show(mtm, &lines, ax::Place { caret: Some(ax::Rect { x: 300.0, y: 300.0, w: 2.0, h: 18.0 }), frame: None }, false, false);
+        view.show(mtm, &lines, ax::Place { caret: Some(ax::Rect { x: 300.0, y: 300.0, w: 2.0, h: 18.0 }), frame: None }, Editor::Standard, false);
         // Fades in, stays a moment, fades out, quits.
         let out = RcBlock::new(move |_t: NonNull<NSTimer>| view.hide());
         unsafe { NSTimer::scheduledTimerWithTimeInterval_repeats_block(1.5, false, &out) };
@@ -1029,6 +1034,7 @@ mod app {
         start_ax_thread(
             app.awake.clone(),
             app.front_quiet.clone(),
+            app.chat_front.clone(),
             app.ax_paused.clone(),
             app.ask_in_flight.clone(),
             app.ax_signal.clone(),

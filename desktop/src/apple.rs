@@ -6,6 +6,18 @@ use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 
 use crate::worker::{Translated, Translator};
 
+/// Supply the implied speaker for a few standalone status updates. Apple
+/// otherwise reads them as noun labels. Never infer a subject for a selection,
+/// an unfinished word, a question, or an arbitrary word ending in -ing.
+pub fn typed_statement(text: &str, selected: bool) -> Option<String> {
+    if selected {
+        return None;
+    }
+    let verb = text.strip_suffix(['.', '!'])?;
+    let action = ["testing", "checking", "waiting", "trying", "thinking"].into_iter().find(|v| verb.eq_ignore_ascii_case(v))?;
+    Some(format!("I am {action}{}", &text[verb.len()..]))
+}
+
 pub struct Helper {
     _child: Child,
     stdin: ChildStdin,
