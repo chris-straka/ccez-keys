@@ -87,7 +87,7 @@ impl Helper {
     }
 
     pub fn meaning(&mut self, word: &crate::meaning::Lookup, current: &dyn Fn() -> bool) -> Result<String, Error> {
-        let ask = json!({"meaning":{"lang":word.lang,"word":word.word,"sentence":word.sentence,"target":word.target}});
+        let ask = json!({"meaning":{"lang":word.lang,"word":word.word,"sentence":word.sentence,"target":word.target,"noun":word.noun}});
         self.request(ask, MEANING, Some(current))?["text"].as_str().map(str::to_owned).ok_or(Error::BadReply)
     }
 }
@@ -174,7 +174,7 @@ mod tests {
             read -r line; echo '{"id":5,"error":"arbitrary response body"}'
             read -r line; echo '{"id":6,"text":false}'
         "#);
-        let job = crate::meaning::Lookup { lang: "fr".into(), word: "gare".into(), sentence: "Où est la gare ?".into(), target: "ja".into() };
+        let job = crate::meaning::Lookup { lang: "fr".into(), word: "gare".into(), noun: Some("la gare".into()), sentence: "Où est la gare ?".into(), target: "ja".into() };
         for cause in [Error::Unavailable, Error::NoDefinition, Error::Unsupported, Error::Missing, Error::Temporary, Error::BadReply] {
             assert_eq!(helper.meaning(&job, &|| true), Err(cause));
         }

@@ -127,7 +127,7 @@ mod app {
     fn dictionary_stays_put_through_late_meanings_and_keyboard_switches() {
         let mut card = OpenCard {
             vocab_key: "vol".into(),
-            lookup: crate::meaning::Lookup { lang: "fr".into(), word: "vol".into(), sentence: "Le vol décolle.".into(), target: "de".into() },
+            lookup: crate::meaning::Lookup { lang: "fr".into(), word: "vol".into(), noun: Some("le vol".into()), sentence: "Le vol décolle.".into(), target: "de".into() },
             meaning: "…".into(),
             dictionary: "flight\ntheft".into(),
             show_dictionary: false,
@@ -722,7 +722,7 @@ mod app {
         assert!(put(&pb, "駅"));
         let mut card = OpenCard {
             vocab_key: "quelque".into(),
-            lookup: crate::meaning::Lookup { lang: "fr".into(), word: "quelques".into(), sentence: "Il reste quelques places.".into(), target: "de".into() },
+            lookup: crate::meaning::Lookup { lang: "fr".into(), word: "quelques".into(), noun: None, sentence: "Il reste quelques places.".into(), target: "de".into() },
             meaning: "…".into(),
             dictionary: "some".into(),
             show_dictionary: false,
@@ -1053,7 +1053,7 @@ mod app {
             engine: engine.clone(),
             card: RefCell::default(),
             keyboard_language: RefCell::new("en".into()),
-            meanings: crate::meaning::Meanings::new(&dirs(), wake.clone(), log),
+            meanings: crate::meaning::Meanings::new(&dirs(), engine.clone(), wake.clone(), log),
             langs,
             flags: flags(),
             summoned: Cell::new(false),
@@ -1216,9 +1216,6 @@ mod app {
                             app.view.copy_result(card.copy_word(&objc2_app_kit::NSPasteboard::generalPasteboard()));
                         }
                     }
-                    -1 => {
-                        close_card(app);
-                    }
                     -2 | -3 => {
                         let Some(OpenCard { vocab_key: key, lookup, .. }) = app.card.take() else {
                             return;
@@ -1281,7 +1278,8 @@ mod app {
                         crate::speak::say(&lang, &tok.text);
                         let sentence = rows[ri].toks.iter().map(|t| t.text.as_str()).collect();
                         let target = app.keyboard_language.borrow().clone();
-                        let lookup = crate::meaning::Lookup { lang, word: tok.text, sentence, target };
+                        let noun = card.as_ref().filter(|c| !c.article.is_empty() || c.pos == ["noun"]).map(|_| head.clone());
+                        let lookup = crate::meaning::Lookup { lang, word: tok.text, noun, sentence, target };
                         let dictionary = crate::view::card_gloss(&sub, &meaning).replace("; ", "\n");
                         let meaning = app.meanings.lookup(&lookup);
                         app.view.anchor_card(t);

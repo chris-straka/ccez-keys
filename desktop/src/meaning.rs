@@ -29,8 +29,47 @@ pub fn keyboard_language(code: &str) -> String {
 pub struct Lookup {
     pub lang: String,
     pub word: String,
+    /// The noun as it appears on the card, including any source article.
+    pub noun: Option<String>,
     pub sentence: String,
     pub target: String,
+}
+
+// A noun can change gender across languages. Check only a single translated
+// noun, leaving sentences, paraphrases and compound phrases intact. The
+// dictionary provides grammar here, never a replacement definition.
+type Article = dyn Fn(&str, &str) -> Option<(String, String)> + Send + Sync;
+
+impl Lookup {
+    fn with_article(&self, text: String, article: &Article) -> String {
+        let target = self.target.split('-').next().unwrap_or_default();
+        if self.noun.is_none() || self.lang.split('-').next() == Some(target) {
+            return text;
+        }
+        let articles = match target {
+            "en" => return text.strip_prefix("The ").map(|noun| format!("the {noun}")).unwrap_or(text),
+            "de" => "der die das den dem des ein eine einen einem einer eines",
+            "fr" => "le la les",
+            "es" => "el la los las",
+            "it" => "il la lo i gli le",
+            "pt" => "o a os as",
+            "nl" => "de het",
+            _ => return text,
+        };
+        let noun = match text.split_once(' ') {
+            Some((prefix, noun)) if articles.split_whitespace().any(|a| a.eq_ignore_ascii_case(prefix)) => noun,
+            Some(_) => return text,
+            None => &text,
+        };
+        if !noun.contains(char::is_whitespace)
+            && let Some((a, word)) = article(target, noun)
+            && articles.split_whitespace().any(|allowed| allowed == a)
+            && word.to_lowercase() == noun.to_lowercase()
+        {
+            return format!("{a} {word}");
+        }
+        text
+    }
 }
 
 type Definition = Result<String, Error>;
@@ -85,6 +124,7 @@ pub struct Meanings {
     worker: RefCell<Option<Worker>>,
     wake: Wake,
     log: Log,
+    article: Arc<Article>,
 }
 
 fn retire_cache(dir: &Path) -> std::io::Result<()> {
@@ -105,11 +145,15 @@ fn lock_slot(slot: &Mutex<Slot>) -> MutexGuard<'_, Slot> {
 }
 
 impl Meanings {
-    pub fn new(dir: &Path, wake: Wake, log: Log) -> Self {
+    pub fn new(dir: &Path, engine: Arc<ccez_keys_core::Engine>, wake: Wake, log: Log) -> Self {
         if retire_cache(dir).is_err() {
             log("warn", "could not remove the old word-card cache");
         }
-        Self { cache: RefCell::default(), slot: Arc::default(), worker: RefCell::default(), wake, log }
+        let article = Arc::new(move |lang: &str, noun: &str| {
+            let c = engine.word_card(lang.into(), noun.into(), String::new())?;
+            (!c.article.is_empty() && c.pos.iter().any(|p| p == "noun")).then_some((c.article, c.word))
+        });
+        Self { cache: RefCell::default(), slot: Arc::default(), worker: RefCell::default(), wake, log, article }
     }
 
     fn spawn(&self) -> std::io::Result<Worker> {
@@ -117,12 +161,13 @@ impl Meanings {
         let slot = self.slot.clone();
         let wake = self.wake.clone();
         let log = self.log;
+        let article = self.article.clone();
         let thread = std::thread::Builder::new().name("word-cards".into()).spawn(move || {
             let mut helper = crate::apple::Helper::default();
             let mut last_failure = None;
             while rx.recv().is_ok() {
                 let Some(job) = lock_slot(&slot).start() else { continue };
-                let result = helper.meaning(&job, &|| lock_slot(&slot).running);
+                let result = helper.meaning(&job, &|| lock_slot(&slot).running).map(|s| job.with_article(s, &*article));
                 // A failure category is safe to log. Neither the request nor
                 // the model's response belongs in diagnostics.
                 let failure = result.as_ref().err().cloned();
@@ -251,12 +296,41 @@ mod tests {
             worker: RefCell::new(Some(Worker { tx, thread })),
             wake: Arc::new(|| {}),
             log: |_, _| {},
+            article: Arc::new(|_, _| None),
         };
         (service, rx, hold)
     }
 
     fn gare(target: &str) -> Lookup {
-        Lookup { lang: "fr".into(), word: "gare".into(), sentence: "Où est la gare ?".into(), target: target.into() }
+        Lookup { lang: "fr".into(), word: "gare".into(), noun: Some("la gare".into()), sentence: "Où est la gare ?".into(), target: target.into() }
+    }
+
+    #[test]
+    fn target_article_follows_the_translated_noun_and_its_number() {
+        let mut job = gare("de-AT");
+        let article = |lang: &str, noun: &str| {
+            assert_eq!(lang, "de");
+            let a = match noun {
+                "Flug" | "Bahnhof" => "der",
+                "Bank" | "Kinder" => "die",
+                "Haus" => "das",
+                _ => return None,
+            };
+            Some((a.to_string(), noun.to_owned()))
+        };
+        for (text, expected) in [
+            ("Flug", "der Flug"), ("die Flug", "der Flug"), ("der Bank", "die Bank"), ("das Kinder", "die Kinder"),
+            ("die Haus", "das Haus"), ("der Bahnhof", "der Bahnhof"), ("ein neuer Bahnhof", "ein neuer Bahnhof"), ("Ort am Meer", "Ort am Meer"),
+        ] {
+            assert_eq!(job.with_article(text.into(), &article), expected);
+        }
+        job.target = "en".into();
+        assert_eq!(job.with_article("The flight".into(), &article), "the flight");
+        job.target = "fr-CA".into();
+        assert_eq!(job.with_article("bâtiment".into(), &article), "bâtiment");
+        job.target = "de".into();
+        job.noun = None;
+        assert_eq!(job.with_article("Flug".into(), &article), "Flug");
     }
 
     #[test]

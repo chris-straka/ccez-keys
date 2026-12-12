@@ -904,15 +904,17 @@ impl View {
 
     fn build_card(&self, mtm: MainThreadMarker, head: &str, sub: &str, meaning: &str, status: u8) {
         self.copy_until.set(None);
-        let actions = [
-            ("Learning", -2, status == 1, 80.0),
-            ("Known", -3, status == 2, 72.0),
-            ("Dictionary", DICTIONARY_TAG, false, 94.0),
-            ("Copy", COPY_TAG, false, 72.0),
-        ];
-        let w: f64 = actions.iter().map(|a| a.3).sum();
         const PAD: f64 = 14.0;
-        const FOOTER: f64 = 34.0;
+        const EDGE: f64 = 8.0;
+        const FOOTER: f64 = 28.0;
+        const TOP: f64 = 10.0;
+        const TITLE: f64 = 23.0;
+        const BODY_Y: f64 = EDGE + FOOTER + 11.0;
+        let groups = [
+            [("Learning", -2, status == 1, 70.0), ("Known", -3, status == 2, 60.0)],
+            [("Dictionary", DICTIONARY_TAG, false, 84.0), ("Copy", COPY_TAG, false, 58.0)],
+        ];
+        let w = groups.iter().flatten().map(|a| a.3).sum::<f64>() + 3.0 * EDGE;
         const BADGE_W: f64 = 24.0;
         const BADGE_H: f64 = 20.0;
         let Some(content) = self.card_bg.contentView() else { return };
@@ -943,17 +945,17 @@ impl View {
         let measure = |l: &NSTextField, w| l.sizeThatFits(NSSize::new(w, 200.0)).height.ceil();
         let text_h = small.as_ref().map_or(0.0, |l| measure(l, detail_w));
         let (row_h, gap) = match (&badge, &small) {
-            (Some(_), _) => (text_h.max(BADGE_H), 6.0),
+            (Some(_), _) => (text_h.max(BADGE_H), 5.0),
             (None, Some(_)) => (text_h, 2.0),
             (None, None) => (0.0, 0.0),
         };
         let mean = wrapped(meaning, 14.0, false, 5, width);
         let mh = measure(&mean, width).max(18.0);
-        let h = 12.0 + 23.0 + gap + row_h + 7.0 + mh + 12.0 + FOOTER;
+        let h = TOP + TITLE + gap + row_h + if row_h > 0.0 { 6.0 } else { 4.0 } + mh + BODY_Y;
         self.card_size.set((w, h));
         self.card_bg.setFrame(rect(0.0, 0.0, w, h));
-        let y = h - 12.0 - 23.0;
-        word.setFrame(rect(PAD, y, width - 24.0, 23.0));
+        let y = h - TOP - TITLE;
+        word.setFrame(rect(PAD, y, width, TITLE));
         content.addSubview(&word);
         let middle = y - gap - row_h / 2.0;
         if let Some(icon) = badge {
@@ -964,39 +966,42 @@ impl View {
             l.setFrame(rect(PAD + inset, middle - text_h / 2.0, detail_w, text_h));
             content.addSubview(&l);
         }
-        mean.setFrame(rect(PAD, FOOTER + 12.0, width, mh));
+        mean.setFrame(rect(PAD, BODY_Y, width, mh));
         content.addSubview(&mean);
         self.card_meaning.replace(Some(mean));
 
-        let rule = |frame| {
+        // Group vocabulary status separately from the two word actions.
+        let fill = |x, width, radius, color: &NSColor| {
             let b = NSBox::new(mtm);
             b.setBoxType(NSBoxType::Custom);
             b.setTitlePosition(NSTitlePosition::NoTitle);
             b.setBorderWidth(0.0);
-            b.setFillColor(&rgb(0.255, 0.255, 0.27));
-            b.setFrame(frame);
+            b.setCornerRadius(radius);
+            b.setFillColor(color);
+            b.setFrame(rect(x, EDGE, width, FOOTER));
             content.addSubview(&b);
         };
-        rule(rect(0.0, FOOTER, w, 1.0));
-        let button = |title: &str, tag, on, size, frame| {
-            let t = Tok { text: title.into(), reading: String::new(), word: false, key: String::new(), status: if on { 1 } else { 0 } };
-            let b = word_button(mtm, &self.clicker, &t, size, tag);
-            b.setFrame(frame);
-            content.addSubview(&b);
-            b
-        };
-        let close = button("×", -1, false, 17.0, rect(w - 34.0, y, 24.0, 24.0));
-        close.setToolTip(Some(&NSString::from_str("Close (Esc)")));
-        let mut x = 0.0;
-        for (name, tag, on, col) in actions {
-            if x > 0.0 {
-                rule(rect(x, 0.0, 1.0, FOOTER));
+        let mut x = EDGE;
+        for pair in groups {
+            fill(x, pair[0].3 + pair[1].3, 6.0, &rgb(0.196, 0.196, 0.208));
+            let divider = x + pair[0].3;
+            for (name, tag, on, col) in pair {
+                if on {
+                    let tint = rgb(0.286, 0.196, 0.184);
+                    fill(x, col, 6.0, &tint);
+                    fill(divider - if x < divider { 6.0 } else { 0.0 }, 6.0, 0.0, &tint);
+                }
+                let t = Tok { text: name.into(), reading: String::new(), word: false, key: String::new(), status: u8::from(on) };
+                let b = word_button(mtm, &self.clicker, &t, 13.0, tag);
+                b.setFrame(rect(x, EDGE, col, FOOTER));
+                if tag == COPY_TAG {
+                    b.setToolTip(Some(&NSString::from_str("Copy word")));
+                }
+                content.addSubview(&b);
+                x += col;
             }
-            let b = button(name, tag, on, 13.0, rect(x, 0.0, col, FOOTER));
-            if tag == COPY_TAG {
-                b.setToolTip(Some(&NSString::from_str("Copy word")));
-            }
-            x += col;
+            fill(divider, 0.5, 0.0, &rgb(0.28, 0.28, 0.29));
+            x += EDGE;
         }
     }
 

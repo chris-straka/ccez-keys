@@ -69,7 +69,7 @@ https://claude.ai/artifact/BMPuXSqMHX8s5msaQwv6NV
 - Keyboard abbreviations such as “cmd” carried over from the source are
   dimmed and left out of vocabulary study. They stay in the translation.
 - Word cards open above the clicked word when space permits. The definition
-  appears in place above Learning, Known, Dictionary and Copy. Clicking outside
+  appears above two pairs of buttons, Learning and Known, Dictionary and Copy. Clicking outside
   the card or pressing Escape closes it immediately. Escape goes through to
   the editor when no card is open. Clicking another word opens its card.
   One blue figure marks singular and two mint figures mark plural.
@@ -81,6 +81,11 @@ https://claude.ai/artifact/BMPuXSqMHX8s5msaQwv6NV
 - A click asks Apple’s on-device language model for one meaning in the
   context of the translated sentence. If the keyboard language matches the
   word, it asks for a short paraphrase. The card shows “…” while waiting.
+  For a noun, the model includes the target article where applicable.
+  The worker checks a single translated noun against local article data
+  in German, French, Spanish, Italian, Portuguese and Dutch. For example,
+  “le vol” in a sentence about a flight shows “der Flug” on a German
+  keyboard and “the flight” on a U.S. one. Copy still copies “vol”.
   Dictionary shows up to three entries from the local English dictionary
   even if the model is unavailable. Back restores the contextual meaning.
   Neither a model reply nor a keyboard change interrupts Dictionary.
