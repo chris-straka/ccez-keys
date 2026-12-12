@@ -167,7 +167,7 @@ typedef void (*Action)(const char *, const char *);
     NSString *selected = property(current, kTISPropertyInputSourceID);
     if (current) CFRelease(current);
     // Keep the familiar inputs in a stable order. Include any newly enabled layouts.
-    NSArray *order = @[@"拼", @"US", @"CA", @"あ", @"한"];
+    NSArray *order = @[@"US", @"CA", @"拼", @"あ", @"한"];
     NSArray *enabled = [sources() sortedArrayWithOptions:NSSortStable usingComparator:^NSComparisonResult(id a,id b) {
         NSUInteger i = [order indexOfObject:badgeText((__bridge TISInputSourceRef)a)];
         NSUInteger j = [order indexOfObject:badgeText((__bridge TISInputSourceRef)b)];
