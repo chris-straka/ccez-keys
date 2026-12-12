@@ -683,14 +683,6 @@ impl Floaters {
         Some((a.lang, a.word, a.known))
     }
 
-    /// The word `id` as it shows, without its article ("das Urteil" →
-    /// "Urteil"; "parvenir à" stays whole): what a click copies.
-    pub fn copy_text(&self, id: isize) -> Option<String> {
-        let ws = self.words.borrow();
-        let w = ws.iter().find(|w| w.id == id)?;
-        Some(without_article(&w.lang, &w.shown))
-    }
-
     /// The word `id`'s language and the word as it shows, article and all
     /// ("das Urteil"): what a left click says aloud.
     pub fn spoken(&self, id: isize) -> Option<(String, String)> {
@@ -1169,23 +1161,6 @@ fn ease(word: &NSButton, alpha: f64, fade_in: &[Retained<objc2_app_kit::NSView>]
     NSAnimationContext::runAnimationGroup(&change);
 }
 
-/// A word as shown without its article: "das Urteil" → "Urteil", "l'ardoise"
-/// → "ardoise"; "parvenir à" and a word that is itself an article ("la")
-/// stay whole.
-fn without_article(lang: &str, shown: &str) -> String {
-    let base = lang.split(['-', '_']).next().unwrap_or(lang);
-    let articles: &[&str] = match base {
-        "fr" => &["le ", "la ", "les ", "l'", "l’", "un ", "une "],
-        "de" => &["der ", "die ", "das "],
-        "es" => &["el ", "la ", "los ", "las ", "un ", "una "],
-        "it" => &["il ", "lo ", "la ", "i ", "gli ", "le ", "l'", "l’", "un ", "una ", "uno ", "un'"],
-        "pt" => &["o ", "a ", "os ", "as ", "um ", "uma "],
-        _ => &[],
-    };
-    let bare = articles.iter().find_map(|a| shown.strip_prefix(a)).filter(|r| !r.trim().is_empty());
-    bare.unwrap_or(shown).trim().to_string()
-}
-
 #[cfg(test)]
 #[test]
 fn a_word_with_text_scrolled_under_it_goes() {
@@ -1260,15 +1235,6 @@ fn readings_go_over_the_word_shown() {
     // Kana alone has nothing to show; pieces that spell another word: none.
     assert!(pieces(r(&[("こんにちは", "")]), "こんにちは").is_empty());
     assert!(pieces(r(&[("出馬", "しゅつば")]), "出馬する").is_empty());
-}
-
-#[test]
-fn a_click_copies_the_word_without_its_article() {
-    assert_eq!(without_article("de", "das Urteil"), "Urteil");
-    assert_eq!(without_article("fr", "une ardoise"), "ardoise");
-    assert_eq!(without_article("fr", "parvenir à"), "parvenir à");
-    assert_eq!(without_article("fr", "la"), "la");
-    assert_eq!(without_article("ja", "議席"), "議席");
 }
 
 type HanParts = Vec<(String, String, bool)>;

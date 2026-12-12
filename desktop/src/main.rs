@@ -584,7 +584,7 @@ mod app {
         if let Some(note) = app.swapped.lock().unwrap().take() {
             app.view.toast(mtm, &note);
         }
-        app.view.tick_toast();
+        app.view.tick_feedback(Instant::now());
         let most = if !app.awake.load(Ordering::Relaxed) { 0 } else { app.prefs.borrow().words_on_screen };
         let (while_video, while_typing) = {
             let p = app.prefs.borrow();
@@ -651,13 +651,13 @@ mod app {
     }
 
     /// Puts `text` on the clipboard, as plain text.
-    fn copy(text: &str) {
-        put(&objc2_app_kit::NSPasteboard::generalPasteboard(), text);
+    fn copy(text: &str) -> bool {
+        put(&objc2_app_kit::NSPasteboard::generalPasteboard(), text)
     }
 
-    fn put(pb: &objc2_app_kit::NSPasteboard, text: &str) {
+    fn put(pb: &objc2_app_kit::NSPasteboard, text: &str) -> bool {
         pb.clearContents();
-        pb.setString_forType(&objc2_foundation::NSString::from_str(text), unsafe { objc2_app_kit::NSPasteboardTypeString });
+        pb.setString_forType(&objc2_foundation::NSString::from_str(text), unsafe { objc2_app_kit::NSPasteboardTypeString })
     }
 
     #[cfg(test)]
@@ -666,7 +666,7 @@ mod app {
         // A pasteboard of its own: the owner's clipboard is left alone.
         let pb = objc2_app_kit::NSPasteboard::pasteboardWithUniqueName();
         for text in ["Je vais à la gare", "間に合わせられますか？", "我们要去车站"] {
-            put(&pb, text);
+            assert!(put(&pb, text));
             let got = pb.stringForType(unsafe { objc2_app_kit::NSPasteboardTypeString }).map(|s| s.to_string());
             assert_eq!(got.as_deref(), Some(text));
         }
@@ -1094,9 +1094,6 @@ mod app {
         crate::float::CLICK.with(|c| {
             *c.borrow_mut() = Some(Box::new(move |id: isize, kind: u8| {
                 let Some(mtm) = MainThreadMarker::new() else { return };
-                // Copied too, when "Copy a word when clicked" is on (owner,
-                // 2026-11-11), as a word in the preview is.
-                let shown = app.floaters.copy_text(id).unwrap_or_default();
                 let spoken = app.floaters.spoken(id);
                 let Some((answer, known)) = app.floaters.clicked(mtm, id, kind) else { return };
                 // A left click says it too (owner, 2026-11-12), in its
@@ -1107,9 +1104,6 @@ mod app {
                     && let Some((lang, text)) = spoken
                 {
                     crate::speak::say(&lang, &text);
-                }
-                if app.prefs.borrow().copy_click && !shown.is_empty() {
-                    copy(&shown);
                 }
                 // Every answer shows, in its colour, with Undo (owner, 2026-11-11).
                 app.view.toast_answer(mtm, &answer, crate::float::UNDO_FOR.as_secs_f64());
@@ -1146,9 +1140,10 @@ mod app {
                             app.view.toast(mtm, &format!("Undone: {word}"));
                         }
                     }
-                    -4 => {
-                        if let Some(card) = app.card.borrow().as_ref() {
-                            copy(&card.text);
+                    crate::view::COPY_TAG => {
+                        if app.view.card_open() && let Some(card) = app.card.borrow().as_ref() {
+                            // Copy the form that was clicked, even if the card shows an article or a lemma.
+                            app.view.copy_result(copy(&card.text));
                         }
                     }
                     -1 => {
@@ -1204,11 +1199,6 @@ mod app {
                             let sep = if lang.starts_with("zh") { " " } else { "" };
                             let reading = toks[a..=b].iter().map(|t| if t.reading.is_empty() { t.text.clone() } else { t.reading.clone() }).collect::<Vec<_>>().join(sep);
                             tok = crate::view::Tok { text: word, reading, ..tok };
-                        }
-                        // Copied at once, and said so before the card loads (owner, 2026-11-11).
-                        if app.prefs.borrow().copy_click {
-                            copy(&tok.text);
-                            app.view.toast(mtm, &format!("Copied “{}”", tok.text));
                         }
                         let card = app.engine.word_card(lang.clone(), tok.text.clone(), if tok.key != tok.text { tok.key.clone() } else { String::new() });
                         let (head, sub, meaning) = crate::cards::card_face(&app.engine, &lang, &tok, card.as_ref());
@@ -1304,7 +1294,6 @@ mod app {
             shown: p.shown,
             readings: p.readings,
             selection: p.selection,
-            copy_click: p.copy_click,
             speak: p.speak,
             words_on_screen: p.words_on_screen,
             words_comeback: comeback,
@@ -1348,11 +1337,6 @@ mod app {
                 p.selection = !p.selection;
                 p.save(&dirs());
                 app.preview.borrow_mut().redo();
-            }
-            "copy_click" => {
-                let mut p = app.prefs.borrow_mut();
-                p.copy_click = !p.copy_click;
-                p.save(&dirs());
             }
             "speak" => {
                 let mut p = app.prefs.borrow_mut();

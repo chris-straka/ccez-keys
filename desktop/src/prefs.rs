@@ -24,8 +24,6 @@ pub struct Prefs {
     pub login_set: bool,
     /// Selected text gets a preview too.
     pub selection: bool,
-    /// A word clicked on the preview is copied (with a toast).
-    pub copy_click: bool,
     /// A word clicked (on screen or in the preview) is said aloud.
     pub speak: bool,
     /// Learning words on screen at once, where no window is (0: none, the
@@ -56,7 +54,6 @@ impl Default for Prefs {
             shortcut: false,
             login_set: false,
             selection: true,
-            copy_click: true,
             speak: true,
             words_on_screen: 0,
             words_break: 0,
@@ -106,7 +103,6 @@ impl Prefs {
             shortcut: v["shortcut"].as_bool().unwrap_or(d.shortcut),
             login_set: v["login_set"].as_bool().unwrap_or(false),
             selection: v["selection"].as_bool().unwrap_or(d.selection),
-            copy_click: v["copy_click"].as_bool().unwrap_or(d.copy_click),
             speak: v["speak"].as_bool().unwrap_or(d.speak),
             words_on_screen: v["words_on_screen"].as_u64().map(|n| n as usize).unwrap_or(if v["idle_words"].as_bool() == Some(false) { 0 } else { d.words_on_screen }),
             words_break: v["words_break"].as_u64().unwrap_or(d.words_break),
@@ -119,7 +115,7 @@ impl Prefs {
     }
 
     pub fn save(&self, dir: &std::path::Path) {
-        let v = serde_json::json!({"shown": self.shown, "readings": self.readings, "off": self.off, "on": self.on, "paused": self.paused, "shortcut": self.shortcut, "login_set": self.login_set, "selection": self.selection, "copy_click": self.copy_click, "speak": self.speak, "words_on_screen": self.words_on_screen, "words_break": self.words_break, "words_langs": self.words_langs, "words_typing": self.words_typing, "words_video": self.words_video, "words_hide_shots": self.words_hide_shots, "chat_swap": self.chat_swap});
+        let v = serde_json::json!({"shown": self.shown, "readings": self.readings, "off": self.off, "on": self.on, "paused": self.paused, "shortcut": self.shortcut, "login_set": self.login_set, "selection": self.selection, "speak": self.speak, "words_on_screen": self.words_on_screen, "words_break": self.words_break, "words_langs": self.words_langs, "words_typing": self.words_typing, "words_video": self.words_video, "words_hide_shots": self.words_hide_shots, "chat_swap": self.chat_swap});
         let tmp = path(dir).with_extension("tmp");
         if std::fs::write(&tmp, v.to_string()).is_ok() {
             let _ = std::fs::rename(&tmp, path(dir));
@@ -130,6 +126,20 @@ impl Prefs {
 #[cfg(all(test, target_os = "macos"))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn retire_automatic_copy_without_changing_pronunciation() {
+        let dir = std::env::temp_dir().join(format!("keys-copy-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(path(&dir), r#"{"copy_click":true,"speak":false}"#).unwrap();
+        let p = Prefs::load(&dir);
+        assert!(!p.speak);
+        p.save(&dir);
+        let saved: serde_json::Value = serde_json::from_slice(&std::fs::read(path(&dir)).unwrap()).unwrap();
+        assert!(saved.get("copy_click").is_none());
+        assert_eq!(saved["speak"], false);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 
     #[test]
     fn new_and_legacy_preferences_start_automatically_and_remember_a_pause() {

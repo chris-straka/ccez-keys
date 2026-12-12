@@ -71,7 +71,6 @@ pub struct MenuState {
     pub shown: usize,
     pub readings: bool,
     pub selection: bool,
-    pub copy_click: bool,
     pub speak: bool,
     pub words_on_screen: usize,
     pub words_comeback: u64,
@@ -150,7 +149,6 @@ pub fn build_menu(s: &MenuState) -> Vec<Node> {
         Node::Submenu { title: "Languages shown".into(), items: shown_items },
         Node::Check { id: "readings".into(), title: "Readings over Japanese and Chinese".into(), checked: s.readings, arg: None },
         Node::Check { id: "selection".into(), title: "Preview selected text".into(), checked: s.selection, arg: None },
-        Node::Check { id: "copy_click".into(), title: "Copy a word when clicked".into(), checked: s.copy_click, arg: None },
         Node::Check { id: "speak".into(), title: "Say a word when clicked".into(), checked: s.speak, arg: None },
         Node::Check { id: "chat_swap".into(), title: "⌥⏎ Translate in place".into(), checked: s.chat_swap, arg: None },
         Node::Sep,
@@ -192,7 +190,6 @@ mod tests {
             shown: 6,
             readings: true,
             selection: true,
-            copy_click: true,
             speak: true,
             words_on_screen: 5,
             words_comeback: 2,
@@ -215,7 +212,8 @@ mod tests {
         let Some(Node::Submenu { items: settings, .. }) = items.iter().find(|n| matches!(n, Node::Submenu { title, .. } if title == "Translation settings")) else {
             panic!("missing Translation settings submenu");
         };
-        assert!(!settings.iter().any(|n| matches!(n, Node::Check { id, .. } if id == "off_in")));
+        assert!(!settings.iter().any(|n| matches!(n, Node::Check { id, .. } if id == "off_in" || id == "copy_click")));
+        assert!(settings.iter().any(|n| matches!(n, Node::Check { id, checked: true, .. } if id == "speak")));
         assert!(settings.iter().any(|n| matches!(n, Node::Action { id, title, .. } if id == "languages" && title == "Translation languages… (🇫🇷 missing)")));
         let Some(Node::Submenu { items: words, .. }) = items.iter().find(|n| matches!(n, Node::Submenu { title, .. } if title == "Words on screen")) else {
             panic!("missing Words on screen submenu");

@@ -52,6 +52,7 @@ objc2::define_class!(
 
 /// The toast's Undo button.
 pub const UNDO_TAG: isize = -9;
+pub const COPY_TAG: isize = -4;
 
 /// A word's click tag: row * WORDS + its index in the row.
 pub const WORDS: isize = 100_000;
@@ -243,6 +244,7 @@ pub struct View {
     card_meaning: std::cell::RefCell<Option<Retained<NSTextField>>>,
     card_size: std::cell::Cell<(f64, f64)>,
     card_word: std::cell::Cell<isize>,
+    copy_until: std::cell::Cell<Option<std::time::Instant>>,
     /// Shift-scroll starts each translation this many words in, capped at its last full view.
     offset: std::cell::Cell<usize>,
     layout: std::cell::Cell<(f64, usize)>,
@@ -540,6 +542,7 @@ impl View {
             card_meaning: Default::default(),
             card_size: std::cell::Cell::new((0.0, 0.0)),
             card_word: std::cell::Cell::new(-1),
+            copy_until: Default::default(),
             offset: Default::default(),
             layout: Default::default(),
             editor: Default::default(),
@@ -668,8 +671,7 @@ impl View {
         (w, h)
     }
 
-    /// A short note at the top of the screen (a word copied), gone after a
-    /// moment ([`View::tick_toast`] takes it down).
+    /// A short note at the top of the screen.
     pub fn toast(&self, mtm: MainThreadMarker, text: &str) {
         self.toast_for(mtm, text, None);
     }
@@ -751,9 +753,13 @@ impl View {
         }
     }
 
-    /// Takes a toast down once its moment is over (called every tick).
-    pub fn tick_toast(&self) {
-        if self.toast_until.get().is_some_and(|t| std::time::Instant::now() >= t) {
+    /// Use the existing UI tick, so a second click extends the confirmation.
+    pub fn tick_feedback(&self, now: std::time::Instant) {
+        if self.copy_until.get().is_some_and(|t| now >= t) {
+            self.copy_until.set(None);
+            self.copy_title("Copy");
+        }
+        if self.toast_until.get().is_some_and(|t| now >= t) {
             self.toast_until.set(None);
             self.toast_on.set(false);
             fade(&self.toast, false, self.toast_on.clone());
@@ -896,6 +902,7 @@ impl View {
     }
 
     fn build_card(&self, mtm: MainThreadMarker, head: &str, sub: &str, meaning: &str, status: u8) {
+        self.copy_until.set(None);
         const W: f64 = 282.0;
         const PAD: f64 = 14.0;
         const FOOTER: f64 = 34.0;
@@ -975,13 +982,29 @@ impl View {
         let close = button("×", -1, false, 17.0, rect(W - 34.0, y, 24.0, 24.0));
         close.setToolTip(Some(&NSString::from_str("Close (Esc)")));
         let col = W / 3.0;
-        for (index, (name, tag, on)) in [("Learning", -2, status == 1), ("Known", -3, status == 2), ("Copy", -4, false)].into_iter().enumerate() {
+        for (index, (name, tag, on)) in [("Learning", -2, status == 1), ("Known", -3, status == 2), ("Copy", COPY_TAG, false)].into_iter().enumerate() {
             let x = index as f64 * col;
             if index > 0 {
                 rule(rect(x, 0.0, 1.0, FOOTER));
             }
             button(name, tag, on, 13.0, rect(x, 0.0, col, FOOTER));
         }
+    }
+
+    fn copy_title(&self, title: &str) {
+        use objc2_foundation::{NSMutableCopying, NSRange};
+        if let Some(view) = self.card_bg.viewWithTag(COPY_TAG)
+            && let Some(button) = view.downcast_ref::<NSButton>()
+        {
+            let label = button.attributedTitle().mutableCopy();
+            label.replaceCharactersInRange_withString(NSRange::new(0, label.length()), &NSString::from_str(title));
+            button.setAttributedTitle(&label);
+        }
+    }
+
+    pub fn copy_result(&self, copied: bool) {
+        self.copy_title(if copied { "Copied" } else { "Unavailable" });
+        self.copy_until.set(Some(std::time::Instant::now() + std::time::Duration::from_millis(1200)));
     }
 
     /// Update just the text. A late answer cannot move the controls or reopen a card.
@@ -997,6 +1020,7 @@ impl View {
             self.card.orderOut(None);
         }
         self.card_meaning.take();
+        self.copy_until.set(None);
     }
 }
 

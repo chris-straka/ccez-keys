@@ -15,12 +15,15 @@ https://claude.ai/artifact/BMPuXSqMHX8s5msaQwv6NV
    Hold ⌘ and tap Shift to cycle forward. Hold ⌘ and Control and tap Shift
    to cycle backward. Both include languages where every word is familiar.
 4. Skip password fields and the apps excluded in the menu.
-5. Click a word for its meaning and the Learning and Known controls.
+5. Click a word to see its meaning without changing the clipboard. Choose
+   Copy on the card to copy the word as it appears in the translation.
+   The button briefly says “Copied” on success. Learning and Known only
+   change its vocabulary status.
 
 - Preview the sentence up to the cursor. A new sentence or line starts
   fresh. Show the beginning first and wrap to a second line when space
   allows. Only a clipped ending gets “…” (Shift-scroll to read on).
-  Copy and right-click replacement use the full translation.
+  Copying a sentence and right-click replacement use the full translation.
 - Never the AI (and no preview) for password fields or anything that looks
   like a password, API key or token (long mixed letter/digit runs, sk-…,
   ghp_…). Security, privacy and performance first.
@@ -230,7 +233,8 @@ character is built from under its meaning, a line per character with
 its parts named in a word or two, the radical underlined
 (data/han.tsv, about 2,000 common characters).
 
-A left click (Good) and a right click (Again) say the word aloud as shown,
+Grading a word leaves the clipboard alone. A left click (Good) and a
+right click (Again) say the word aloud as shown,
 article and all, in its language's voice (owner, 2026-11-12/13); middle
 clicks stay silent.
 

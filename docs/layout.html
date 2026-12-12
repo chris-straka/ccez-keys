@@ -557,7 +557,6 @@ svg.i { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-widt
         <div class="row"><small>❯</small>Languages shown</div>
         <div class="row on">Readings over Japanese and Chinese</div>
         <div class="row on">Preview selected text</div>
-        <div class="row on">Copy a word when clicked</div>
         <div class="row on">Say a word when clicked</div>
         <div class="row on">⌥⏎ Translate in place</div><hr>
         <div class="row">Translation languages…</div>
@@ -663,7 +662,11 @@ svg.i { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-widt
 // Local demo only. It never changes the reader's vocabulary.
 const sampleWord = document.querySelector('#demo-word');
 const sampleCard = document.querySelector('#demo-card');
+const copyWord = document.querySelector('#demo-copy');
+let copyReset;
 function showSample(open) {
+  clearTimeout(copyReset);
+  copyWord.textContent = 'Copy';
   sampleCard.hidden = !open;
   sampleWord.setAttribute('aria-expanded', String(open));
 }
@@ -681,11 +684,11 @@ states.forEach(button => button.onclick = () => {
   states.forEach(b => b.setAttribute('aria-pressed', String(b === button && !active)));
   showSample(false);
 });
-const copyWord = document.querySelector('#demo-copy');
 copyWord.onclick = async () => {
   try { await navigator.clipboard.writeText(sampleWord.textContent); copyWord.textContent = 'Copied'; }
   catch { copyWord.textContent = 'Unavailable'; }
-  setTimeout(() => { copyWord.textContent = 'Copy'; }, 1200);
+  clearTimeout(copyReset);
+  copyReset = setTimeout(() => { copyWord.textContent = 'Copy'; }, 1200);
 };
 
 function bottom(space, auto, abc) {
