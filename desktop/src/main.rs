@@ -107,6 +107,12 @@ mod app {
         langs: Vec<String>,
         flags: std::collections::HashMap<String, String>,
         paused: Cell<bool>,
+        /** ⌘⌘ turned the preview on (with "Only after ⌘⌘"), and in which app:
+         * it goes off on another ⌘⌘ or when another app comes in front. */
+        summoned: Cell<bool>,
+        summoned_in: RefCell<Option<String>>,
+        /** A ⌘⌘ from the key tap's thread, for the main thread. */
+        summon_flip: Arc<AtomicBool>,
         engine: std::sync::Arc<ccez_keys_core::Engine>,
         /** The word whose card is open: language, dictionary form, as shown. */
         card: RefCell<Option<(String, String, String)>>,
@@ -219,6 +225,34 @@ mod app {
         (unsafe { CGEventSourceFlagsState(0) } & (1 << 19)) != 0
     }
 
+    /// The typed field is read and previewed now: "Translate as I type" on,
+    /// and with "Only after ⌘⌘", turned on by ⌘⌘.
+    fn listening(app: &App) -> bool {
+        !app.paused.get() && (!app.prefs.borrow().shortcut || app.summoned.get())
+    }
+
+    /// The field reader told whether to read.
+    fn sync_listening(app: &App) {
+        app.ax_paused.store(!listening(app), Ordering::Relaxed);
+        let (lock, cvar) = &*app.ax_signal;
+        lock.lock().unwrap().dirty = true;
+        cvar.notify_all();
+    }
+
+    /// ⌘⌘: the preview on in the app in front, or off again.
+    fn toggle_summon(mtm: MainThreadMarker, app: &App) {
+        if app.paused.get() || !app.prefs.borrow().shortcut {
+            return;
+        }
+        let on = !app.summoned.get();
+        app.summoned.set(on);
+        *app.summoned_in.borrow_mut() = if on { frontmost() } else { None };
+        sync_listening(app);
+        sync_front_app(app);
+        app.view.toast(mtm, if on { "Translate on" } else { "Translate off" });
+        log("info", if on { "translate on (⌘⌘)" } else { "translate off (⌘⌘)" });
+    }
+
     /// Off in this app: quiet by default (and not turned back on), or turned off from the menu.
     fn quiet(app: &App, bundle: &str) -> bool {
         let p = app.prefs.borrow();
@@ -234,6 +268,13 @@ mod app {
         let bundle = a.bundleIdentifier().map(|s| s.to_string()).unwrap_or_default();
         app.chat_front.store(crate::chatswap::APPS.contains(&bundle.as_str()), Ordering::Relaxed);
         let pid = a.processIdentifier();
+        // Turned on in one app by ⌘⌘: another in front turns it off.
+        if app.summoned.get() && bundle != "uk.ccez.keys.mac" && bundle != "uk.ccez.clip" && app.summoned_in.borrow().as_deref() != Some(bundle.as_str()) {
+            app.summoned.set(false);
+            *app.summoned_in.borrow_mut() = None;
+            sync_listening(app);
+            log("info", "translate off (other app)");
+        }
         if bundle != "uk.ccez.keys.mac" && bundle != "uk.ccez.clip" && !bundle.is_empty() {
             let name = a.localizedName().map(|s| s.to_string()).unwrap_or_else(|| bundle.clone());
             *app.typing_in.borrow_mut() = Some((bundle.clone(), name));
@@ -243,7 +284,7 @@ mod app {
         let (lock, cvar) = &*app.ax_signal;
         {
             let mut g = lock.lock().unwrap();
-            if !q && pid > 0 && !app.paused.get() && !g.wake_pids.contains(&pid) {
+            if !q && pid > 0 && listening(app) && !g.wake_pids.contains(&pid) {
                 g.wake_pids.push(pid);
             }
             g.dirty = true;
@@ -312,7 +353,7 @@ mod app {
     }
 
     fn tick(mtm: MainThreadMarker, app: &App, mut field: Option<crate::model::Field>) {
-        let off = !app.awake.load(Ordering::Relaxed) || app.paused.get() || app.front_quiet.load(Ordering::Relaxed);
+        let off = !app.awake.load(Ordering::Relaxed) || !listening(app) || app.front_quiet.load(Ordering::Relaxed);
         if off {
             field = None;
         }
@@ -761,8 +802,9 @@ mod app {
         let front_quiet = Arc::new(AtomicBool::new(false));
         let ask_in_flight = Arc::new(AtomicBool::new(false));
         let prefs = crate::prefs::Prefs::load(&dirs());
-        // "Translate as I type" is kept across restarts and updates.
-        let ax_paused = Arc::new(AtomicBool::new(prefs.paused));
+        // "Translate as I type" is kept across restarts and updates; with
+        // "Only after ⌘⌘" nothing is read until ⌘⌘.
+        let ax_paused = Arc::new(AtomicBool::new(prefs.paused || prefs.shortcut));
         let chat_swap_on = Arc::new(AtomicBool::new(prefs.chat_swap));
         let ax_field: Arc<Mutex<Option<crate::model::Field>>> = Arc::default();
         let ax_signal: Arc<(Mutex<AxWake>, Condvar)> = Arc::default();
@@ -784,6 +826,9 @@ mod app {
             langs,
             flags: flags(),
             paused: Cell::new(prefs.paused),
+            summoned: Cell::new(false),
+            summoned_in: RefCell::default(),
+            summon_flip: Arc::default(),
             prefs: RefCell::new(prefs),
             typing_in: RefCell::default(),
             preview: RefCell::new(crate::preview::Preview::new(Instant::now())),
@@ -852,6 +897,13 @@ mod app {
             || {
                 screenshot_on_main();
                 wake_main();
+            },
+            {
+                let flip = app.summon_flip.clone();
+                move || {
+                    flip.store(true, Ordering::Release);
+                    wake_main();
+                }
             },
         );
         log("info", &format!("chat swap key {}", if started { "on" } else { "unavailable" }));
@@ -1072,6 +1124,7 @@ mod app {
         });
         crate::menu_ipc::MenuState {
             paused: app.paused.get(),
+            shortcut: p.shortcut,
             shown: p.shown,
             readings: p.readings,
             selection: p.selection,
@@ -1098,15 +1151,23 @@ mod app {
             "pause" => {
                 let next = !app.paused.get();
                 app.paused.set(next);
-                app.ax_paused.store(next, Ordering::Relaxed);
                 {
                     let mut p = app.prefs.borrow_mut();
                     p.paused = next;
                     p.save(&dirs());
                 }
-                let (lock, cvar) = &*app.ax_signal;
-                lock.lock().unwrap().dirty = true;
-                cvar.notify_all();
+                sync_listening(app);
+            }
+            "shortcut" => {
+                {
+                    let mut p = app.prefs.borrow_mut();
+                    p.shortcut = !p.shortcut;
+                    p.save(&dirs());
+                }
+                app.summoned.set(false);
+                *app.summoned_in.borrow_mut() = None;
+                sync_listening(app);
+                sync_front_app(app);
             }
             "readings" => {
                 let mut p = app.prefs.borrow_mut();
@@ -1377,6 +1438,10 @@ mod app {
     }
 
     fn drain_and_tick(mtm: MainThreadMarker, app: &'static App) {
+        // 0. A ⌘⌘ from the key tap.
+        if app.summon_flip.swap(false, Ordering::AcqRel) {
+            toggle_summon(mtm, app);
+        }
         // 1. IPC menu/action requests from ccez-clip.
         let jobs: Vec<crate::menu_ipc::Job> = std::mem::take(&mut *app.ipc_queue.lock().unwrap());
         for job in jobs {

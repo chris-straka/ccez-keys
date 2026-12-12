@@ -42,6 +42,62 @@ struct Tap {
     fire: Box<dyn Fn() + Send>,
     /// ⇧⌘3, 4, 5 or 6 pressed (a screenshot coming); the key goes on.
     shot: Box<dyn Fn() + Send>,
+    /// ⌘ tapped twice (owner, 2026-12-11: the preview only when asked for).
+    summon: Box<dyn Fn() + Send>,
+    taps: std::cell::RefCell<DoubleTap>,
+    start: std::time::Instant,
+}
+
+/// ⌘ pressed and let go alone, twice in a row: each press short, no key or
+/// other modifier with it, the second soon after the first.
+#[derive(Default)]
+pub struct DoubleTap {
+    down_at: Option<u64>,
+    clean: bool,
+    last_tap: Option<u64>,
+}
+
+impl DoubleTap {
+    const PRESS_MS: u64 = 300;
+    const GAP_MS: u64 = 450;
+
+    /// The modifiers changed (`flags` as they are now, at `now` ms): true on the second tap.
+    pub fn flags(&mut self, flags: u64, now: u64) -> bool {
+        const CMD: u64 = 0x0010_0000;
+        const MODS: u64 = 0x0002_0000 | 0x0004_0000 | 0x0008_0000 | CMD | 0x0080_0000; // shift, control, option, command, fn
+        let mods = flags & MODS;
+        if mods == CMD {
+            if self.down_at.is_none() {
+                self.down_at = Some(now);
+                self.clean = true;
+            }
+            return false;
+        }
+        if mods == 0 {
+            if let Some(d) = self.down_at.take() {
+                if self.clean && now.saturating_sub(d) < Self::PRESS_MS {
+                    if self.last_tap.is_some_and(|l| now.saturating_sub(l) < Self::GAP_MS) {
+                        self.last_tap = None;
+                        return true;
+                    }
+                    self.last_tap = Some(now);
+                } else {
+                    self.last_tap = None;
+                }
+            }
+            return false;
+        }
+        // Another modifier with it, or alone: not a ⌘ tap.
+        self.clean = false;
+        self.last_tap = None;
+        false
+    }
+
+    /// A key went down: whatever ⌘ was doing, it was a shortcut.
+    pub fn key(&mut self) {
+        self.clean = false;
+        self.last_tap = None;
+    }
 }
 
 /// ⇧⌘ with 3, 4, 5 or 6: macOS's screenshot keys.
@@ -57,6 +113,17 @@ extern "C" fn callback(_proxy: Ref, kind: u32, event: Ref, info: *mut c_void) ->
     if kind == 0xFFFF_FFFE || kind == 0xFFFF_FFFF {
         unsafe { CGEventTapEnable(tap.port, true) };
         return event;
+    }
+    // Modifiers changed (12): the double ⌘. The event always goes on.
+    if kind == 12 {
+        let now = tap.start.elapsed().as_millis() as u64;
+        if tap.taps.borrow_mut().flags(unsafe { CGEventGetFlags(event) }, now) {
+            (tap.summon)();
+        }
+        return event;
+    }
+    if kind == 10 {
+        tap.taps.borrow_mut().key();
     }
     if kind == 10 && is_screenshot_key(unsafe { CGEventGetIntegerValueField(event, 9) }, unsafe { CGEventGetFlags(event) }) {
         (tap.shot)();
@@ -119,14 +186,22 @@ pub fn scroll_tap(on: impl Fn() -> bool + 'static, step: impl Fn(f64, bool) + 's
 /// Starts watching for ⌥⏎ on a run loop of its own (every key-down passes
 /// through it: on the main one it waited on the app's Accessibility reads):
 /// `on` says whether it applies now (the app in front, the switch); `fire`
-/// does the swap; `shot` runs before a screenshot key goes on. All three run
-/// on the tap's thread.
-pub fn start(on: impl Fn() -> bool + Send + 'static, fire: impl Fn() + Send + 'static, shot: impl Fn() + Send + 'static) -> bool {
+/// does the swap; `shot` runs before a screenshot key goes on; `summon` on a
+/// double ⌘ (it sees modifier changes too). All run on the tap's thread.
+pub fn start(on: impl Fn() -> bool + Send + 'static, fire: impl Fn() + Send + 'static, shot: impl Fn() + Send + 'static, summon: impl Fn() + Send + 'static) -> bool {
     let (tx, rx) = std::sync::mpsc::channel();
     let spawned = std::thread::Builder::new().name("chat-swap tap".into()).spawn(move || {
-        let tap = Box::leak(Box::new(Tap { port: std::ptr::null(), on: Box::new(on), fire: Box::new(fire), shot: Box::new(shot) }));
-        // Session tap, at the head, able to drop events; key downs.
-        let port = unsafe { CGEventTapCreate(1, 0, 0, 1 << 10, callback, tap as *mut Tap as *mut c_void) };
+        let tap = Box::leak(Box::new(Tap {
+            port: std::ptr::null(),
+            on: Box::new(on),
+            fire: Box::new(fire),
+            shot: Box::new(shot),
+            summon: Box::new(summon),
+            taps: Default::default(),
+            start: std::time::Instant::now(),
+        }));
+        // Session tap, at the head, able to drop events; key downs and modifier changes.
+        let port = unsafe { CGEventTapCreate(1, 0, 0, (1 << 10) | (1 << 12), callback, tap as *mut Tap as *mut c_void) };
         let _ = tx.send(!port.is_null());
         if port.is_null() {
             return;
@@ -230,6 +305,59 @@ mod tests {
     fn screenshot_keys() {
         assert!(is_screenshot_key(21, 0x0012_0000));
         assert!(!is_screenshot_key(21, 0x0010_0000));
+    }
+
+    const CMD: u64 = 0x0010_0100;
+    const CMD_SHIFT: u64 = 0x0012_0100;
+
+    #[test]
+    fn double_command() {
+        let mut d = DoubleTap::default();
+        assert!(!d.flags(CMD, 0));
+        assert!(!d.flags(0, 80));
+        assert!(!d.flags(CMD, 200));
+        assert!(d.flags(0, 270), "two quick taps");
+        // A third tap starts over.
+        assert!(!d.flags(CMD, 350));
+        assert!(!d.flags(0, 400));
+    }
+
+    #[test]
+    fn not_double_command() {
+        // Too far apart.
+        let mut d = DoubleTap::default();
+        d.flags(CMD, 0);
+        d.flags(0, 80);
+        d.flags(CMD, 700);
+        assert!(!d.flags(0, 760));
+        // Held too long.
+        let mut d = DoubleTap::default();
+        d.flags(CMD, 0);
+        d.flags(0, 80);
+        d.flags(CMD, 150);
+        assert!(!d.flags(0, 600));
+        // ⌘C then ⌘: a shortcut, not a tap.
+        let mut d = DoubleTap::default();
+        d.flags(CMD, 0);
+        d.key();
+        d.flags(0, 90);
+        d.flags(CMD, 200);
+        assert!(!d.flags(0, 260));
+        // ⇧⌘ in between.
+        let mut d = DoubleTap::default();
+        d.flags(CMD, 0);
+        d.flags(0, 80);
+        d.flags(CMD, 150);
+        d.flags(CMD_SHIFT, 170);
+        d.flags(CMD, 190);
+        assert!(!d.flags(0, 230));
+        // A key typed between the taps.
+        let mut d = DoubleTap::default();
+        d.flags(CMD, 0);
+        d.flags(0, 80);
+        d.key();
+        d.flags(CMD, 200);
+        assert!(!d.flags(0, 260));
     }
 
     #[test]

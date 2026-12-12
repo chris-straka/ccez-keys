@@ -70,6 +70,7 @@ impl Node {
 
 pub struct MenuState {
     pub paused: bool,
+    pub shortcut: bool,
     pub shown: usize,
     pub readings: bool,
     pub selection: bool,
@@ -201,7 +202,10 @@ pub fn build_menu(s: &MenuState) -> Vec<Node> {
     // ccez-clip shows this between its history and its own Open at login,
     // updates and Quit, which then cover both apps (it drops `login` and
     // `quit` from here).
-    let mut items = vec![Node::Check { id: "pause".into(), title: "Translate as I type".into(), checked: !s.paused, arg: None }];
+    let mut items = vec![
+        Node::Check { id: "pause".into(), title: "Translate as I type".into(), checked: !s.paused, arg: None },
+        Node::Check { id: "shortcut".into(), title: "Only after ⌘⌘".into(), checked: s.shortcut, arg: None },
+    ];
     if let Some((bundle, name, is_quiet)) = &s.front
         && !bundle.is_empty()
         && bundle != "uk.ccez.clip"
@@ -293,6 +297,7 @@ mod tests {
     fn sample_state() -> MenuState {
         MenuState {
             paused: false,
+            shortcut: true,
             shown: 6,
             readings: true,
             selection: true,
@@ -330,6 +335,7 @@ mod tests {
         assert_eq!(json[0]["kind"], "check");
         assert_eq!(json[0]["title"], "Translate as I type");
         assert_eq!(json[0]["checked"], true);
+        assert_eq!((json[1]["id"].as_str(), json[1]["title"].as_str(), json[1]["checked"].as_bool()), (Some("shortcut"), Some("Only after ⌘⌘"), Some(true)));
         // Login and Quit last, for ccez-clip to fold into its own.
         let n = json.len();
         assert_eq!((json[n - 3]["id"].as_str(), json[n - 1]["id"].as_str()), (Some("login"), Some("quit")));

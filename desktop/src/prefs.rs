@@ -16,6 +16,9 @@ pub struct Prefs {
     /// selection, and the typed field isn't read. Words on screen and ⌥⏎ have
     /// their own switches.
     pub paused: bool,
+    /// "Only after ⌘⌘": nothing is read or shown until ⌘ is tapped twice,
+    /// then until ⌘⌘ again or another app in front (owner, 2026-12-11).
+    pub shortcut: bool,
     /// "Open at login" was set on the first start (on, as decided); after
     /// that it's the owner's, from the menu.
     pub login_set: bool,
@@ -50,6 +53,7 @@ impl Default for Prefs {
             off: vec![],
             on: vec![],
             paused: false,
+            shortcut: true,
             login_set: false,
             selection: true,
             copy_click: true,
@@ -85,6 +89,7 @@ impl Prefs {
             off: list("off"),
             on: list("on"),
             paused: v["paused"].as_bool().unwrap_or(false),
+            shortcut: v["shortcut"].as_bool().unwrap_or(d.shortcut),
             login_set: v["login_set"].as_bool().unwrap_or(false),
             selection: v["selection"].as_bool().unwrap_or(d.selection),
             copy_click: v["copy_click"].as_bool().unwrap_or(d.copy_click),
@@ -100,7 +105,7 @@ impl Prefs {
     }
 
     pub fn save(&self, dir: &std::path::Path) {
-        let v = serde_json::json!({"shown": self.shown, "readings": self.readings, "off": self.off, "on": self.on, "paused": self.paused, "login_set": self.login_set, "selection": self.selection, "copy_click": self.copy_click, "speak": self.speak, "words_on_screen": self.words_on_screen, "words_break": self.words_break, "words_langs": self.words_langs, "words_typing": self.words_typing, "words_video": self.words_video, "words_hide_shots": self.words_hide_shots, "chat_swap": self.chat_swap});
+        let v = serde_json::json!({"shown": self.shown, "readings": self.readings, "off": self.off, "on": self.on, "paused": self.paused, "shortcut": self.shortcut, "login_set": self.login_set, "selection": self.selection, "copy_click": self.copy_click, "speak": self.speak, "words_on_screen": self.words_on_screen, "words_break": self.words_break, "words_langs": self.words_langs, "words_typing": self.words_typing, "words_video": self.words_video, "words_hide_shots": self.words_hide_shots, "chat_swap": self.chat_swap});
         let tmp = path(dir).with_extension("tmp");
         if std::fs::write(&tmp, v.to_string()).is_ok() {
             let _ = std::fs::rename(&tmp, path(dir));

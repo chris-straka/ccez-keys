@@ -28,7 +28,7 @@ https://claude.ai/artifact/BMPuXSqMHX8s5msaQwv6NV
 - Reads the focused field off the main thread through Accessibility
   (`AXUIElement`: `AXStringForRange` near the cursor with `AXValue` fallback,
   selected range, bounds for the caret; label attributes cached per element),
-  never a key tap: polls at 150 ms while active (input within 2 s, ⌥ held, or
+  never from a key tap (the tap sees only ⌥⏎, the screenshot keys and ⌘⌘): polls at 150 ms while active (input within 2 s, ⌥ held, or
   translation in flight), drops to 1.5 s when idle, and stops while asleep,
   locked, paused or in quiet apps.
 - Shares `ccez-clip`'s menu bar feather: when `ccez-clip` runs, its menu is
@@ -91,6 +91,18 @@ want. Pause is not the right word for it." So:
   history ▸ after Translation settings, and one Open at login, Check for
   updates, both versions and one Quit for both apps (it drops `login` and
   `quit` from this menu). The menu reply carries `version`.
+
+## Only after ⌘⌘ (owner, 2026-12-11)
+
+"Maybe I only want it when I hit a shortcut": with "Only after ⌘⌘" (second
+in the menu, on by default) nothing is read or shown until ⌘ is tapped
+twice. It stays on in that app until ⌘⌘ again or another app comes in
+front; a toast says "Translate on" / "Translate off". A tap is ⌘ pressed
+and let go alone within 0.3 s, the second within 0.45 s of the first; a key
+or another modifier with it cancels (chatswap.rs `DoubleTap`). Siri's own
+double-⌘ was turned off on the owner's Mac the same day. Unticked, it previews while
+typing as before. The app lives in `~/Applications/Hidden.noindex/` on the owner's Mac,
+out of Spotlight.
 
 ## Words on screen and videos (2026-11-12)
 
