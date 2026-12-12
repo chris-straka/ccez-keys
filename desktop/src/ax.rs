@@ -43,20 +43,45 @@ unsafe extern "C" {
     fn IsSecureEventInputEnabled() -> bool;
 }
 
-/// Electron and Chrome apps (Claude, Slack, Discord, VS Code, Brave…) share
-/// their text fields only once an assistive app asks: this asks, once per
-/// app, with AXManualAccessibility, the switch Chromium keeps for that.
-/// Never AXEnhancedUserInterface: it treats us as a screen reader, and
-/// Chromium pages then redrew with after-images and flicker (ccez-keeps and
-/// ccez-llm, owner 2026-11-10). Turned back off where an older build set it.
-pub fn wake(pid: i32) {
-    let app = Owned(unsafe { AXUIElementCreateApplication(pid) });
-    let manual = s("AXManualAccessibility");
-    let enhanced = s("AXEnhancedUserInterface");
-    unsafe {
-        AXUIElementSetAttributeValue(app.0, Retained::as_ptr(&manual) as Ref, kCFBooleanTrue);
-        AXUIElementSetAttributeValue(app.0, Retained::as_ptr(&enhanced) as Ref, kCFBooleanFalse);
+/// Electron counts both switches together. Clearing AXEnhancedUserInterface
+/// after setting AXManualAccessibility cancels the request before it takes effect.
+/// ChatGPT's Chromium build lacks the manual switch. Keep the alternative
+/// scoped to that app and this session (it caused flicker in other apps).
+fn request_accessibility(bundle: &str, mut enable: impl FnMut(&str) -> i32) -> bool {
+    const UNSUPPORTED: i32 = -25205;
+    if enable("AXManualAccessibility") == UNSUPPORTED && bundle == "com.openai.codex" {
+        // Chromium can apply the request and still return not-implemented.
+        const NOT_IMPLEMENTED: i32 = -25208;
+        return matches!(enable("AXEnhancedUserInterface"), 0 | NOT_IMPLEMENTED);
     }
+    false
+}
+
+pub struct Enhanced {
+    app: Owned,
+}
+
+impl Drop for Enhanced {
+    fn drop(&mut self) {
+        let name = s("AXEnhancedUserInterface");
+        unsafe { AXUIElementSetAttributeValue(self.app.0, Retained::as_ptr(&name) as Ref, kCFBooleanFalse) };
+    }
+}
+
+pub fn wake(pid: i32) -> Option<Enhanced> {
+    let front = objc2_app_kit::NSWorkspace::sharedWorkspace().frontmostApplication()?;
+    if front.processIdentifier() != pid {
+        return None;
+    }
+    let app = Owned(unsafe { AXUIElementCreateApplication(pid) });
+    unsafe { AXUIElementSetMessagingTimeout(app.0, 0.5) };
+    // Asking for the role also wakes Chromium's basic accessibility tree.
+    let _ = attr(app.0, "AXRole");
+    let enhanced = request_accessibility(&front.bundleIdentifier()?.to_string(), |key| {
+        let name = s(key);
+        unsafe { AXUIElementSetAttributeValue(app.0, Retained::as_ptr(&name) as Ref, kCFBooleanTrue) }
+    });
+    if enhanced { Some(Enhanced { app }) } else { None }
 }
 
 #[link(name = "CoreFoundation", kind = "framework")]
@@ -465,10 +490,32 @@ fn focused_element(timeout: f32) -> Option<Owned> {
     attr(app.0, "AXFocusedUIElement")
 }
 
-/// For `--probe`: the focused element's role, subrole and frame, whatever it is.
+/// For `--probe`: the focused element's role, subrole and frame, whatever it is;
+/// with nothing focused, what the front app answers (its error codes, its window).
 pub fn describe() -> String {
     let Some(el) = focused_element(0.5) else {
-        return "nothing focused".into();
+        let trusted = trusted(false);
+        let Some(pid) = objc2_app_kit::NSWorkspace::sharedWorkspace().frontmostApplication().map(|a| a.processIdentifier()) else {
+            return format!("nothing focused; trusted={trusted}; no front app");
+        };
+        let app = Owned(unsafe { AXUIElementCreateApplication(pid) });
+        let code = |el: Ref, a: &str| {
+            let mut out: Ref = std::ptr::null();
+            let name = s(a);
+            let err = unsafe { AXUIElementCopyAttributeValue(el, Retained::as_ptr(&name) as Ref, &mut out) };
+            if !out.is_null() {
+                unsafe { CFRelease(out) };
+            }
+            err
+        };
+        let win = attr(app.0, "AXFocusedWindow");
+        let wrole = win.as_ref().and_then(|w| attr(w.0, "AXRole")).and_then(|r| string(&r)).unwrap_or_default();
+        return format!(
+            "nothing focused; trusted={trusted}; app focused={} window={} manual={} role={wrole}",
+            code(app.0, "AXFocusedUIElement"),
+            code(app.0, "AXFocusedWindow"),
+            code(app.0, "AXManualAccessibility"),
+        );
     };
     let get = |a: &str| attr(el.0, a).and_then(|r| string(&r)).unwrap_or_default();
     format!("role={} subrole={} frame={:?}", get("AXRole"), get("AXSubrole"), frame_of(el.0))
@@ -540,7 +587,29 @@ pub fn replace_range(start: usize, len: usize, text: &str) -> Put {
 mod tests {
     use super::*;
 
-    const WIN: Rect = Rect { x: 0.0, y: 0.0, w: 1600.0, h: 1000.0 };
+    #[test]
+    fn wake_requests_one_switch_and_limits_the_fallback_to_chatgpt() {
+        for (bundle, result, fallback) in [
+            ("com.anthropic.claudefordesktop", 0, false),
+            ("com.google.antigravity", 0, false),
+            ("com.openai.codex", 0, false),
+            ("com.openai.codex", -25205, true),
+            ("com.openai.codex", -25211, false),
+            ("other", -25205, false),
+        ] {
+            let mut keys = Vec::new();
+            let enhanced = request_accessibility(bundle, |key| {
+                keys.push(key.to_owned());
+                if key == "AXEnhancedUserInterface" { -25208 } else { result }
+            });
+            assert_eq!(enhanced, fallback);
+            assert_eq!(keys[0], "AXManualAccessibility");
+            assert_eq!(keys.len(), if fallback { 2 } else { 1 });
+            if fallback {
+                assert_eq!(keys[1], "AXEnhancedUserInterface");
+            }
+        }
+    }
 
     #[test]
     fn a_window_whose_text_was_not_seen_is_not_trusted() {

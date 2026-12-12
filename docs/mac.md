@@ -12,7 +12,7 @@ https://claude.ai/artifact/BMPuXSqMHX8s5msaQwv6NV
 2. As many languages as fit (the owner's order, skipping all-known ones).
 3. Shows while typing, fades ~3 s after; ⌥ held brings it back.
 4. Everywhere except password fields and a short list (Terminal, code
-   editors, Claude), editable from the menu bar icon.
+   editors, password managers), editable from the menu bar icon.
 5. Click a word: the same card as the phone (meaning here via the AI,
    Learning / Known, synced through ccez-words). Hover reads it aloud.
 - Long messages: only the sentence being typed, one line; a long one shows
@@ -103,6 +103,20 @@ or another modifier with it cancels (chatswap.rs `DoubleTap`). Siri's own
 double-⌘ was turned off on the owner's Mac the same day. Unticked, it previews while
 typing as before. The app lives in `~/Applications/Hidden.noindex/` on the owner's Mac,
 out of Spotlight.
+
+Click the message box in Claude, ChatGPT or Antigravity, tap ⌘ twice and
+type a sentence. The first preview can take a few seconds while the app
+exposes its text field. Right-click a translated line to replace the
+sentence. ⌘Z undoes it. In Claude and ChatGPT, ⌥⏎ translates the whole
+draft into the first learning language and leaves it unsent.
+
+The Mac asks for the focused field once per activation through
+`AXManualAccessibility`. Electron counts this and `AXEnhancedUserInterface`
+together, so clearing the second would cancel the first. Only the
+Chromium build of ChatGPT gets the second request when the first is
+unsupported. It is released when the preview switches off or the app
+changes. For diagnostics, `--probe` waits up to three seconds and reports
+field metadata or Accessibility error codes in `mac.log`, without text.
 
 ## Words on screen and videos (2026-11-12)
 

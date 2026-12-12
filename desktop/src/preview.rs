@@ -112,6 +112,14 @@ impl Preview {
     pub fn tick(&mut self, i: Inputs, answer: Option<Shown>, render: &dyn Fn(&Shown) -> Vec<Row>) -> Outputs {
         let mut out = Outputs::default();
         if i.off {
+            // A pending answer may arrive while ⌘⌘ is off. Forget the old
+            // request so turning it back on with the same draft asks again.
+            if !self.sentence.is_empty() || self.is_waiting() || !self.swapped.is_empty() {
+                let next = self.seq + 1;
+                *self = Self::new(i.now);
+                self.seq = next;
+                out.close_card = true;
+            }
             return out;
         }
         let Some(field) = i.field.filter(|f| !f.secure) else {
@@ -237,6 +245,20 @@ mod tests {
             let i = Inputs { now: self.t0 + Duration::from_millis(at), off: false, field: field(before), held: false, shown: 6, langs: &self.langs };
             self.p.tick(i, None, &render)
         }
+    }
+
+    #[test]
+    fn resuming_with_the_same_draft_retries_an_interrupted_translation() {
+        let mut r = Run::new();
+        r.tick(0, "Où est la gare ?", None);
+        let first = r.tick(250, "Où est la gare ?", None).ask.unwrap();
+        let off = Inputs { now: r.t0 + Duration::from_millis(300), off: true, field: None, held: false, shown: 1, langs: &r.langs };
+        assert!(!r.p.tick(off, None, &render).show);
+        assert!(!r.p.is_waiting());
+        assert!(!r.tick(400, "Où est la gare ?", Some(answer(first.seq, "¿Dónde está la estación?", &[]))).show);
+        let second = r.tick(650, "Où est la gare ?", None).ask.unwrap();
+        assert_ne!(first.seq, second.seq);
+        assert!(r.tick(900, "Où est la gare ?", Some(answer(second.seq, "Wo ist der Bahnhof?", &[]))).show);
     }
 
     #[test]

@@ -75,7 +75,7 @@ mod app {
     use crate::preview::PENDING;
 
     /// Apps where nothing shows (docs/mac.md, decision 4): terminals, code
-    /// editors, password managers, Claude.
+    /// editors and password managers.
     const QUIET: &[&str] = &[
         "com.apple.Terminal",
         "com.googlecode.iterm2",
@@ -148,7 +148,7 @@ mod app {
 
     #[derive(Default)]
     struct AxWake {
-        wake_pids: Vec<i32>,
+        front_pid: Option<i32>,
         dirty: bool,
     }
 
@@ -284,9 +284,7 @@ mod app {
         let (lock, cvar) = &*app.ax_signal;
         {
             let mut g = lock.lock().unwrap();
-            if !q && pid > 0 && listening(app) && !g.wake_pids.contains(&pid) {
-                g.wake_pids.push(pid);
-            }
+            g.front_pid = (!q && pid > 0).then_some(pid);
             g.dirty = true;
         }
         cvar.notify_all();
@@ -304,7 +302,8 @@ mod app {
             .name("ax-field".into())
             .spawn(move || {
                 let mut reader = ax::FocusReader::default();
-                let mut woken = std::collections::HashSet::new();
+                let mut woken = None;
+                let mut enhanced = None;
                 let mut last: Option<crate::model::Field> = None;
                 let mut last_opt = false;
                 let (lock, cvar) = &*signal;
@@ -312,14 +311,17 @@ mod app {
                     let wake_pid = {
                         let mut g = lock.lock().unwrap();
                         g.dirty = false;
-                        g.wake_pids.pop()
+                        g.front_pid
                     };
-                    if let Some(pid) = wake_pid
-                        && woken.insert(pid)
-                    {
-                        ax::wake(pid);
-                    }
                     let stopped = !awake.load(Ordering::Relaxed) || paused.load(Ordering::Relaxed) || front_quiet.load(Ordering::Relaxed);
+                    // Wake once per listening session. Repeating the request on every
+                    // poll postpones activation, but a later ⌘⌘ must work in the same PID.
+                    let target = if stopped { None } else { wake_pid };
+                    if target != woken {
+                        drop(enhanced.take());
+                        enhanced = autoreleasepool(|_| target.and_then(ax::wake));
+                        woken = target;
+                    }
                     if stopped {
                         if last.is_some() || last_opt {
                             last = None;
@@ -328,7 +330,7 @@ mod app {
                             wake_main();
                         }
                         let mut g = lock.lock().unwrap();
-                        while !g.dirty && g.wake_pids.is_empty() && (!awake.load(Ordering::Relaxed) || paused.load(Ordering::Relaxed) || front_quiet.load(Ordering::Relaxed)) {
+                        while !g.dirty && (!awake.load(Ordering::Relaxed) || paused.load(Ordering::Relaxed) || front_quiet.load(Ordering::Relaxed)) {
                             g = cvar.wait(g).unwrap();
                         }
                         continue;
@@ -344,7 +346,7 @@ mod app {
                     let active = crate::idle::input_idle() < Duration::from_secs(2) || opt || ask_in_flight.load(Ordering::Relaxed);
                     let wait = if active { Duration::from_millis(150) } else { Duration::from_millis(1500) };
                     let g = lock.lock().unwrap();
-                    if !g.dirty && g.wake_pids.is_empty() {
+                    if !g.dirty {
                         let _ = cvar.wait_timeout(g, wait).unwrap();
                     }
                 }
@@ -609,11 +611,21 @@ mod app {
         if args.iter().any(|a| a == "--probe") {
             // The front app woken first, as the running app does (Chromium
             // apps share their fields only after that).
-            if let Some(pid) = NSWorkspace::sharedWorkspace().frontmostApplication().map(|a| a.processIdentifier()) {
-                ax::wake(pid);
-                std::thread::sleep(Duration::from_millis(400));
-            }
-            let f = ax::focused();
+            let Some(front) = NSWorkspace::sharedWorkspace().frontmostApplication() else { return };
+            let pid = front.processIdentifier();
+            let _enhanced = ax::wake(pid);
+            // Chromium can take two seconds to publish the focused field.
+            let start = Instant::now();
+            let f = loop {
+                if NSWorkspace::sharedWorkspace().frontmostApplication().is_none_or(|a| a.processIdentifier() != pid) {
+                    return;
+                }
+                let f = ax::focused();
+                if f.is_some() || start.elapsed() >= Duration::from_secs(3) {
+                    break f;
+                }
+                std::thread::sleep(Duration::from_millis(150));
+            };
             let line = match f {
                 Some(f) => format!("probe front={:?} secure={} chars={} caret={:?} frame={:?}", frontmost(), f.secure, f.before.chars().count(), f.caret, f.frame),
                 None => format!("probe front={:?} no text field: {}", frontmost(), ax::describe()),
