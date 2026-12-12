@@ -93,6 +93,38 @@ impl Review {
         let Ok(v) = serde_json::from_str::<serde_json::Value>(json) else { return 0 };
         // The server wraps it as {"cards": …}; a bare map is taken too.
         let incoming = cards_of(v.get("cards").unwrap_or(&v));
+        self.merge_cards(incoming)
+    }
+
+    /// Pull first and only send grades newer than the remote copy. A lost
+    /// acknowledgement is harmless because the next pull contains that card.
+    pub(crate) fn merge_for_sync(&mut self, json: &str) -> Result<(usize, Vec<String>), String> {
+        let bad = || "invalid review response".to_string();
+        let v: serde_json::Value = serde_json::from_str(json).map_err(|_| bad())?;
+        let rows = v["cards"].as_object().ok_or_else(bad)?;
+        if rows.iter().any(|(k, c)| !k.contains('\t') || !c["at"].is_u64() || !c["due"].is_u64()) {
+            return Err(bad());
+        }
+        let incoming = cards_of(&v["cards"]);
+        let mut batch = serde_json::Map::new();
+        let mut batches = Vec::new();
+        for (key, card) in &self.cards {
+            if incoming.get(key).is_some_and(|c| c.at >= card.at) {
+                continue;
+            }
+            batch.insert(key.clone(), card.to_json());
+            if batch.len() == 256 {
+                batches.push(serde_json::json!({"cards": batch}).to_string());
+                batch.clear();
+            }
+        }
+        if !batch.is_empty() {
+            batches.push(serde_json::json!({"cards": batch}).to_string());
+        }
+        Ok((self.merge_cards(incoming), batches))
+    }
+
+    fn merge_cards(&mut self, incoming: HashMap<String, Card>) -> usize {
         let mut took = 0;
         for (k, c) in incoming {
             if self.cards.get(&k).is_none_or(|l| c.at > l.at) {

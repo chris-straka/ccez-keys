@@ -109,14 +109,16 @@ object Connect {
                 conn.instanceFollowRedirects = false
                 conn.useCaches = false
                 val transfer = q.optString("op") in setOf("gallery", "song")
+                val sync = q.optString("op") == "sync"
                 conn.connectTimeout = when {
-                    transfer && away -> 5000
-                    transfer -> 1500
+                    (transfer || sync) && away -> 5000
+                    transfer || sync -> 1500
                     away -> 1000
                     else -> 350
                 }
                 conn.readTimeout = when {
                     transfer -> 45000
+                    sync -> 15000
                     q.optBoolean("wait") -> 21000
                     q.optString("op") == "next" -> 8000
                     else -> 2800
@@ -136,6 +138,7 @@ object Connect {
                 val limit = when (q.getString("op")) {
                     "next" -> 17*1024*1024
                     "song" -> 2*1024*1024
+                    "sync" -> 8*1024*1024
                     else -> 128*1024
                 }
                 val bytes = conn.inputStream.use { readEnvelope(it, conn.contentLength, limit) }
@@ -148,6 +151,32 @@ object Connect {
             } finally { conn.disconnect() }
         }
     }
+    // Internal to Keys. Neither the keyring nor a peer Mac exposes this operation.
+    // Capture one link for the round, even if the user pairs again mid-sync.
+    fun syncWords(app: App, from: String): JSONObject {
+        val mac = link(app)
+        val routes = linkedSetOf<String>()
+        val transport = object : uk.ccez.keys.core.WordTransport {
+            private fun exchange(action: String, since: Long? = null, body: String? = null): JSONObject? = runCatching {
+                val request = JSONObject().put("op", "sync").put("action", action)
+                if (since != null) request.put("since", since)
+                if (body != null) request.put("body", body)
+                val r = mac?.request(app, request) ?: return null
+                if (r.optString("status") != "ok") return null
+                routes.add(r.getString("via"))
+                r
+            }.getOrNull()
+
+            override fun pullWords(since: Long) = exchange("pull-words", since)?.opt("body") as? String
+            override fun pushWords(body: String) = exchange("push-words", body = body) != null
+            override fun pullReview() = exchange("pull-review")?.opt("body") as? String
+            override fun pushReview(body: String) = exchange("push-review", body = body) != null
+        }
+        val counts = app.engine.syncWordsVia(from, transport)
+        return JSONObject().put("via", routes.joinToString("+")).put("words", counts.words.toLong())
+            .put("cards", counts.cards.toLong())
+    }
+
     fun translate(ctx: Context, from: String, to: String, text: String): Bundle {
         val out = Bundle()
         out.putString("status", "unavailable")

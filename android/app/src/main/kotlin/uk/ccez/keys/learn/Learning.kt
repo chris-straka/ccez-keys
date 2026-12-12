@@ -25,6 +25,7 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import uk.ccez.keys.App
+import uk.ccez.keys.Connect
 
 suspend fun <T> Task<T>.await(): T = suspendCancellableCoroutine { cont ->
     addOnSuccessListener { cont.resume(it) }
@@ -300,7 +301,8 @@ object Speaker {
 
 /** Word statuses to and from ccez-words: at start, every five minutes, and soon after a change. */
 object WordSync {
-    private var last = 0L
+    private val rounds = Mutex()
+    @Volatile private var last = 0L
     private var job: kotlinx.coroutines.Job? = null
 
     private fun from(ctx: Context): String {
@@ -309,21 +311,49 @@ object WordSync {
         return "ccez-keys:$id"
     }
 
-    fun soon(delayMs: Long = 4_000) {
+    private fun enabled(app: App) = app.engine.setting("words.server").trim('"').isNotBlank()
+
+    // Only one round can touch the shared cursor at a time. The old HTTP
+    // path remains available to unpaired installations. An empty setting
+    // still means local-only, including for a delayed retry.
+    suspend fun syncNow() = rounds.withLock {
         val app = App.instance
-        if (app.engine.setting("words.server").trim('"').isEmpty()) return
+        if (!enabled(app)) return@withLock org.json.JSONObject().put("via", "disabled")
+        val result = if (Connect.paired(app)) {
+            Connect.syncWords(app, from(app))
+        } else {
+            val n = app.engine.syncWords(from(app))
+            org.json.JSONObject().put("via", "direct").put("words", n.toLong())
+        }
+        last = System.currentTimeMillis()
+        app.log("info", "words-sync", "via" to result.getString("via"), "came" to result.getLong("words"))
+        result
+    }
+
+    @Synchronized fun soon(delayMs: Long = 4_000) {
+        val app = App.instance
         job?.cancel()
+        if (!enabled(app)) return
         job = app.scope.launch {
             delay(delayMs)
-            val r = runCatching { app.engine.syncWords(from(app)) }
-            last = System.currentTimeMillis()
-            r.onSuccess { n -> app.log("info", "words-sync", "came" to n.toLong()) }
-                .onFailure { app.log("warn", "words-sync-failed", "error" to it.message) }
+            // A network handoff can outlast the first call. Back off twice,
+            // then wait for the next keyboard session or edit.
+            // Let the LAN route’s 20-second backoff expire first.
+            for (wait in listOf(0L, 25_000L, 60_000L)) {
+                if (wait > 0) delay(wait)
+                try {
+                    syncNow()
+                    return@launch
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    app.log("warn", "words-sync-failed", "error" to e.javaClass.simpleName)
+                }
+            }
         }
     }
 
-    /** At most every five minutes. */
-    fun maybe() {
-        if (System.currentTimeMillis() - last > 5 * 60_000) soon(0)
+    @Synchronized fun maybe() {
+        if (job?.isActive != true && System.currentTimeMillis() - last > 5 * 60_000) soon(0)
     }
 }

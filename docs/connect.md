@@ -20,6 +20,26 @@ an eligible field the keyboard checks for items, then waits for arrivals
 while visible. The phone's clipboard stays untouched until a tap. Pictures
 use the existing screenshot preview and insertion behaviour.
 
+## Vocabulary and review progress
+
+For a paired keyboard with sync enabled, Keys exchanges word statuses and
+review cards with the Mac over Connect. It uses the same local files, word
+cursor, saved edits and review timestamps as direct sync. The keyboard tries
+the LAN on Wi-Fi and the configured protected route when away. An unpaired
+keyboard uses the configured Words server directly. Clearing `words.server`
+continues to disable both kinds of sync.
+
+Sync runs after a change and when the keyboard opens if the last successful
+round was over five minutes ago. A failed round backs off twice while the
+process is active. Pending changes survive restarts. Review uploads contain
+only newer or missing cards. Receiving the same card twice never grades it
+again. This operation is private to Keys. Other keyring clients cannot read
+or write the word list through Connect.
+
+Run `keys sync` with the authorized device selected to sync now and see the
+route and incoming change counts. The command prints no vocabulary. Deploy
+a Connect server with word sync support before updating the keyboard.
+
 ## For Android clients
 
 Translate and Tube can call this after the owner has already approved the

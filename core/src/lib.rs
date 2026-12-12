@@ -17,6 +17,7 @@ pub mod swipe;
 pub mod telex;
 pub mod text;
 pub mod typing;
+pub mod word_sync;
 pub mod words;
 
 use std::collections::HashMap;

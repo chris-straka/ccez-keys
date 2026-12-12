@@ -298,8 +298,9 @@ underlined, tap a word for its card (Learning / Known), hold a word for
 Learning, tap the flag for the next language, swipe the strip, hold the
 flag to put the translation in, 🔊 reads it. Glosses under the bold
 suggestion in two learning languages, skipping ones where it's known;
-hold the suggestion to mark them Learning. Statuses sync with ccez-words
-(`keys set words.server …`; 60 came down on first sync).
+hold the suggestion to mark them Learning. Statuses and review progress sync through Connect on paired Android
+keyboards. `keys sync` runs a round and reports the route and counts. A blank
+`words.server` keeps them local. Unpaired clients use the direct server.
 
 Known gaps: ML Kit's wording is literal ("free" → 無料); Muse should refine
 the strip once typing pauses. ccez-tube's implicit "known" (heard in two

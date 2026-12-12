@@ -80,7 +80,7 @@ pub const DEFS: &[Def] = &[
         key: "words.server",
         kind: Kind::Text,
         default: || json!(""),
-        about: "The ccez-words server (word statuses shared with ccez-tube, ccez-lang, ccez-llm). Empty: statuses stay on the phone.",
+        about: "Empty keeps vocabulary and reviews local. With a server set, paired Android keyboards use Connect. Unpaired clients use this address directly.",
     },
     // The AI is a chat-completions server: its address and model are
     // settings, so another model is a settings change (owner, 2026-11-16:

@@ -19,8 +19,12 @@ phone; the learning strip comes next. Layout: `docs/layout.html`.
 
     scripts/build.sh                  # release APK, installed on the phone
     cargo run -p ccez-keys-cli --bin keys -- status | get [key] | set <key> <value> | schema | log
+    keys sync                   # vocabulary and reviews, route and incoming counts
     keys clip put <text|-> | now | ls | get <id> | rm <id> | clear   # the phone's clipboard
     keys key add <name> | ls | rm <name> | test [<name>]   # API keys, once, everywhere (below)
+
+Paired keyboards use [Connect](docs/connect.md) for word statuses and review
+schedules. Clear `words.server` to keep both local.
 
 `keys clip` sets and clears the phone's clipboard through the keyboard with
 the keyboard closed (only adb can call it). While the phone is locked

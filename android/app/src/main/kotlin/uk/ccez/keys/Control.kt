@@ -84,6 +84,9 @@ class Control : ContentProvider() {
         try {
             val result = when (method) {
                 "status" -> status(app)
+                "sync" -> kotlinx.coroutines.runBlocking(kotlinx.coroutines.Dispatchers.IO) {
+                    uk.ccez.keys.learn.WordSync.syncNow().toString()
+                }
                 "connect" -> {
                     if (arg == "test") {
                         val r = Connect.translate(app, "fr", "de", "Bonjour, comment allez-vous ?")

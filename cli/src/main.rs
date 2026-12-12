@@ -46,6 +46,7 @@ const HELP: &str = "Manage the Android keyboard, vocabulary and keyring from a M
 
 Usage: keys <command> [arguments]
   status | schema | keymap         Inspect version, settings or layout
+  sync                            Sync words and reviews, report route and counts
   get [key] | set <key> <value>    Read or change keyboard settings
   use <lang> | update              Switch language or check for an update
   log [-n N] | mistakes            Review events or corrections
@@ -71,6 +72,7 @@ fn main() {
             return;
         }
         ["status"] => ("status", None, None),
+        ["sync"] => ("sync", None, None),
         ["keymap"] => ("keymap", None, None),
         ["get"] => ("get", None, None),
         ["get", key] => ("get", Some(key.to_string()), None),
