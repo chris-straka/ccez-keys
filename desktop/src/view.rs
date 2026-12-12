@@ -385,6 +385,28 @@ fn spot((w, h): (f64, f64), place: Place, primary_h: f64, vis: Rect, chat: bool)
     }
 }
 
+/// All three rectangles use Cocoa coordinates on the preview's display.
+/// Let the card grow away from the nearest screen edge as meanings arrive.
+fn card_spot(preview: Rect, (w, h): (f64, f64), vis: Rect) -> (f64, f64) {
+    const GAP: f64 = 6.0;
+    let left = vis.x + 4.0;
+    let bottom = vis.y + 4.0;
+    let right = (vis.x + vis.w - w - 4.0).max(left);
+    let top = (vis.y + vis.h - h - 4.0).max(bottom);
+    let beside = [preview.x + preview.w + GAP, preview.x - GAP - w];
+    if let Some(x) = beside.into_iter().find(|&x| x >= left && x <= right) {
+        let low = preview.y + preview.h / 2.0 < vis.y + vis.h / 2.0;
+        let y = if low { preview.y } else { preview.y + preview.h - h };
+        return (x, y.clamp(bottom, top));
+    }
+    // No side fits. Prefer above the preview to keep the composer clear.
+    let x = preview.x + (preview.w - w) / 2.0;
+    let above = preview.y + preview.h + GAP;
+    let below = preview.y - GAP - h;
+    let y = if above <= top || below < bottom { above } else { below };
+    (x.clamp(left, right), y.clamp(bottom, top))
+}
+
 impl View {
     pub fn new(mtm: MainThreadMarker) -> View {
         let (panel, bg) = new_panel(mtm);
@@ -685,19 +707,12 @@ impl View {
         }
     }
 
-    /// The card beside the preview (right of it, or left at the screen's
-    /// edge), tops level: never under it, where the box being typed in may be.
     fn place_card(&self, mtm: MainThreadMarker) {
+        let Some(screen) = self.panel.screen().or_else(|| NSScreen::mainScreen(mtm)) else { return };
+        let bounds = |r: NSRect| Rect { x: r.origin.x, y: r.origin.y, w: r.size.width, h: r.size.height };
         let (w, h) = self.card_size.get();
-        let f = self.panel.frame();
-        let right = NSScreen::mainScreen(mtm)
-            .map(|m| {
-                let v = m.visibleFrame();
-                v.origin.x + v.size.width
-            })
-            .unwrap_or(1e9);
-        let x = if f.origin.x + f.size.width + 6.0 + w <= right - 4.0 { f.origin.x + f.size.width + 6.0 } else { (f.origin.x - w - 6.0).max(4.0) };
-        self.card.setFrame_display(rect(x, f.origin.y + f.size.height - h, w, h), true);
+        let (x, y) = card_spot(bounds(self.panel.frame()), (w, h), bounds(screen.visibleFrame()));
+        self.card.setFrame_display(rect(x, y, w, h), true);
     }
 
     /// A word's card beside the preview: the word, what it means, Learning and
@@ -772,6 +787,35 @@ mod tests {
     const H: f64 = 1080.0;
     const VIS: Rect = Rect { x: 0.0, y: 0.0, w: 1920.0, h: 1050.0 };
     const SIZE: (f64, f64) = (400.0, 150.0);
+
+    #[test]
+    fn known_stays_visible_as_the_card_grows_near_the_bottom() {
+        // Short translation in the toolbar, then above the composer.
+        for y in [45., 166.] {
+            let preview = Rect { x: 1027., y, w: 272., h: 32. };
+            for h in [115., 190.] {
+                assert_eq!(card_spot(preview, (300., h), VIS), (1305., y));
+            }
+        }
+    }
+
+    #[test]
+    fn card_uses_the_preview_displays_visible_edges() {
+        let vis = Rect { x: -1440., y: -300., w: 1440., h: 850. };
+        let preview = Rect { x: -350., y: 505., w: 300., h: 32. };
+        assert_eq!(card_spot(preview, (300., 180.), vis), (-656., 357.));
+        let low = Rect { x: -1420., y: -299., ..preview };
+        assert_eq!(card_spot(low, (300., 180.), vis), (-1114., -296.));
+    }
+
+    #[test]
+    fn a_wide_preview_keeps_the_card_clear_of_the_translation() {
+        let vis = Rect { w: 1024., ..VIS };
+        let preview = Rect { x: 72., y: 100., w: 880., h: 54. };
+        assert_eq!(card_spot(preview, (300., 180.), vis), (362., 160.));
+        let high = Rect { y: 950., ..preview };
+        assert_eq!(card_spot(high, (300., 180.), vis), (362., 764.));
+    }
 
     /// The panel's top and bottom in Accessibility's coordinates.
     fn span(y: f64) -> (f64, f64) {

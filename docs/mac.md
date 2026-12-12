@@ -47,6 +47,9 @@ https://claude.ai/artifact/BMPuXSqMHX8s5msaQwv6NV
 - Languages appear in order (1/2/4/6/8/All, default 6), with furigana and
   per-character pinyin. After a pause in typing, completed translations fade
   in together. Holding Option can show ready translations early.
+- Word cards stay within the preview display’s visible area. Near the
+  bottom they grow upward so Learning, Known and Copy stay reachable.
+  If neither side fits, the card opens above the translation when possible.
 - Known words are skipped: a language whose words are all known isn't shown.
 - Words show their status as on the phone (a Learning word underlined in coral, a known one dimmed; owner, 2026-11-13: language colours are for the screen words); clicking one opens a card
   (meaning, Learning / Known) without taking focus. Statuses sync with
