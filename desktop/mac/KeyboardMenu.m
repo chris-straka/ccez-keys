@@ -97,7 +97,7 @@ typedef void (*Action)(const char *, const char *);
     for (NSString *name in @[(__bridge NSString *)kTISNotifySelectedKeyboardInputSourceChanged,
                              (__bridge NSString *)kTISNotifyEnabledKeyboardInputSourcesChanged]) {
         [NSDistributedNotificationCenter.defaultCenter addObserverForName:name object:nil queue:NSOperationQueue.mainQueue
-            usingBlock:^(NSNotification *note){ [self updateBadge]; }];
+            usingBlock:^(__unused NSNotification *note){ [self updateBadge]; }];
     }
     [self updateBadge];
 }
@@ -187,6 +187,13 @@ typedef void (*Action)(const char *, const char *);
     [self add:label to:menu action:@selector(keyboardViewer:)].image =
         [NSImage imageWithSystemSymbolName:@"keyboard" accessibilityDescription:nil];
     [menu addItem:NSMenuItem.separatorItem];
+#if __MAC_OS_X_VERSION_MAX_ALLOWED >= 270000
+    // Keep input badges and viewer symbols visible on systems that suppress menu icons.
+    if (@available(macOS 27.0, *)) {
+        for (NSMenuItem *item in menu.itemArray)
+            if (item.image) item.preferredImageVisibility = NSMenuItemImageVisibilityVisible;
+    }
+#endif
     self.populate((__bridge void *)menu);
 }
 @end
