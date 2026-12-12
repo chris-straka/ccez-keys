@@ -607,6 +607,12 @@ mod app {
         // `--probe`: what the focused field reports (frame, cursor, length), to
         // the log; reads only, never its text.
         if args.iter().any(|a| a == "--probe") {
+            // The front app woken first, as the running app does (Chromium
+            // apps share their fields only after that).
+            if let Some(pid) = NSWorkspace::sharedWorkspace().frontmostApplication().map(|a| a.processIdentifier()) {
+                ax::wake(pid);
+                std::thread::sleep(Duration::from_millis(400));
+            }
             let f = ax::focused();
             let line = match f {
                 Some(f) => format!("probe front={:?} secure={} chars={} caret={:?} frame={:?}", frontmost(), f.secure, f.before.chars().count(), f.caret, f.frame),
