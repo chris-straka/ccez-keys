@@ -40,6 +40,7 @@ pub struct Inputs<'a> {
 pub struct Outputs {
     /// Put the preview (`line`, at `place`) up; else take it down (and its card).
     pub show: bool,
+    pub show_flag: bool,
     /// Ask for this translation.
     pub ask: Option<Ask>,
     /// A new sentence: an open card goes.
@@ -52,6 +53,9 @@ pub struct Preview {
     immediate: bool,
     /// Manual override for this sentence, in learning order.
     manual: Option<usize>,
+    // Start the hint once the requested language is actually readable.
+    cycling: bool,
+    flag_until: Option<Instant>,
     pub sentence: String,
     pub place: Place,
     /// What's shown, the sentence it translates, and whether every language is in.
@@ -74,6 +78,8 @@ impl Preview {
             opening: None,
             immediate: false,
             manual: None,
+            cycling: false,
+            flag_until: None,
             sentence: String::new(),
             place: Place::default(),
             line: Vec::new(),
@@ -124,6 +130,8 @@ impl Preview {
     pub fn cycle(&mut self, langs: &[String]) {
         let Some(index) = self.next_language(langs) else { return };
         self.manual = Some(index);
+        self.cycling = true;
+        self.flag_until = None;
         self.redo();
     }
 
@@ -212,6 +220,8 @@ impl Preview {
                 self.immediate = false;
             }
             self.manual = None;
+            self.cycling = false;
+            self.flag_until = None;
             self.line.clear();
             self.complete = true;
             out.close_card = true;
@@ -255,9 +265,13 @@ impl Preview {
                 self.appeared = i.now;
             }
             self.complete = shown.pending.is_empty();
+            if self.complete && std::mem::take(&mut self.cycling) && !self.line.is_empty() {
+                self.flag_until = Some(i.now + Duration::from_millis(1500));
+            }
         }
         // Edits clear the previous lines. Only results for this request remain.
         out.show = (self.complete || i.held) && !self.line.is_empty();
+        out.show_flag = out.show && self.flag_until.is_some_and(|end| i.now < end);
         out
     }
 }
@@ -353,6 +367,25 @@ mod tests {
         }
         assert!(!r.tick(65, "Wie spät ist es?", Some(answer(french.seq, "Où est la gare ?", &[]))).show);
         assert!(!r.tick(400, "Wie spät ist es?", None).ask.unwrap().explicit);
+    }
+
+    #[test]
+    fn flag_is_brief_and_timed_from_the_cycle_result() {
+        let mut r = Run::new();
+        let draft = "Où est la gare ?";
+        r.p.activate(r.t0);
+        let first = r.tick(0, draft, None).ask.unwrap();
+        assert!(!r.tick(20, draft, Some(answer(first.seq, "駅はどこですか？", &[]))).show_flag);
+        r.p.cycle(&r.langs);
+        let next = r.tick(30, draft, None).ask.unwrap();
+        assert!(r.tick(2040, draft, Some(answer(next.seq, "Wo ist der Bahnhof?", &[]))).show_flag);
+        assert!(r.tick(3539, draft, None).show_flag);
+        let after = r.tick(3540, draft, None);
+        assert!(after.show && !after.show_flag);
+        r.p.cycle(&r.langs);
+        let next = r.tick(3600, draft, None).ask.unwrap();
+        assert!(r.tick(3700, draft, Some(answer(next.seq, "駅はどこですか？", &[]))).show_flag);
+        assert!(!r.tick(3800, "Bonjour", None).show_flag);
     }
 
     #[test]

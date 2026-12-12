@@ -21,6 +21,8 @@ struct CFRange {
 #[link(name = "ApplicationServices", kind = "framework")]
 unsafe extern "C" {
     fn AXUIElementCreateSystemWide() -> Ref;
+    fn AXUIElementGetPid(element: Ref, pid: *mut i32) -> i32;
+    fn AXUIElementIsAttributeSettable(element: Ref, attribute: Ref, settable: *mut u8) -> i32;
     fn AXUIElementCopyAttributeValue(element: Ref, attribute: Ref, value: *mut Ref) -> i32;
     fn AXUIElementCopyParameterizedAttributeValue(element: Ref, attribute: Ref, parameter: Ref, value: *mut Ref) -> i32;
     fn AXValueGetValue(value: Ref, kind: u32, out: *mut c_void) -> bool;
@@ -375,6 +377,10 @@ impl FocusReader {
             return Some(Field { secure: true, ..Default::default() });
         }
         let el = focused_element(0.25)?;
+        self.read_element(&el)
+    }
+
+    fn read_element(&mut self, el: &Owned) -> Option<Field> {
         let role = attr(el.0, "AXRole").and_then(|r| string(&r)).unwrap_or_default();
         let subrole = attr(el.0, "AXSubrole").and_then(|r| string(&r)).unwrap_or_default();
         if role == "AXSecureTextField" || subrole == "AXSecureTextField" {
@@ -532,23 +538,125 @@ pub enum Put {
     Nothing,
 }
 
-/// The focused field's whole text (None: no text field, or a password box).
-pub fn field_text() -> Option<String> {
-    let f = focused()?;
-    if f.secure {
+/// Retain the exact field and selection from the shortcut until the local
+/// translation completes. Equal text alone does not identify a field.
+pub struct SwapTarget {
+    el: Owned,
+    pid: i32,
+    value: String,
+    selection: (usize, usize),
+    start: usize,
+    pub text: String,
+    chat: bool,
+}
+
+fn swap_span(value: &str, (at, len): (usize, usize), chat: bool) -> Option<(usize, String)> {
+    let units: Vec<_> = value.encode_utf16().collect();
+    let end = at.checked_add(len)?;
+    if end > units.len() {
         return None;
     }
-    let el = focused_element(0.5)?;
-    attr(el.0, "AXValue").and_then(|r| string(&r))
+    let (a, b) = if len > 0 {
+        (at, end)
+    } else if chat {
+        (0, units.len())
+    } else {
+        let newline = |c: &u16| matches!(*c, 10 | 13 | 0x2028 | 0x2029);
+        let a = units[..at].iter().rposition(newline).map_or(0, |i| i + 1);
+        let b = units[at..].iter().position(newline).map_or(units.len(), |i| at + i);
+        (a, b)
+    };
+    let span = String::from_utf16(&units[a..b]).ok()?;
+    let text = span.trim();
+    if text.is_empty() || is_bullet_masked(text) || ccez_keys_core::text::looks_secret(text.into()) {
+        return None;
+    }
+    let leading = &span[..span.len() - span.trim_start().len()];
+    Some((a + leading.encode_utf16().count(), text.into()))
+}
+
+fn same_focus(el: Ref, pid: i32) -> bool {
+    if unsafe { IsSecureEventInputEnabled() } {
+        return false;
+    }
+    let front = objc2_app_kit::NSWorkspace::sharedWorkspace().frontmostApplication();
+    front.is_some_and(|a| a.processIdentifier() == pid)
+        && focused_element(0.08).is_some_and(|now| unsafe { CFEqual(el, now.0) != 0 })
+}
+
+impl SwapTarget {
+    pub fn capture(pid: i32) -> Option<Self> {
+        if unsafe { IsSecureEventInputEnabled() } {
+            return None;
+        }
+        let front = objc2_app_kit::NSWorkspace::sharedWorkspace().frontmostApplication()?;
+        if front.processIdentifier() != pid {
+            return None;
+        }
+        let chat = crate::chatswap::APPS.contains(&front.bundleIdentifier()?.to_string().as_str());
+        let el = focused_element(0.08)?;
+        let mut owner = 0;
+        if unsafe { AXUIElementGetPid(el.0, &mut owner) } != 0 || owner != pid {
+            return None;
+        }
+        let writable = |attr: &str| {
+            let mut yes = 0;
+            let name = s(attr);
+            unsafe { AXUIElementIsAttributeSettable(el.0, Retained::as_ptr(&name) as Ref, &mut yes) == 0 && yes != 0 }
+        };
+        if !writable("AXSelectedTextRange") || !(writable("AXSelectedText") || writable("AXValue")) {
+            return None;
+        }
+        if FocusReader::default().read_element(&el)?.secure {
+            return None;
+        }
+        let selection = selection_in(el.0)?;
+        let value = attr(el.0, "AXValue").and_then(|r| string(&r))?;
+        let (start, text) = swap_span(&value, selection, chat)?;
+        same_focus(el.0, pid).then_some(Self { el, pid, value, selection, start, text, chat })
+    }
+
+    pub fn replace(&self, out: &str) -> bool {
+        let el = self.el.0;
+        if out.trim().is_empty() || out == self.text || !same_focus(el, self.pid)
+            || selection_in(el) != Some(self.selection)
+            || !FocusReader::default().read_element(&self.el).is_some_and(|f| !f.secure)
+            || attr(el, "AXValue").and_then(|r| string(&r)).as_ref() != Some(&self.value)
+        {
+            return false;
+        }
+        let len = self.text.encode_utf16().count();
+        match replace_in(el, self.start, len, out, || same_focus(el, self.pid)
+            && attr(el, "AXValue").and_then(|r| string(&r)).as_ref() == Some(&self.value)) {
+            Put::Done => true,
+            // Keep the existing typing fallback confined to the chat composers.
+            Put::Selected if self.chat && same_focus(el, self.pid) && selection_in(el) == Some((self.start, len)) => {
+                crate::keys::type_text(out);
+                true
+            }
+            // A field can advertise writing support but reject the actual edit.
+            Put::Selected => {
+                if same_focus(el, self.pid) && selection_in(el) == Some((self.start, len)) {
+                    select_in(el, self.selection.0, self.selection.1);
+                }
+                false
+            }
+            Put::Nothing => false,
+        }
+    }
 }
 
 /// The focused field's selection (UTF-16 units), if it says.
 pub fn selection() -> Option<(usize, usize)> {
     let el = focused_element(0.5)?;
-    let r = attr(el.0, "AXSelectedTextRange")?;
+    selection_in(el.0)
+}
+
+fn selection_in(el: Ref) -> Option<(usize, usize)> {
+    let r = attr(el, "AXSelectedTextRange")?;
     let mut got = CFRange::default();
     let ok = unsafe { AXValueGetValue(r.0, AX_CFRANGE, &mut got as *mut _ as *mut c_void) };
-    ok.then_some((got.location.max(0) as usize, got.length.max(0) as usize))
+    (ok && got.location >= 0 && got.length >= 0).then_some((got.location as usize, got.length as usize))
 }
 
 /// The focused field's text range `start..start+len` (UTF-16 units, as AX
@@ -559,24 +667,32 @@ pub fn replace_range(start: usize, len: usize, text: &str) -> Put {
     let Some(el) = focused_element(0.5) else {
         return Put::Nothing;
     };
+    replace_in(el.0, start, len, text, || focused_element(0.5).is_some_and(|now| unsafe { CFEqual(el.0, now.0) != 0 }))
+}
+
+fn select_in(el: Ref, start: usize, len: usize) {
     let range = CFRange { location: start as isize, length: len as isize };
     let value = Owned(unsafe { AXValueCreate(AX_CFRANGE, &range as *const _ as *const c_void) });
     let name = s("AXSelectedTextRange");
-    unsafe { AXUIElementSetAttributeValue(el.0, Retained::as_ptr(&name) as Ref, value.0) };
+    unsafe { AXUIElementSetAttributeValue(el, Retained::as_ptr(&name) as Ref, value.0) };
+}
+
+fn replace_in(el: Ref, start: usize, len: usize, text: &str, valid: impl Fn() -> bool) -> Put {
+    select_in(el, start, len);
     std::thread::sleep(std::time::Duration::from_millis(120));
-    if selection() != Some((start, len)) {
+    if selection_in(el) != Some((start, len)) || !valid() {
         return Put::Nothing;
     }
-    let before = attr(el.0, "AXValue").and_then(|r| string(&r)).unwrap_or_default();
+    let before = attr(el, "AXValue").and_then(|r| string(&r)).unwrap_or_default();
     let new = s(text);
     let name = s("AXSelectedText");
-    let err = unsafe { AXUIElementSetAttributeValue(el.0, Retained::as_ptr(&name) as Ref, Retained::as_ptr(&new) as Ref) };
+    let err = unsafe { AXUIElementSetAttributeValue(el, Retained::as_ptr(&name) as Ref, Retained::as_ptr(&new) as Ref) };
     std::thread::sleep(std::time::Duration::from_millis(150));
-    let after = attr(el.0, "AXValue").and_then(|r| string(&r)).unwrap_or_default();
+    let after = attr(el, "AXValue").and_then(|r| string(&r)).unwrap_or_default();
     if err == 0 && after != before {
         // Taken (web fields may store its spaces as no-break ones: any change counts).
         Put::Done
-    } else if selection() == Some((start, len)) {
+    } else if after == before && selection_in(el) == Some((start, len)) && valid() {
         Put::Selected
     } else {
         Put::Nothing
@@ -586,6 +702,22 @@ pub fn replace_range(start: usize, len: usize, text: &str) -> Put {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn shortcut_targets_a_selection_then_a_draft_or_one_paragraph() {
+        let draft = "🇫🇷 Ça va ?\n  Très bien.  \nÀ bientôt.";
+        let at = "🇫🇷 Ça va ?\n  ".encode_utf16().count();
+        assert_eq!(swap_span(draft, (at, 0), false), Some((at, "Très bien.".into())));
+        assert_eq!(swap_span(draft, (at, 0), true), Some((0, draft.into())));
+        for chat in [false, true] {
+            assert_eq!(swap_span(draft, (at, 4), chat), Some((at, "Très".into())));
+            assert_eq!(swap_span(draft, (1, 1), chat), None);
+            assert_eq!(swap_span(draft, (at, usize::MAX), chat), None);
+            for empty in ["", "   ", "••••", "sk-abcdefghijk"] {
+                assert_eq!(swap_span(empty, (0, 0), chat), None);
+            }
+        }
+    }
 
     #[test]
     fn wake_requests_one_switch_and_limits_the_fallback_to_chatgpt() {

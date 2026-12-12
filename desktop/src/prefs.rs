@@ -41,7 +41,7 @@ pub struct Prefs {
     pub words_video: bool,
     /// Words leave for screenshots (and stay out of captures).
     pub words_hide_shots: bool,
-    /// ⌥⏎ in ChatGPT and Claude puts the message box into the first learning language.
+    /// ⌥⏎ translates in place into the first learning language. Retain the original preference key.
     pub chat_swap: bool,
 }
 

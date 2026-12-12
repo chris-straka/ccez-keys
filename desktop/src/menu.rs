@@ -152,7 +152,7 @@ pub fn build_menu(s: &MenuState) -> Vec<Node> {
         Node::Check { id: "selection".into(), title: "Preview selected text".into(), checked: s.selection, arg: None },
         Node::Check { id: "copy_click".into(), title: "Copy a word when clicked".into(), checked: s.copy_click, arg: None },
         Node::Check { id: "speak".into(), title: "Say a word when clicked".into(), checked: s.speak, arg: None },
-        Node::Check { id: "chat_swap".into(), title: "⌥⏎ in ChatGPT and Claude: into my language".into(), checked: s.chat_swap, arg: None },
+        Node::Check { id: "chat_swap".into(), title: "⌥⏎ Translate in place".into(), checked: s.chat_swap, arg: None },
         Node::Sep,
         Node::Action { id: "languages".into(), title: langs_title, arg: None },
     ];

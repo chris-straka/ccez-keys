@@ -122,7 +122,7 @@ mod app {
         awake: Arc<AtomicBool>,
         front_quiet: Arc<AtomicBool>,
         ax_paused: Arc<AtomicBool>,
-        /** ChatGPT or Claude in front, and the ⌥⏎ switch: read by the key tap on its own thread. */
+        /** Chat-specific placement is independent of the global ⌥⏎ switch. */
         chat_front: Arc<AtomicBool>,
         chat_swap_on: Arc<AtomicBool>,
         ask_in_flight: Arc<AtomicBool>,
@@ -260,7 +260,7 @@ mod app {
 
     fn sync_front_app(app: &App) {
         let Some(a) = NSWorkspace::sharedWorkspace().frontmostApplication() else {
-            app.front_quiet.store(false, Ordering::Relaxed);
+            app.front_quiet.store(true, Ordering::Relaxed);
             app.chat_front.store(false, Ordering::Relaxed);
             return;
         };
@@ -412,7 +412,7 @@ mod app {
         let p = app.preview.borrow();
         let chat = app.chat_front.load(Ordering::Relaxed);
         if out.show {
-            app.view.show(mtm, &p.line, p.place, chat);
+            app.view.show(mtm, &p.line, p.place, chat, out.show_flag);
         } else if p.loading() {
             app.view.loading(mtm, p.place, chat);
         } else {
@@ -562,7 +562,7 @@ mod app {
                 toks: vec![crate::view::Tok { text: t.to_string(), reading: String::new(), word: true, key: t.to_string(), status: 0 }],
             })
             .collect();
-        view.show(mtm, &lines, ax::Place { caret: Some(ax::Rect { x: 300.0, y: 300.0, w: 2.0, h: 18.0 }), frame: None }, false);
+        view.show(mtm, &lines, ax::Place { caret: Some(ax::Rect { x: 300.0, y: 300.0, w: 2.0, h: 18.0 }), frame: None }, false, false);
         // Fades in, stays a moment, fades out, quits.
         let out = RcBlock::new(move |_t: NonNull<NSTimer>| view.hide());
         unsafe { NSTimer::scheduledTimerWithTimeInterval_repeats_block(1.5, false, &out) };
@@ -891,22 +891,24 @@ mod app {
         // set the cursor unless a background one asks to.
         cursor_in_background();
 
-        // ⌥⏎ in ChatGPT and Claude: the message box into the first learning language.
-        // The tap has its own thread and reads only atomics, so a key-down
-        // never waits on the main thread's Accessibility reads (review,
-        // 2026-11-13: it ran on the main run loop beside the 0.15 s tick).
+        // Check eligibility both at the shortcut and before the worker writes.
+        let eligible = {
+            let on = app.chat_swap_on.clone();
+            let quiet = app.front_quiet.clone();
+            let awake = app.awake.clone();
+            let signal = app.ax_signal.clone();
+            move || {
+                if on.load(Ordering::Relaxed) && awake.load(Ordering::Relaxed) && !quiet.load(Ordering::Relaxed) {
+                    signal.0.try_lock().ok()?.front_pid
+                } else {
+                    None
+                }
+            }
+        };
         let started = crate::chatswap::start(
             {
-                let (on, front) = (app.chat_swap_on.clone(), app.chat_front.clone());
-                move || on.load(Ordering::Relaxed) && front.load(Ordering::Relaxed)
-            },
-            {
-                let swapper = app.langs.first().map(|to| crate::chatswap::Swapper::start_with_wake(to.clone(), app.swapped.clone(), log, wake.clone()));
-                move || {
-                    if let Some(s) = &swapper {
-                        s.press();
-                    }
-                }
+                let swapper = app.langs.first().map(|to| crate::chatswap::Swapper::start(to.clone(), app.swapped.clone(), log, wake.clone(), eligible.clone()));
+                move || eligible().is_some_and(|pid| swapper.as_ref().is_some_and(|s| s.press(pid)))
             },
             // A screenshot key: the words on screen get out of the picture,
             // on the main thread, before the key goes on to macOS.

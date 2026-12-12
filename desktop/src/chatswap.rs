@@ -1,13 +1,10 @@
-//! ⌥⏎ in the ChatGPT and Claude apps (owner, 2026-11-11): the English in the
-//! message box is put into the first learning language, in place, so the
-//! model reads the learning language and the owner sees it written. Plain ⏎
-//! still sends as typed. A keyboard event tap catches the key (Accessibility
-//! covers it); the translation runs off the main thread on its own helper.
+//! ⌥⏎ translates in place with the local helper. Only claim the shortcut
+//! when the focused editor can supply a safe, writable target.
 
 use std::ffi::c_void;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, mpsc};
 
-/// The apps it works in (ChatGPT's Mac app has shipped under both ids).
+/// Chat composers use whole drafts and special preview placement.
 pub const APPS: [&str; 3] = ["com.openai.chat", "com.openai.codex", "com.anthropic.claudefordesktop"];
 
 /// ⌥ alone held, on Return or the keypad's Enter.
@@ -38,8 +35,7 @@ unsafe extern "C" {
 
 struct Tap {
     port: Ref,
-    on: Box<dyn Fn() -> bool + Send>,
-    fire: Box<dyn Fn() + Send>,
+    try_swap: Box<dyn Fn() -> bool + Send>,
     /// ⇧⌘3, 4, 5 or 6 pressed (a screenshot coming); the key goes on.
     shot: Box<dyn Fn() + Send>,
     /// Two bare ⌘ taps toggle, one tap with Shift cycles.
@@ -143,8 +139,7 @@ extern "C" fn callback(_proxy: Ref, kind: u32, event: Ref, info: *mut c_void) ->
         return event;
     }
     // Key down only (10); the keycode field is 9.
-    if kind == 10 && is_swap_key(unsafe { CGEventGetIntegerValueField(event, 9) }, unsafe { CGEventGetFlags(event) }) && (tap.on)() {
-        (tap.fire)();
+    if kind == 10 && is_swap_key(unsafe { CGEventGetIntegerValueField(event, 9) }, unsafe { CGEventGetFlags(event) }) && (tap.try_swap)() {
         return std::ptr::null();
     }
     event
@@ -198,16 +193,14 @@ pub fn scroll_tap(on: impl Fn() -> bool + 'static, step: impl Fn(f64, bool) + 's
 
 /// Starts watching for ⌥⏎ on a run loop of its own (every key-down passes
 /// through it: on the main one it waited on the app's Accessibility reads):
-/// `on` says whether it applies now (the app in front, the switch); `fire`
-/// does the swap; `shot` runs before a screenshot key goes on; `summon` on a
+/// `try_swap` returns true only when it accepts the shortcut; `shot` runs before a screenshot key goes on; `summon` on a
 /// double ⌘ or Shift then ⌘. All run on the tap's thread.
-pub fn start(on: impl Fn() -> bool + Send + 'static, fire: impl Fn() + Send + 'static, shot: impl Fn() + Send + 'static, summon: impl Fn(bool) + Send + 'static) -> bool {
-    let (tx, rx) = std::sync::mpsc::channel();
+pub fn start(try_swap: impl Fn() -> bool + Send + 'static, shot: impl Fn() + Send + 'static, summon: impl Fn(bool) + Send + 'static) -> bool {
+    let (tx, rx) = mpsc::channel();
     let spawned = std::thread::Builder::new().name("chat-swap tap".into()).spawn(move || {
         let tap = Box::leak(Box::new(Tap {
             port: std::ptr::null(),
-            on: Box::new(on),
-            fire: Box::new(fire),
+            try_swap: Box::new(try_swap),
             shot: Box::new(shot),
             summon: Box::new(summon),
             taps: Default::default(),
@@ -230,84 +223,71 @@ pub fn start(on: impl Fn() -> bool + Send + 'static, fire: impl Fn() + Send + 's
     spawned.is_ok() && rx.recv().unwrap_or(false)
 }
 
+struct SwapRequest {
+    pid: i32,
+    accepted: mpsc::SyncSender<()>,
+}
+
 /// The swaps' own translator: started at launch and kept running, its
 /// language's model loaded by a first word, so a press answers in a moment
 /// (owner, 2026-11-11: starting one per press was slow).
 pub struct Swapper {
-    tx: std::sync::mpsc::Sender<String>,
+    tx: mpsc::SyncSender<SwapRequest>,
 }
 
 impl Swapper {
-    #[allow(dead_code)]
-    pub fn start(to: String, done: Arc<Mutex<Option<String>>>, log: fn(&str, &str)) -> Swapper {
-        Self::start_with_wake(to, done, log, Arc::new(|| {}))
-    }
-
-    pub fn start_with_wake(to: String, done: Arc<Mutex<Option<String>>>, log: fn(&str, &str), wake: Arc<dyn Fn() + Send + Sync>) -> Swapper {
-        let (tx, rx) = std::sync::mpsc::channel::<String>();
+    pub fn start(to: String, done: Arc<Mutex<Option<String>>>, log: fn(&str, &str), wake: Arc<dyn Fn() + Send + Sync>, eligible: impl Fn() -> Option<i32> + Send + 'static) -> Swapper {
+        let (tx, rx) = mpsc::sync_channel::<SwapRequest>(0);
         std::thread::spawn(move || {
             use crate::worker::Translator;
             let mut helper = crate::apple::Helper::start();
             if let Some(h) = helper.as_mut() {
                 let _ = h.translate("en", &to, "Hello");
             }
-            for _ in rx {
-                if helper.is_none() {
-                    helper = crate::apple::Helper::start();
-                }
-                let Some(h) = helper.as_mut() else {
-                    log("warn", "swap: no translator");
-                    continue;
-                };
-                if !swap(h, &to, &done, log) {
-                    // A broken helper is started again on the next press.
-                    helper = None;
-                }
-                wake();
+            for SwapRequest { pid, accepted } in rx {
+                objc2::rc::autoreleasepool(|_| {
+                    if eligible() != Some(pid) {
+                        return;
+                    }
+                    let Some(target) = crate::ax::SwapTarget::capture(pid) else { return };
+                    // A timeout leaves the keystroke with its app. Never act on it later.
+                    if eligible() != Some(pid) || accepted.send(()).is_err() {
+                        return;
+                    }
+                    if helper.is_none() {
+                        helper = crate::apple::Helper::start();
+                    }
+                    let result = helper.as_mut().map(|h| h.translate("en", &to, &target.text));
+                    if eligible() != Some(pid) {
+                        return;
+                    }
+                    let note = match result {
+                        Some(Ok((out, _))) => {
+                            if !target.replace(&out) {
+                                return;
+                            }
+                            format!("Put into {}", to.to_uppercase())
+                        }
+                        _ => {
+                            log("warn", "in-place translation failed");
+                            helper = None;
+                            "Couldn't translate".into()
+                        }
+                    };
+                    *done.lock().unwrap() = Some(note);
+                    wake();
+                });
             }
         });
         Swapper { tx }
     }
 
-    pub fn press(&self) {
-        let _ = self.tx.send(String::new());
+    /// The event tap never waits for translation. Only the exact shortcut
+    /// waits briefly for the worker to confirm a writable field.
+    pub fn press(&self, pid: i32) -> bool {
+        let (accepted, reply) = mpsc::sync_channel(0);
+        self.tx.try_send(SwapRequest { pid, accepted }).is_ok() && reply.recv_timeout(std::time::Duration::from_millis(100)).is_ok()
     }
-}
-
-/// The swap itself: the box's text into `to`, put back in its place. `done`
-/// gets the note for the toast. False when the translator broke.
-fn swap(h: &mut crate::apple::Helper, to: &str, done: &Arc<Mutex<Option<String>>>, log: fn(&str, &str)) -> bool {
-    use crate::worker::Translator;
-    {
-        let Some(text) = crate::ax::field_text().filter(|t| !t.trim().is_empty()) else { return true };
-        if ccez_keys_core::text::looks_secret(text.clone()) {
-            return true;
-        }
-        let out = match h.translate("en", to, &text) {
-            Ok((t, _)) => t,
-            Err(e) => {
-                log("warn", &format!("swap into {to}: {e}"));
-                *done.lock().unwrap() = Some("Couldn't translate".into());
-                return !e.contains("Broken pipe");
-            }
-        };
-        // Still the same text in front: else it moved on and is left alone.
-        if crate::ax::field_text().as_deref() != Some(text.as_str()) {
-            return true;
-        }
-        let len = text.encode_utf16().count();
-        match crate::ax::replace_range(0, len, &out) {
-            crate::ax::Put::Done => {}
-            crate::ax::Put::Selected => crate::keys::type_text(&out),
-            crate::ax::Put::Nothing => {
-                log("info", "swap: the box took no text");
-                return true;
-            }
-        }
-        log("info", &format!("swapped the message box into {to}"));
-        *done.lock().unwrap() = Some(format!("Put into {}", to.to_uppercase()));
-    }
-    true
 }
 
 #[cfg(test)]

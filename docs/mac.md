@@ -95,7 +95,7 @@ want. Pause is not the right word for it." So:
   sentence, the menu names the next language in the cycle. Choosing it
   leaves the input source unchanged.
 - **Translation settings** includes “Only after ⌘⌘”, language count, readings,
-  selection, word actions and chat replacement. “Off in [app]” appears in
+  selection, word actions and in-place translation. “Off in [app]” appears in
   automatic mode. With “Only after ⌘⌘” on, it appears only for blocked
   apps so you can clear an exclusion that would prevent ⌘⌘ from working.
   Words on screen, Open at login and Quit belong to ccez-keys. There is
@@ -115,6 +115,9 @@ automatic search found nothing. If the first language is already showing,
 the gesture goes straight to the next one. Repeat to cycle in learning
 order, one language at a time. Unavailable languages are skipped. Editing
 the sentence restores automatic choice. Vocabulary marks stay intact.
+A flag appears on the right for 1.5 seconds after a cycled result arrives.
+It aligns with the main text below any readings. Click the space around
+the words to hear and copy the line even after the flag disappears.
 
 “Only after ⌘⌘” is on by default. Uncheck it for automatic previews in
 all enabled apps. Shift + ⌘ works in either mode. Each tap must take
@@ -122,8 +125,14 @@ under 0.3 s. For the toggle, leave less than 0.45 s between taps. Pressing anoth
 changing modifiers during the gesture cancels it.
 
 Right-click a translated line to replace the sentence. ⌘Z undoes it.
-In Claude and ChatGPT, ⌥⏎ translates the whole draft into the first
-learning language and leaves it unsent. The app lives in
+“⌥⏎ Translate in place” works independently of previews in compatible
+editable fields across apps. It translates the selection into the first
+learning language using Apple's local translator. With no selection, it
+uses the current paragraph, or the whole draft in ChatGPT and Claude.
+It leaves the result unsent. The app passes ⌥⏎ through if the field is
+protected, the app is excluded, or no writable target is confirmed within
+100 ms. A change of focus, selection or text cancels the pending edit.
+The app lives in
 `~/Applications/Hidden.noindex/` on the owner's Mac, out of Spotlight.
 
 The Mac asks for the focused field once per activation through

@@ -178,6 +178,7 @@ svg.i { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-widt
 #mac-preview { margin-top: 36px; scroll-margin: 24px; }
 .mac-chat { background: #191919; color: #f5f5f5; border-radius: 16px; padding: 32px 16px 18px; font: 17px/1.4 system-ui, sans-serif; }
 .mac-line { display: flex; gap: 6px; width: fit-content; max-width: min(880px, 94%); margin: 0 auto 6px; padding: 7px 12px; border: 1px solid #414143; border-radius: 9px; background: #202023; box-shadow: 0 4px 14px #0006; font-size: 14px; line-height: 18px; }
+.mac-line:is([lang="ja"],[lang="zh"]) { align-items: center; font-size: 16px; line-height: 21px; }
 .mac-line span { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .mac-sample { max-width: 980px; margin: auto; padding: 0 16px; }
 .mac-sample .mac-line { margin: 0 0 6px -12px; max-width: 100%; box-sizing: border-box; }
@@ -547,7 +548,7 @@ svg.i { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-widt
         <div class="row on">Preview selected text</div>
         <div class="row on">Copy a word when clicked</div>
         <div class="row on">Say a word when clicked</div>
-        <div class="row on">⌥⏎ in ChatGPT and Claude: into my language</div><hr>
+        <div class="row on">⌥⏎ Translate in place</div><hr>
         <div class="row">Translation languages…</div>
       </div>
     </div>
@@ -555,7 +556,12 @@ svg.i { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-widt
   <section id="mac-preview">
     <h2>Mac · Double ⌘ · Demo</h2>
     <div class="mac-chat">
-      <div class="mac-sample"><div class="mac-line" lang="fr">🇫🇷 <span>Si le temps reste aussi beau demain, on pourrait prendre le premier train pour la côte et se promener sur la plage avant de rentrer dîner.</span></div></div>
+      <div class="mac-sample" id="mac-flags">
+        <div class="mac-line" lang="ja"><span>テスト</span></div>
+        <div class="mac-line" lang="ja"><span>テスト</span> 🇯🇵</div>
+        <div class="mac-line" lang="zh"><span>测试</span> 🇨🇳</div>
+      </div>
+      <div class="mac-sample"><div class="mac-line" lang="fr"><span>Si le temps reste aussi beau demain, on pourrait prendre le premier train pour la côte et se promener sur la plage avant de rentrer dîner.</span></div></div>
       <div class="mac-draft" lang="de">Wenn das Wetter morgen so schön bleibt, könnten wir den ersten Zug an die Küste nehmen und vor dem Abendessen am Strand spazieren gehen.
         <div aria-hidden="true">＋ <b>↑</b></div>
       </div>
@@ -564,7 +570,7 @@ svg.i { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-widt
           <button class="mac-close" aria-label="Close">✕</button><strong lang="fr">Donc</strong><br><span lang="de">also, folglich</span>
           <div><button aria-pressed="false">Learning</button><button aria-pressed="true">Known</button><button id="demo-copy">Copy</button></div>
         </div>
-        <div class="mac-line" lang="fr">🇫🇷 <span><button id="demo-word" aria-expanded="true" aria-controls="demo-card">Donc</button>, on part demain ?</span></div>
+        <div class="mac-line" lang="fr"><span><button id="demo-word" aria-expanded="true" aria-controls="demo-card">Donc</button>, on part demain ?</span></div>
       </div>
       <div class="mac-draft" lang="de">Also fahren wir morgen los?
         <div aria-hidden="true">＋ <b>↑</b></div>
