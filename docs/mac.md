@@ -69,6 +69,9 @@ https://claude.ai/artifact/BMPuXSqMHX8s5msaQwv6NV
   updates in place, keeping Learning, Known and Copy fixed. Clicking outside
   the card or pressing Escape closes it immediately. Escape goes through to
   the editor when no card is open. Clicking another word opens its card.
+  One blue figure marks singular and two mint figures mark plural.
+  A lavender badge with an outlined second figure says “Singular or plural”
+  when the dictionary allows both. Forms without a number tag have no badge.
 - Contextual meanings use Apple's on-device model with a ten-second timeout.
   The dictionary stays visible if the model is unavailable. Context is cached
   in memory for up to 128 lookups. Startup removes the old meanings.json

@@ -140,14 +140,89 @@ fn line_button(mtm: MainThreadMarker, title: &str, clicker: &Clicker) -> Retaine
     Retained::into_super(b)
 }
 
+// The shared form tags use these markers. Draw our own badges on the Mac.
+const SINGULAR: &str = "👤";
+const PLURAL: &str = "👨‍👨‍👧‍👦";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Number {
+    Singular,
+    Plural,
+    Either,
+}
+
+impl Number {
+    fn from_sub(sub: &str) -> Option<Self> {
+        let (grammar, _) = sub.split_once(" · ")?;
+        match (grammar.contains(SINGULAR), grammar.contains(PLURAL)) {
+            (true, false) => Some(Self::Singular),
+            (false, true) => Some(Self::Plural),
+            (true, true) => Some(Self::Either),
+            _ => None,
+        }
+    }
+
+    fn name(self) -> &'static str {
+        match self {
+            Self::Singular => "Singular",
+            Self::Plural => "Plural",
+            Self::Either => "Singular or plural",
+        }
+    }
+
+    fn badge(self, mtm: MainThreadMarker) -> Option<Retained<objc2_app_kit::NSImageView>> {
+        use objc2::AnyThread;
+        use objc2_app_kit::{NSImage, NSImageView};
+        let svg: &[u8] = match self {
+            Self::Singular => include_bytes!("../assets/grammar/singular.svg"),
+            Self::Plural => include_bytes!("../assets/grammar/plural.svg"),
+            Self::Either => include_bytes!("../assets/grammar/either.svg"),
+        };
+        let image = NSImage::initWithData(NSImage::alloc(), &objc2_foundation::NSData::with_bytes(svg))?;
+        let name = NSString::from_str(self.name());
+        image.setAccessibilityDescription(Some(&name));
+        let icon = NSImageView::imageViewWithImage(&image, mtm);
+        icon.setToolTip(Some(&name));
+        Some(icon)
+    }
+
+    // Keep readings, person, tense and lemma. Spell out a shared form even
+    // with the badge, since the optional second figure can be unfamiliar.
+    fn detail(self, head: &str, sub: &str, has_badge: bool) -> String {
+        let Some((grammar, lemma)) = sub.split_once(" · ") else { return sub.to_owned() };
+        let mut parts = Vec::new();
+        if self == Self::Either || !has_badge {
+            parts.push(self.name());
+        }
+        let mut tags = grammar.split_whitespace().peekable();
+        while let Some(tag) = tags.next() {
+            if tag.contains(SINGULAR) || tag.contains(PLURAL) {
+                // A shared form can use a slash or separate tags joined by "or".
+                if self == Self::Either && matches!(tags.peek(), Some(&"or" | &"and" | &"/")) && matches!(tags.clone().nth(1), Some(SINGULAR | PLURAL)) {
+                    tags.next();
+                }
+                parts.extend(tag.split('/').filter(|t| !matches!(*t, SINGULAR | PLURAL | "")));
+            } else {
+                parts.push(tag);
+            }
+        }
+        if head == lemma {
+            parts.join(" ")
+        } else if parts.is_empty() {
+            lemma.to_owned()
+        } else {
+            format!("{} · {lemma}", parts.join(" "))
+        }
+    }
+}
+
 /// A dictionary may append the number of the base form to an inherited
 /// definition, even though the user clicked the opposite inflection.
 pub fn card_gloss(sub: &str, gloss: &str) -> String {
-    let Some((grammar, _)) = sub.split_once(" · ") else { return gloss.to_owned() };
-    let suffix = match (grammar.contains("👨‍👨‍👧‍👦"), grammar.contains('👤')) {
-        (true, false) => " (singular)",
-        (false, true) => " (plural)",
-        _ => return gloss.to_owned(),
+    let suffix = match Number::from_sub(sub) {
+        Some(Number::Plural) => " (singular)",
+        Some(Number::Singular) => " (plural)",
+        Some(Number::Either) | None => return gloss.to_owned(),
     };
     gloss.split('\n').map(|line| {
         line.split("; ").map(|sense| sense.strip_suffix(suffix).unwrap_or(sense)).collect::<Vec<_>>().join("; ")
@@ -824,6 +899,8 @@ impl View {
         const W: f64 = 282.0;
         const PAD: f64 = 14.0;
         const FOOTER: f64 = 34.0;
+        const BADGE_W: f64 = 24.0;
+        const BADGE_H: f64 = 20.0;
         let Some(content) = self.card_bg.contentView() else { return };
         for v in content.subviews().iter() {
             v.removeFromSuperview();
@@ -833,32 +910,45 @@ impl View {
         word.setFont(Some(&NSFont::systemFontOfSize_weight(18.0, unsafe { objc2_app_kit::NSFontWeightSemibold })));
         word.setLineBreakMode(objc2_app_kit::NSLineBreakMode::ByTruncatingTail);
         word.setAllowsExpansionToolTips(true);
-        let wrapped = |text: &str, size, grey, lines| {
+        let wrapped = |text: &str, size, grey, lines, max_width| {
             let l = NSTextField::wrappingLabelWithString(&NSString::from_str(text), mtm);
             l.setFont(Some(&NSFont::systemFontOfSize(size)));
             let color = if grey { rgb(0.70, 0.70, 0.73) } else { rgb(0.91, 0.91, 0.93) };
             l.setTextColor(Some(&color));
             l.setMaximumNumberOfLines(lines);
             l.setAllowsExpansionToolTips(true);
-            l.setPreferredMaxLayoutWidth(width);
+            l.setPreferredMaxLayoutWidth(max_width);
             l
         };
-        // Keep the full form and any reading together, using text for number.
-        let sub = sub.replace("👨‍👨‍👧‍👦", "plural").replace('👤', "singular");
-        let small = (!sub.is_empty()).then(|| wrapped(&sub, 12.0, true, 2));
-        let measure = |l: &NSTextField| l.sizeThatFits(NSSize::new(width, 200.0)).height.ceil();
-        let sh = small.as_ref().map_or(0.0, |l| measure(l) + 2.0);
+        let number = Number::from_sub(sub);
+        let badge = number.and_then(|n| n.badge(mtm));
+        let detail = number.map_or_else(|| sub.to_owned(), |n| n.detail(head, sub, badge.is_some()));
+        let inset = if badge.is_some() { BADGE_W + 6.0 } else { 0.0 };
+        let detail_w = width - inset;
+        let small = (!detail.is_empty()).then(|| wrapped(&detail, 12.0, true, 2, detail_w));
+        let measure = |l: &NSTextField, w| l.sizeThatFits(NSSize::new(w, 200.0)).height.ceil();
+        let text_h = small.as_ref().map_or(0.0, |l| measure(l, detail_w));
+        let (row_h, gap) = match (&badge, &small) {
+            (Some(_), _) => (text_h.max(BADGE_H), 6.0),
+            (None, Some(_)) => (text_h, 2.0),
+            (None, None) => (0.0, 0.0),
+        };
         // Reserve the line break for a picked sense before it arrives.
-        let mean = wrapped(&meaning.replacen("; ", "\n", 1), 14.0, false, 5);
-        let mh = measure(&mean).max(18.0);
-        let h = 12.0 + 23.0 + sh + 7.0 + mh + 12.0 + FOOTER;
+        let mean = wrapped(&meaning.replacen("; ", "\n", 1), 14.0, false, 5, width);
+        let mh = measure(&mean, width).max(18.0);
+        let h = 12.0 + 23.0 + gap + row_h + 7.0 + mh + 12.0 + FOOTER;
         self.card_size.set((W, h));
         self.card_bg.setFrame(rect(0.0, 0.0, W, h));
         let y = h - 12.0 - 23.0;
         word.setFrame(rect(PAD, y, width - 24.0, 23.0));
         content.addSubview(&word);
+        let middle = y - gap - row_h / 2.0;
+        if let Some(icon) = badge {
+            icon.setFrame(rect(PAD, middle - BADGE_H / 2.0, BADGE_W, BADGE_H));
+            content.addSubview(&icon);
+        }
         if let Some(l) = small {
-            l.setFrame(rect(PAD, y - sh, width, sh - 2.0));
+            l.setFrame(rect(PAD + inset, middle - text_h / 2.0, detail_w, text_h));
             content.addSubview(&l);
         }
         mean.setFrame(rect(PAD, FOOTER + 12.0, width, mh));
@@ -918,6 +1008,25 @@ mod tests {
     const H: f64 = 1080.0;
     const VIS: Rect = Rect { x: 0.0, y: 0.0, w: 1920.0, h: 1050.0 };
     const SIZE: (f64, f64) = (400.0, 150.0);
+
+    #[test]
+    fn badges_preserve_the_other_tags_and_explain_shared_forms() {
+        for (sub, number, detail) in [
+            ("👨‍👨‍👧‍👦 · quelque", Number::Plural, "quelque"),
+            ("3rd 👤 ▶ · aller", Number::Singular, "3rd ▶ · aller"),
+            ("1st/3rd 👤 ▶ · parler", Number::Singular, "1st/3rd ▶ · parler"),
+            ("👤/👨‍👨‍👧‍👦 · souris", Number::Either, "Singular or plural · souris"),
+            ("👨‍👨‍👧‍👦 or 👤 · souris", Number::Either, "Singular or plural · souris"),
+        ] {
+            assert_eq!(Number::from_sub(sub), Some(number));
+            assert_eq!(number.detail("", sub, true), detail);
+        }
+        assert_eq!(Number::Either.detail("souris", "👤/👨‍👨‍👧‍👦 · souris", true), "Singular or plural");
+        assert_eq!(Number::Plural.detail("quelques", "👨‍👨‍👧‍👦 · quelque", false), "Plural · quelque");
+        for sub in ["", "えき", "⏪ participle · aller"] {
+            assert_eq!(Number::from_sub(sub), None);
+        }
+    }
 
     #[test]
     fn number_of_the_base_form_does_not_contradict_the_heading() {

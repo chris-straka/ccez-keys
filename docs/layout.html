@@ -185,7 +185,9 @@ svg.i { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-widt
 .mac-word { margin-top: 26px; scroll-margin-top: 24px; }
 .mac-card { box-sizing: border-box; width: min(282px, 100%); padding: 12px 14px 0; margin: 0 0 6px -12px; border-radius: 9px; background: #202023; color: #eee; font-size: 14px; box-shadow: 0 4px 14px #0006; }
 .mac-card strong { display: block; font-size: 18px; font-weight: 600; line-height: 23px; }
-.mac-card small { display: block; color: #b3b3b9; font-size: 12px; margin: 2px 0 7px; }
+.mac-card small { display: flex; align-items: center; gap: 6px; color: #b3b3b9; font-size: 12px; margin: 6px 0 7px; }
+.mac-numbers { display: flex; flex-wrap: wrap; gap: 14px; margin: 12px 0; font-size: 13px; }
+.mac-numbers span { display: inline-flex; gap: 6px; align-items: center; }
 .mac-card div { margin: 12px -14px 0; border-top: 1px solid #414143; display: flex; color: white; font-size: 13px; }
 .mac-card div button { flex: 1; height: 34px; }
 .mac-card div button + button { border-left: 1px solid #414143; border-radius: 0; }
@@ -591,7 +593,7 @@ svg.i { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-widt
       </div>
       <div class="mac-sample mac-word" id="mac-word">
         <div class="mac-card" id="demo-card">
-          <button class="mac-close" aria-label="Close">×</button><strong lang="fr">quelques</strong><small>plural · <span lang="fr">quelque</span></small><span lang="de">einige, ein paar</span>
+          <button class="mac-close" aria-label="Close">×</button><strong lang="fr">quelques</strong><small><img src="../desktop/assets/grammar/plural.svg" alt="Plural"><span lang="fr">quelque</span></small><span lang="de">einige, ein paar</span>
           <div><button aria-pressed="false">Learning</button><button aria-pressed="true">Known</button><button id="demo-copy">Copy</button></div>
         </div>
         <div class="mac-line" lang="fr"><span>Il reste <button id="demo-word" aria-expanded="true" aria-controls="demo-card">quelques</button> places.</span></div>
@@ -599,6 +601,11 @@ svg.i { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-widt
       <div class="mac-draft" lang="de">Es sind noch ein paar Plätze frei.
         <div aria-hidden="true">＋ <b>↑</b></div>
       </div>
+    </div>
+    <div class="mac-numbers" id="mac-numbers">
+      <span><img src="../desktop/assets/grammar/singular.svg" alt="">Singular</span>
+      <span><img src="../desktop/assets/grammar/plural.svg" alt="">Plural</span>
+      <span><img src="../desktop/assets/grammar/either.svg" alt="">Singular or plural</span>
     </div>
   </section>
 
