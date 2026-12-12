@@ -3,6 +3,8 @@ package uk.ccez.keys.learn
 import android.content.Context
 import org.json.JSONArray
 import java.io.File
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 
 /**
  * The last 30 things copied (text), newest first, kept in the app's own
@@ -31,24 +33,27 @@ object Clips {
         runCatching { pinFile(ctx).writeText(JSONArray(l).toString()) }
     }
 
-    fun all(ctx: Context): List<String> {
+    @Synchronized fun all(ctx: Context): List<String> {
         items?.let { return it }
         val l = runCatching { JSONArray(file(ctx).readText()).let { a -> (0 until a.length()).map(a::getString) } }.getOrDefault(emptyList())
         return l.toMutableList().also { items = it }
     }
 
-    fun add(ctx: Context, text: String) {
+    /** Connect must not acknowledge an item until the history file has been replaced. */
+    @Synchronized fun add(ctx: Context, text: String): Boolean {
         val l = all(ctx).toMutableList()
         l.remove(text)
         l.add(0, text)
-        save(ctx, l.take(MAX))
+        val kept = l.take(MAX)
+        if (!save(ctx, kept)) return false
         val now = System.currentTimeMillis()
         prefs(ctx).edit().putLong("text-at", now).apply()
         // When each was copied, to put them in order with pictures and screenshots.
         val at = times(ctx)
         at.put(text, now)
-        at.keys().asSequence().toList().filter { it !in l.take(MAX) }.forEach(at::remove)
+        at.keys().asSequence().toList().filter { it !in kept }.forEach(at::remove)
         runCatching { timeFile(ctx).writeText(at.toString()) }
+        return true
     }
 
     private fun timeFile(ctx: Context) = File(ctx.filesDir, "clips-at.json")
@@ -97,14 +102,31 @@ object Clips {
         return out + pics
     }
 
-    fun remove(ctx: Context, text: String) {
+    @Synchronized fun remove(ctx: Context, text: String) {
         save(ctx, all(ctx) - text)
         if (text in pinned(ctx)) pin(ctx, text, false)
     }
 
-    private fun save(ctx: Context, l: List<String>) {
+    private fun save(ctx: Context, l: List<String>): Boolean {
+        if (!replaceHistory(file(ctx), JSONArray(l).toString())) return false
         items = l.toMutableList()
-        runCatching { file(ctx).writeText(JSONArray(l).toString()) }
+        return true
+    }
+}
+
+// One writer under the Clips lock. On a full disk the previous file survives
+// and the same staging file is reused after an interrupted process.
+internal fun replaceHistory(file: File, contents: String): Boolean {
+    val part = File(file.parentFile, file.name + ".part")
+    if (file.isDirectory || part.isDirectory) return false
+    return try {
+        part.writeText(contents)
+        Files.move(part.toPath(), file.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+        true
+    } catch (_: java.io.IOException) {
+        false
+    } finally {
+        part.delete()
     }
 }
 

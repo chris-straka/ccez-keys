@@ -3,8 +3,31 @@ package uk.ccez.keys
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertEquals
+import uk.ccez.keys.learn.replaceHistory
 
 class ConnectTest {
+    @Test fun historyWriteMustSucceedBeforeReceipt() {
+        val dir = java.nio.file.Files.createTempDirectory("clips").toFile()
+        try {
+            val file = dir.resolve("clips.json")
+            val part = dir.resolve("clips.json.part")
+            assertTrue(replaceHistory(file, "bonjour"))
+            // A failed write keeps the last good copy.
+            assertTrue(part.mkdir())
+            assertFalse(replaceHistory(file, "merci"))
+            assertEquals("bonjour", file.readText())
+            part.delete()
+            assertTrue(replaceHistory(file, "merci"))
+            assertEquals("merci", file.readText())
+            // A failed rename mustn't leave an item that looks delivered.
+            assertTrue(file.delete() && file.mkdir())
+            assertFalse(replaceHistory(file, "salut"))
+            assertFalse(part.exists())
+        } finally { dir.deleteRecursively() }
+    }
+
     @Test fun streamedAndFixedLength() {
         val data = ByteArray(16385) { it.toByte() }
         for (size in listOf(-1, data.size)) {

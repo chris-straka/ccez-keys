@@ -41,39 +41,49 @@ object Incoming {
                 backoff = (backoff * 2).coerceAtMost(30_000L)
                 continue
             }
-            backoff = 1500L
             val item = reply.optJSONObject("item")
             wait = item == null
-            if (item == null) continue
-            val id = item.getString("id")
+            if (item == null) {
+                backoff = 1500L
+                continue
+            }
+            val id = item.optString("id")
             if (!idPattern.matches(id)) break
-            val bytes = Base64.decode(item.getString("data"), Base64.DEFAULT)
             val prefs = app.getSharedPreferences("received", Context.MODE_PRIVATE)
             if (prefs.getString("id", null) != id) {
-                when (item.getString("kind")) {
-                    "png" -> {
-                        if (bytes.size > 12*1024*1024) break
-                        val folder = dir(app).apply { mkdirs() }
-                        val file = File(folder, "$id.png")
-                        if (!file.exists()) {
-                            val tmp = File.createTempFile("inbox", ".part", folder)
-                            try {
-                                tmp.writeBytes(bytes)
-                                check(tmp.renameTo(file))
-                            } finally { tmp.delete() }
-                        }
+                val stored = try {
+                    val bytes = Base64.decode(item.optString("data"), Base64.DEFAULT)
+                    when (item.optString("kind")) {
+                        "png" -> bytes.size in 1..12*1024*1024 && storeImage(app, id, bytes)
+                        "text" -> bytes.size in 1..65536 && Clips.add(app, bytes.decodeToString())
+                        else -> false
                     }
-                    "text" -> {
-                        if (bytes.size > 65536) break
-                        val text = bytes.decodeToString()
-                        withContext(Dispatchers.Main) { Clips.add(app, text) }
-                    }
-                    else -> break
+                } catch (_: java.io.IOException) {
+                    false
+                } catch (_: IllegalArgumentException) {
+                    false
                 }
-                check(prefs.edit().putString("id", id).commit())
+                if (!stored || !prefs.edit().putString("id", id).commit()) {
+                    // Leave the item on the Mac and retry while the field is still eligible.
+                    delay(backoff)
+                    backoff = (backoff * 2).coerceAtMost(30_000L)
+                    continue
+                }
             }
+            backoff = 1500L
             withContext(Dispatchers.Main) { arrived() }
             if (!Connect.ack(app, id)) delay(1500)
         }
+    }
+
+    private fun storeImage(ctx: Context, id: String, bytes: ByteArray): Boolean {
+        val folder = dir(ctx).apply { mkdirs() }
+        val file = File(folder, "$id.png")
+        if (file.isFile && file.length() == bytes.size.toLong()) return true
+        val tmp = File.createTempFile("inbox", ".part", folder)
+        return try {
+            tmp.writeBytes(bytes)
+            tmp.renameTo(file)
+        } finally { tmp.delete() }
     }
 }
