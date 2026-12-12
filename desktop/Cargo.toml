@@ -43,5 +43,7 @@ block2 = "0.6"
 objc2-foundation = "0.3"
 objc2-app-kit = "0.3"
 objc2-avf-audio = { version = "0.3", default-features = false, features = ["std", "AVSpeechSynthesis"] }
-tray-icon = "0.26"
 unicode-segmentation = "1"
+
+[target.'cfg(target_os = "macos")'.build-dependencies]
+cc = "1"

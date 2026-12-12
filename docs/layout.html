@@ -193,6 +193,17 @@ svg.i { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-widt
 .mac-draft { max-width: 980px; margin: auto; padding: 16px; background: #303030; border-radius: 26px; }
 .mac-draft div { margin-top: 18px; display: flex; justify-content: space-between; }
 .mac-draft b { background: white; color: black; border-radius: 50%; width: 28px; text-align: center; line-height: 28px; }
+#mac-menu { margin: 32px auto; scroll-margin: 20px }
+.keys-menu { font: 14px/1.4 -apple-system, system-ui, sans-serif; width: min(100%, 304px); margin: auto; color: #f2f2f2 }
+.keys-menu .bar { text-align: right; background: #080808; padding: 6px 24px }
+.keys-menu .list { background: #29292b; padding: 6px; border: 1px solid #525254; border-radius: 14px }
+.keys-menu .row { padding: 3px 8px 3px 26px; border-radius: 6px; position: relative }
+.keys-menu .row:hover { background: #1678eb }
+.keys-menu .on::before { content: "✓"; position: absolute; left: 7px }
+.keys-menu i { display: inline-block; min-width: 20px; font: 600 12px/15px system-ui; border-radius: 4px; background: #ddd; color: #29292b; text-align: center; margin-right: 8px }
+.keys-menu .bar i { background: none; color: white; border: 1.5px solid; line-height: 13px }
+.keys-menu hr { border: 0; border-top: 1px solid #535355; margin: 5px 8px }
+.keys-menu small { float: right; font: inherit; color: #d0d0d0 }
 </style>
 
 <svg width="0" height="0" style="position:absolute" aria-hidden="true">
@@ -506,6 +517,28 @@ svg.i { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-widt
 
   </div>
 
+  <section id="mac-menu">
+    <h2>Mac · Keyboard menu</h2>
+    <div class="keys-menu">
+      <div class="bar"><i>US</i></div>
+      <div class="list">
+        <div class="row"><i>拼</i>Pinyin – Simplified</div>
+        <div class="row on"><i>US</i>U.S.</div>
+        <div class="row"><i>CA</i>Canadian – CSA</div>
+        <div class="row"><i>あ</i>Japanese</div>
+        <div class="row"><i>한</i>2-Set Korean</div><hr>
+        <div class="row">⌨　Show Emoji &amp; Symbols</div>
+        <div class="row">⌨　Show Keyboard Viewer</div><hr>
+        <div class="row on"><small>⌘⌘</small>Translate as I type</div>
+        <div class="row"><small>⇧⌘</small>Show French</div>
+        <div class="row"><small>❯</small>Translation settings</div>
+        <div class="row"><small>❯</small>Words on screen</div><hr>
+        <div class="row">Open Keyboard Settings…</div>
+        <div class="row on">Open at login</div>
+        <div class="row">Quit ccez-keys</div>
+      </div>
+    </div>
+  </section>
   <section id="mac-preview">
     <h2>Mac · Double ⌘ · Demo</h2>
     <div class="mac-chat">

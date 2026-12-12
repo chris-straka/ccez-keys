@@ -42,13 +42,13 @@ struct Tap {
     fire: Box<dyn Fn() + Send>,
     /// ⇧⌘3, 4, 5 or 6 pressed (a screenshot coming); the key goes on.
     shot: Box<dyn Fn() + Send>,
-    /// ⌘ tapped twice, with Shift held for language cycling.
+    /// Two bare ⌘ taps toggle, one tap with Shift cycles.
     summon: Box<dyn Fn(bool) + Send>,
     taps: std::cell::RefCell<DoubleTap>,
     start: std::time::Instant,
 }
 
-/// Two short ⌘ presses, either alone or with Shift held throughout.
+/// One short ⌘ press with Shift held throughout, or two bare presses.
 #[derive(Default)]
 pub struct DoubleTap {
     down_at: Option<u64>,
@@ -61,14 +61,14 @@ impl DoubleTap {
     const PRESS_MS: u64 = 300;
     const GAP_MS: u64 = 450;
 
-    /// The modifiers changed (`flags` as they are now, at `now` ms): true on the second tap.
+    /// The modifiers changed (`flags` as they are now, at `now` ms): true on a complete gesture.
     pub fn flags(&mut self, flags: u64, now: u64) -> bool {
         const CMD: u64 = 0x0010_0000;
         const MODS: u64 = 0x0002_0000 | 0x0004_0000 | 0x0008_0000 | CMD | 0x0080_0000; // shift, control, option, command, fn
         const SHIFT: u64 = 0x0002_0000;
         let shifted = flags & SHIFT != 0;
-        // Shift has to be held before both taps and through both releases.
-        // Changing it mid-press, or pressing a shortcut, invalidates the pair.
+        // Shift has to be held before ⌘ and through its release.
+        // Changing it mid-press, or pressing a shortcut, invalidates the gesture.
         if shifted != self.shifted {
             self.shifted = shifted;
             self.key();
@@ -88,7 +88,7 @@ impl DoubleTap {
         if mods == 0 {
             if let Some(d) = self.down_at.take() {
                 if self.clean && now.saturating_sub(d) < Self::PRESS_MS {
-                    if self.last_tap.is_some_and(|l| now.saturating_sub(l) < Self::GAP_MS) {
+                    if self.shifted || self.last_tap.is_some_and(|l| now.saturating_sub(l) < Self::GAP_MS) {
                         self.last_tap = None;
                         return true;
                     }
@@ -100,8 +100,8 @@ impl DoubleTap {
             return false;
         }
         // Another modifier with it, or alone: not a ⌘ tap.
-        self.clean = false;
-        self.last_tap = None;
+        self.down_at = (flags & CMD != 0).then_some(now);
+        self.key();
         false
     }
 
@@ -200,7 +200,7 @@ pub fn scroll_tap(on: impl Fn() -> bool + 'static, step: impl Fn(f64, bool) + 's
 /// through it: on the main one it waited on the app's Accessibility reads):
 /// `on` says whether it applies now (the app in front, the switch); `fire`
 /// does the swap; `shot` runs before a screenshot key goes on; `summon` on a
-/// double ⌘ (it sees modifier changes too). All run on the tap's thread.
+/// double ⌘ or Shift then ⌘. All run on the tap's thread.
 pub fn start(on: impl Fn() -> bool + Send + 'static, fire: impl Fn() + Send + 'static, shot: impl Fn() + Send + 'static, summon: impl Fn(bool) + Send + 'static) -> bool {
     let (tx, rx) = std::sync::mpsc::channel();
     let spawned = std::thread::Builder::new().name("chat-swap tap".into()).spawn(move || {
@@ -336,15 +336,15 @@ mod tests {
     }
 
     #[test]
-    fn shift_held_across_two_taps_cycles_only() {
+    fn each_command_tap_with_shift_cycles() {
         let mut d = DoubleTap::default();
         let shift = 0x0002_0000;
         for (i, flags) in [shift, CMD_SHIFT, shift, CMD_SHIFT, shift, 0, CMD, 0, CMD, 0].into_iter().enumerate() {
             if d.flags(flags, i as u64 * 65) {
-                assert!(matches!(i, 4 | 9));
-                assert_eq!(d.shifted, i == 4);
+                assert!(matches!(i, 2 | 4 | 9));
+                assert_eq!(d.shifted, i != 9);
             } else {
-                assert!(!matches!(i, 4 | 9));
+                assert!(!matches!(i, 2 | 4 | 9));
             }
         }
     }
@@ -353,8 +353,10 @@ mod tests {
     fn mixed_taps_and_shift_command_shortcuts_do_nothing() {
         let shift = 0x0002_0000;
         let mut d = DoubleTap::default();
-        for (i, flags) in [CMD, 0, shift, CMD_SHIFT, shift, CMD_SHIFT, shift, CMD_SHIFT, shift, 0, CMD, 0].into_iter().enumerate() {
-            if i == 6 {
+        // Screenshot or other shortcut, Shift released first, Command
+        // pressed first, extra modifier, then one plain Command.
+        for (i, flags) in [shift, CMD_SHIFT, shift, CMD_SHIFT, CMD, 0, CMD, CMD_SHIFT, shift, shift | 0x80000, CMD_SHIFT | 0x80000, CMD_SHIFT, shift, 0, CMD, 0].into_iter().enumerate() {
+            if i == 2 {
                 d.key();
             }
             assert!(!d.flags(flags, i as u64 * 45));

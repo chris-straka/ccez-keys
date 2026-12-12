@@ -676,6 +676,7 @@ dependencies = [
  "atspi",
  "auto-launch",
  "block2 0.6.2",
+ "cc",
  "ccez-keys-core",
  "eframe",
  "futures-lite",

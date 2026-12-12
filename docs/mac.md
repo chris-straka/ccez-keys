@@ -12,7 +12,7 @@ https://claude.ai/artifact/BMPuXSqMHX8s5msaQwv6NV
    line being edited.
 2. Use the selected number of languages in learning order.
 3. Double-tap ⌘ to turn previews on or off in the current app. Hold Shift
-   through both taps to cycle through languages, including familiar ones.
+   and tap ⌘ once to cycle through languages, including familiar ones.
 4. Skip password fields and the apps excluded in the menu.
 5. Click a word for its meaning and the Learning and Known controls.
 
@@ -31,14 +31,17 @@ https://claude.ai/artifact/BMPuXSqMHX8s5msaQwv6NV
 - Reads the focused field off the main thread through Accessibility
   (`AXUIElement`: `AXStringForRange` near the cursor with `AXValue` fallback,
   selected range, bounds for the caret; label attributes cached per element),
-  never from a key tap (the tap sees only ⌥⏎, the screenshot keys and ⌘⌘): polls at 150 ms while active (input within 2 s, ⌥ held, or
+  never from a key tap (the tap sees only ⌥⏎, the screenshot keys, ⌘⌘ and ⇧⌘): polls at 150 ms while active (input within 2 s, ⌥ held, or
   translation in flight), drops to 1.5 s when idle, and stops while asleep,
   locked, paused or in quiet apps.
-- Shares `ccez-clip`'s menu bar feather: when `ccez-clip` runs, its menu is
-  served over `menu.sock` inside `ccez-clip`'s popup settings; otherwise it
-  shows its own feather fallback icon. It finds `ccez-clip` coming and going by
-  observing `NSWorkspace.runningApplications` (the launch/quit notifications skip
-  accessory apps) and logs each show/hide of the fallback icon to `mac.log`.
+- The native menu in `desktop/mac/KeyboardMenu.m` follows the active macOS
+  input source. Carbon Text Input Sources supplies the enabled keyboards,
+  switches them and opens Emoji & Symbols. The badge follows external
+  switches too. The separate translation list comes from `languages.learning`.
+- Keyboard Viewer uses the system Input menu's private viewer controller
+  when present. If it disappears, the command opens Keyboard Settings.
+  To bring back Apple's menu, use Keyboard → Text Input → Edit → Show Input
+  menu in menu bar. The system's input sources stay installed either way.
 - Apple's on-device translation (macOS 15+, Translation framework) through
   a small Swift helper; the AI rewords after a pause, answers cached.
 
@@ -46,7 +49,7 @@ https://claude.ai/artifact/BMPuXSqMHX8s5msaQwv6NV
 
 - Languages appear in order (1/2/4/6/8/All, default 1), with furigana and
   per-character pinyin. Automatic previews skip fully known translations
-  and translations identical to the original. Shift-double-⌘ allows both.
+  and translations identical to the original. Shift + ⌘ allows both.
 - Keyboard abbreviations such as “cmd” carried over from the source are
   dimmed and left out of vocabulary study. They stay in the translation.
 - Word cards open above the clicked word when space permits. The card
@@ -87,18 +90,14 @@ want. Pause is not the right word for it." So:
   window's empty parts through Accessibility (2026-11-13 to 11-18), which
   kept missing text (Chromium apps share their page only after a wake, and
   switch it off again).
-- **"Translate as I type"** (a tick, first in the menu) replaces Pause /
-  Resume, and is kept across restarts (prefs `paused`). Off, it stops only
-  the typing and selection preview and the reading of the typed field.
-  Words on screen and ⌥⏎ have their own switches and no longer stop with it.
-- **The menu** (`menu_ipc::build_menu`): Translate as I type, Off in <front
-  app>, Words on screen ▸, then Translation settings ▸ (Languages shown,
-  readings, selected text, copy and say on click, ⌥⏎, Translation
-  languages…), then Open at login and Quit. ccez-clip shows it on a right
-  click on the feather and from ⚙ in its popup, with its own Clipboard
-  history ▸ after Translation settings, and one Open at login, Check for
-  updates, both versions and one Quit for both apps (it drops `login` and
-  `quit` from this menu). The menu reply carries `version`.
+- **Translate as I type** reflects whether previews are on in the current
+  app. The menu and ⌘⌘ control the same session. When the field has a
+  sentence, the menu names the next language in the cycle. Choosing it
+  leaves the input source unchanged.
+- **Translation settings** includes “Only after ⌘⌘”, per-app exclusions,
+  language count, readings, selection, word actions and chat replacement.
+  Words on screen, Open at login and Quit belong to ccez-keys. There is
+  no shared menu socket or dependency on ccez-clip.
 
 ## Only after ⌘⌘
 
@@ -108,7 +107,7 @@ an edit it waits for 650 ms of quiet, then checks the languages in learning
 order and shows the first translation with an unfamiliar word. A new edit
 hides the old preview and card. Double-tap ⌘ again or switch apps to stop.
 
-While translation is on, hold Shift and double-tap ⌘ to see the first
+While translation is on, hold Shift and tap ⌘ once to see the first
 learning language even if every word is known. This also works when the
 automatic search found nothing. If the first language is already showing,
 the gesture goes straight to the next one. Repeat to cycle in learning
@@ -116,8 +115,8 @@ order, one language at a time. Unavailable languages are skipped. Editing
 the sentence restores automatic choice. Vocabulary marks stay intact.
 
 “Only after ⌘⌘” is on by default. Uncheck it for automatic previews in
-all enabled apps. Shift-double-⌘ works in either mode. Each tap must take
-under 0.3 s, with less than 0.45 s between taps. Pressing another key or
+all enabled apps. Shift + ⌘ works in either mode. Each tap must take
+under 0.3 s. For the toggle, leave less than 0.45 s between taps. Pressing another key or
 changing modifiers during the gesture cancels it.
 
 Right-click a translated line to replace the sentence. ⌘Z undoes it.

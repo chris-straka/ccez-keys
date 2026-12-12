@@ -108,16 +108,22 @@ impl Preview {
     /// The first cycle recovers the first language even if it was skipped.
     /// Advance from the actual result when an unavailable language was skipped.
     #[cfg(any(target_os = "macos", test))]
-    pub fn cycle(&mut self, langs: &[String]) {
+    pub fn next_language(&self, langs: &[String]) -> Option<usize> {
         if self.sentence.is_empty() || langs.is_empty() || !self.swapped.is_empty() {
-            return;
+            return None;
         }
         let visible = self.line.first().filter(|_| self.complete && self.asked).and_then(|r| langs.iter().position(|l| l == &r.lang));
-        self.manual = Some(match self.manual {
+        Some(match self.manual {
             None if visible != Some(0) => 0,
             Some(index) => (visible.unwrap_or(index) + 1) % langs.len(),
             None => 1 % langs.len(),
-        });
+        })
+    }
+
+    #[cfg(any(target_os = "macos", test))]
+    pub fn cycle(&mut self, langs: &[String]) {
+        let Some(index) = self.next_language(langs) else { return };
+        self.manual = Some(index);
         self.redo();
     }
 
@@ -494,7 +500,6 @@ mod tests {
         r.tick(1000, "Hi. We went to", None);
         assert_eq!(r.tick(1300, "Hi. We went to", None).ask.unwrap().text, "We went to");
     }
-
 }
 
 /// Characters with no look of their own: zero-width spaces and joiners,

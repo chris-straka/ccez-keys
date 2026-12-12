@@ -29,7 +29,7 @@ mod learn;
 #[cfg(target_os = "macos")]
 mod meaning;
 #[cfg(target_os = "macos")]
-mod menu_ipc;
+mod menu;
 mod model;
 mod paths;
 #[cfg(not(target_os = "macos"))]
@@ -63,9 +63,6 @@ mod app {
         NSWorkspaceScreensDidSleepNotification, NSWorkspaceScreensDidWakeNotification,
     };
     use objc2_foundation::{NSDistributedNotificationCenter, NSNotification, NSNotificationName, NSString, NSTimer};
-    use tray_icon::menu::{CheckMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem, Submenu};
-    use tray_icon::{TrayIcon, TrayIconBuilder};
-
     use ccez_keys_core::text::{looks_secret, sentence_of};
 
     use crate::view::View;
@@ -93,13 +90,6 @@ mod app {
         "com.apple.keychainaccess",
         "com.apple.Passwords",
     ];
-
-    struct FallbackTray {
-        _tray: TrayIcon,
-        off_here: CheckMenuItem,
-        languages: MenuItem,
-        front: Cell<bool>,
-    }
 
     struct App {
         view: View,
@@ -138,12 +128,7 @@ mod app {
         ask_in_flight: Arc<AtomicBool>,
         ax_field: Arc<Mutex<Option<crate::model::Field>>>,
         ax_signal: Arc<(Mutex<AxWake>, Condvar)>,
-        ipc_queue: crate::menu_ipc::Queue,
-        tray_events: Arc<Mutex<Vec<String>>>,
         ui_timer: Cell<Option<objc2::rc::Retained<NSTimer>>>,
-        fallback_tray: RefCell<Option<FallbackTray>>,
-        last_missing: RefCell<Vec<String>>,
-        last_tray_front: RefCell<Option<(String, String, bool)>>,
     }
 
     #[derive(Default)]
@@ -845,7 +830,6 @@ mod app {
         let chat_swap_on = Arc::new(AtomicBool::new(prefs.chat_swap));
         let ax_field: Arc<Mutex<Option<crate::model::Field>>> = Arc::default();
         let ax_signal: Arc<(Mutex<AxWake>, Condvar)> = Arc::default();
-        let ipc_queue: crate::menu_ipc::Queue = Arc::default();
         let wake: Arc<dyn Fn() + Send + Sync> = Arc::new(wake_main);
 
         let app: &'static App = Box::leak(Box::new(App {
@@ -880,12 +864,7 @@ mod app {
             ask_in_flight,
             ax_field,
             ax_signal,
-            ipc_queue: ipc_queue.clone(),
-            tray_events: Arc::default(),
             ui_timer: Cell::new(None),
-            fallback_tray: RefCell::new(None),
-            last_missing: RefCell::new(Vec::new()),
-            last_tray_front: RefCell::new(None),
         }));
         APP_REF.with(|c| c.set(Some(app)));
         crate::speak::set_on(app.prefs.borrow().speak);
@@ -895,10 +874,9 @@ mod app {
         crate::float::set_capturing_ui(cap_up);
 
         sync_front_app(app);
-        sync_fallback_tray(mtm, app);
+        // An independent status item. No shared settings, login or quit with Clip.
+        unsafe { keys_start_menu(populate_menu, menu_action) };
         start_observers(app);
-        watch_running_apps(mtm);
-        crate::menu_ipc::serve(dirs().join("menu.sock"), ipc_queue, wake.clone(), log);
         start_ax_thread(
             app.awake.clone(),
             app.front_quiet.clone(),
@@ -1122,33 +1100,48 @@ mod app {
             }));
         });
 
-        {
-            let q = app.tray_events.clone();
-            MenuEvent::set_event_handler(Some(move |e: MenuEvent| {
-                q.lock().unwrap().push(e.id.0);
-                wake_main();
-            }));
-        }
-
         drain_and_tick(mtm, app);
         nsapp.run();
     }
 
-    fn menu_bar_image() -> objc2::rc::Retained<objc2_app_kit::NSImage> {
-        use objc2::AllocAnyThread;
-        use objc2_app_kit::{NSBitmapImageRep, NSImage};
-        use objc2_foundation::NSData;
-        let size = objc2_foundation::NSSize::new(16.0, 16.0);
-        let img = NSImage::initWithSize(NSImage::alloc(), size);
-        for png in [&include_bytes!("../assets/menubar-feather-16.png")[..], &include_bytes!("../assets/menubar-feather-32.png")[..]] {
-            if let Some(rep) = NSBitmapImageRep::imageRepWithData(&NSData::with_bytes(png)) {
-                rep.setSize(size);
-                img.addRepresentation(&rep);
+    use std::ffi::{CStr, c_char, c_void};
+
+    unsafe extern "C" {
+        fn keys_start_menu(populate: extern "C" fn(*mut c_void), action: extern "C" fn(*const c_char, *const c_char));
+        fn keys_append_menu(menu: *mut c_void, bytes: *const u8, len: usize);
+    }
+
+    // AppKit calls these synchronously on the main thread. No pointers
+    // cross the lifetime of the call that supplies them.
+    extern "C" fn populate_menu(menu: *mut c_void) {
+        let Some(app) = APP_REF.with(|c| c.get()) else { return };
+        let state = menu_state(app);
+        let mut items: Vec<_> = crate::menu::build_menu(&state).iter().map(crate::menu::Node::to_json).collect();
+        for item in &mut items {
+            match item["id"].as_str() {
+                Some("translate") if state.shortcut => item["shortcut"] = "⌘⌘".into(),
+                Some("cycle") => item["shortcut"] = "⇧⌘".into(),
+                _ => {}
             }
         }
-        img.setTemplate(true);
-        img.setAccessibilityDescription(Some(&NSString::from_str("ccez-keys")));
-        img
+        if let Ok(data) = serde_json::to_vec(&items) {
+            unsafe { keys_append_menu(menu, data.as_ptr(), data.len()) };
+        }
+    }
+
+    extern "C" fn menu_action(id: *const c_char, arg: *const c_char) {
+        let Some(mtm) = MainThreadMarker::new() else { return };
+        let Some(app) = APP_REF.with(|c| c.get()) else { return };
+        if id.is_null() {
+            return;
+        }
+        let Ok(id) = unsafe { CStr::from_ptr(id) }.to_str() else { return };
+        let arg = if arg.is_null() { None } else { unsafe { CStr::from_ptr(arg) }.to_str().ok() };
+        match apply_action(mtm, app, id, arg) {
+            Ok(true) => std::process::exit(0),
+            Ok(false) => wake_main(),
+            Err(_) => log("warn", "menu action unavailable"),
+        }
     }
 
     fn missing_flags(app: &App) -> Vec<String> {
@@ -1156,15 +1149,16 @@ mod app {
         missing.iter().map(|l| app.flags.get(l).cloned().unwrap_or_else(|| l.clone())).collect()
     }
 
-    fn menu_state(app: &App, front_override: Option<(String, String)>) -> crate::menu_ipc::MenuState {
+    fn menu_state(app: &App) -> crate::menu::MenuState {
         let p = app.prefs.borrow();
         let comeback = app.engine.setting("learning.comeback".into()).ok().and_then(|v| v.parse::<u64>().ok()).unwrap_or(2);
-        let front = front_override.or_else(|| app.typing_in.borrow().clone()).map(|(b, n)| {
+        let front = app.typing_in.borrow().clone().map(|(b, n)| {
             let q = quiet(app, &b);
             (b, n, q)
         });
-        crate::menu_ipc::MenuState {
-            paused: app.paused.get(),
+        crate::menu::MenuState {
+            listening: listening(app) && !app.front_quiet.load(Ordering::Relaxed),
+            next_language: app.preview.borrow().next_language(&app.langs).map(|i| app.langs[i].clone()),
             shortcut: p.shortcut,
             shown: p.shown,
             readings: p.readings,
@@ -1186,19 +1180,25 @@ mod app {
         }
     }
 
-    /// Returns Ok(true) when `quit` was requested so IPC can flush its reply first.
+    /// Returns Ok(true) for Quit.
     fn apply_action(mtm: MainThreadMarker, app: &App, id: &str, arg: Option<&str>) -> Result<bool, String> {
         match id {
-            "pause" => {
-                let next = !app.paused.get();
-                app.paused.set(next);
-                {
+            "translate" => {
+                let shortcut = app.prefs.borrow().shortcut;
+                if !shortcut || app.paused.get() {
+                    let next = !app.paused.get();
+                    app.paused.set(next);
                     let mut p = app.prefs.borrow_mut();
                     p.paused = next;
                     p.save(&dirs());
+                    drop(p);
+                    end_session(app);
                 }
-                end_session(app);
+                if shortcut {
+                    toggle_summon(mtm, app);
+                }
             }
+            "cycle" => app.cycle_language.store(true, Ordering::Release),
             "shortcut" => {
                 {
                     let mut p = app.prefs.borrow_mut();
@@ -1303,151 +1303,7 @@ mod app {
             }
             _ => return Err(format!("unknown action {id}")),
         }
-        if app.fallback_tray.borrow().is_some() {
-            rebuild_fallback_tray(mtm, app);
-        }
         Ok(false)
-    }
-
-    /// A menu or a submenu: where `append_nodes` puts items.
-    trait AddItem {
-        fn add(&self, item: &dyn tray_icon::menu::IsMenuItem);
-    }
-    impl AddItem for Menu {
-        fn add(&self, item: &dyn tray_icon::menu::IsMenuItem) {
-            let _ = self.append(item);
-        }
-    }
-    impl AddItem for Submenu {
-        fn add(&self, item: &dyn tray_icon::menu::IsMenuItem) {
-            let _ = self.append(item);
-        }
-    }
-
-    fn append_nodes(menu: &dyn AddItem, nodes: &[crate::menu_ipc::Node], refs: &mut FallbackRefs) {
-        for n in nodes {
-            match n {
-                crate::menu_ipc::Node::Action { id, title, .. } => {
-                    let item = MenuItem::with_id(id.as_str(), title, true, None);
-                    if id == "languages" {
-                        refs.languages = Some(item.clone());
-                    }
-                    menu.add(&item);
-                }
-                crate::menu_ipc::Node::Check { id, title, checked, .. } | crate::menu_ipc::Node::Radio { id, title, checked, .. } => {
-                    let item = CheckMenuItem::with_id(id.as_str(), title, true, *checked, None);
-                    if id == "off_in" {
-                        refs.off = Some(item.clone());
-                    }
-                    menu.add(&item);
-                }
-                crate::menu_ipc::Node::Submenu { title, items } => {
-                    let sub = Submenu::new(title, true);
-                    append_nodes(&sub, items, refs);
-                    menu.add(&sub);
-                }
-                crate::menu_ipc::Node::Sep => menu.add(&PredefinedMenuItem::separator()),
-                crate::menu_ipc::Node::Info { title } => menu.add(&MenuItem::new(title, false, None)),
-            }
-        }
-    }
-
-    /// The fallback menu's items changed in place (the front app's "Off in",
-    /// the missing translation languages); a change of shape rebuilds it.
-    #[derive(Default)]
-    struct FallbackRefs {
-        off: Option<CheckMenuItem>,
-        languages: Option<MenuItem>,
-    }
-
-    fn build_fallback_tray(mtm: MainThreadMarker, app: &App) -> Option<FallbackTray> {
-        let state = menu_state(app, None);
-        let has_front = state.front.is_some();
-        let nodes = crate::menu_ipc::build_menu(&state);
-        let menu = Menu::new();
-        let mut refs = FallbackRefs::default();
-        append_nodes(&menu, &nodes, &mut refs);
-        let tray = TrayIconBuilder::new()
-            .with_menu(Box::new(menu))
-            .with_tooltip("ccez-keys")
-            .build()
-            .ok()?;
-        if let Some(item) = tray.ns_status_item()
-            && let Some(button) = item.button(mtm)
-        {
-            button.setImage(Some(&menu_bar_image()));
-        }
-        let _ = tray.set_tooltip(Some("ccez-keys"));
-        let languages = refs.languages?;
-        let off_here = refs.off.unwrap_or_else(|| CheckMenuItem::with_id("off_in", "Off in this app", false, false, None));
-        Some(FallbackTray { _tray: tray, off_here, languages, front: Cell::new(has_front) })
-    }
-
-    fn rebuild_fallback_tray(mtm: MainThreadMarker, app: &App) {
-        *app.fallback_tray.borrow_mut() = None;
-        *app.fallback_tray.borrow_mut() = build_fallback_tray(mtm, app);
-    }
-
-    fn sync_fallback_tray(mtm: MainThreadMarker, app: &App) {
-        let clip_running = !NSRunningApplication::runningApplicationsWithBundleIdentifier(&NSString::from_str("uk.ccez.clip")).is_empty();
-        if clip_running {
-            if app.fallback_tray.borrow().is_some() {
-                *app.fallback_tray.borrow_mut() = None;
-                log("info", "fallback tray icon hidden: ccez-clip is running");
-            }
-        } else if app.fallback_tray.borrow().is_none() {
-            *app.fallback_tray.borrow_mut() = build_fallback_tray(mtm, app);
-            log("info", "fallback tray icon shown: ccez-clip is not running");
-        }
-    }
-
-    objc2::define_class!(
-        /// Key-value observer on NSWorkspace.runningApplications: unlike the
-        /// launch/terminate notifications it also fires for accessory
-        /// (LSUIElement) apps such as ccez-clip.
-        #[unsafe(super(objc2_foundation::NSObject))]
-        #[thread_kind = objc2::MainThreadOnly]
-        #[name = "CcezKeysRunningWatcher"]
-        struct RunningWatcher;
-
-        impl RunningWatcher {
-            #[unsafe(method(observeValueForKeyPath:ofObject:change:context:))]
-            fn observe(
-                &self,
-                _key_path: Option<&NSString>,
-                _object: Option<&objc2::runtime::AnyObject>,
-                _change: Option<&objc2::runtime::AnyObject>,
-                _context: *mut std::ffi::c_void,
-            ) {
-                // KVO may fire off the main thread: hop to it.
-                unsafe extern "C" {
-                    static _dispatch_main_q: u8;
-                    fn dispatch_async_f(queue: *const u8, context: *mut std::ffi::c_void, work: extern "C" fn(*mut std::ffi::c_void));
-                }
-                extern "C" fn on_main(_: *mut std::ffi::c_void) {
-                    if let Some(mtm) = MainThreadMarker::new()
-                        && let Some(app) = APP_REF.with(|c| c.get())
-                    {
-                        autoreleasepool(|_| sync_fallback_tray(mtm, app));
-                    }
-                }
-                unsafe { dispatch_async_f(&_dispatch_main_q as *const u8, std::ptr::null_mut(), on_main) };
-            }
-        }
-    );
-
-    /// Re-check the fallback icon whenever any app starts or quits.
-    fn watch_running_apps(mtm: MainThreadMarker) {
-        use objc2::rc::Retained;
-        use objc2::{msg_send, runtime::AnyObject};
-        let watcher: Retained<RunningWatcher> = unsafe { msg_send![mtm.alloc::<RunningWatcher>(), init] };
-        let ws = NSWorkspace::sharedWorkspace();
-        let key = NSString::from_str("runningApplications");
-        // Options 0: the callback re-reads the list itself.
-        unsafe {
-            let _: () = msg_send![&*ws, addObserver: &*watcher as &AnyObject, forKeyPath: &*key, options: 0usize, context: std::ptr::null_mut::<std::ffi::c_void>()];
-        }
-        std::mem::forget(watcher);
     }
 
     fn needs_ui_timer(app: &App) -> bool {
@@ -1478,7 +1334,7 @@ mod app {
     }
 
     fn drain_and_tick(mtm: MainThreadMarker, app: &'static App) {
-        // 0. A ⌘⌘ from the key tap.
+        // Toggle and language actions from the event tap or the menu.
         if app.summon_flip.swap(false, Ordering::AcqRel) {
             toggle_summon(mtm, app);
         }
@@ -1486,75 +1342,6 @@ mod app {
             app.preview.borrow_mut().cycle(&app.langs);
             app.view.close_card();
         }
-        // 1. IPC menu/action requests from ccez-clip.
-        let jobs: Vec<crate::menu_ipc::Job> = std::mem::take(&mut *app.ipc_queue.lock().unwrap());
-        for job in jobs {
-            let reply = match job.cmd.as_str() {
-                "menu" => {
-                    let front = job
-                        .front
-                        .filter(|b| !b.is_empty() && b != "uk.ccez.clip" && b != "uk.ccez.keys.mac")
-                        .map(|b| (b.clone(), job.front_name.unwrap_or(b)));
-                    let state = menu_state(app, front);
-                    let items: Vec<serde_json::Value> = crate::menu_ipc::build_menu(&state).iter().map(crate::menu_ipc::Node::to_json).collect();
-                    serde_json::json!({ "v": crate::menu_ipc::PROTOCOL_VERSION, "ok": true, "items": items, "version": crate::update::own_version() })
-                }
-                "act" => match apply_action(mtm, app, &job.id, job.arg.as_deref()) {
-                    Ok(quit) => {
-                        let ok = serde_json::json!({ "v": crate::menu_ipc::PROTOCOL_VERSION, "ok": true });
-                        let _ = job.reply.send(ok);
-                        if quit {
-                            let cb = RcBlock::new(|_t: NonNull<NSTimer>| std::process::exit(0));
-                            unsafe { NSTimer::scheduledTimerWithTimeInterval_repeats_block(0.05, false, &cb) };
-                        }
-                        continue;
-                    }
-                    Err(e) => serde_json::json!({ "v": crate::menu_ipc::PROTOCOL_VERSION, "ok": false, "error": e }),
-                },
-                other => serde_json::json!({ "v": crate::menu_ipc::PROTOCOL_VERSION, "ok": false, "error": format!("unknown cmd {other:?}") }),
-            };
-            let _ = job.reply.send(reply);
-        }
-
-        // 2. Fallback tray menu events (only when ccez-clip isn't running).
-        if app.fallback_tray.borrow().is_some() {
-            let mut acted = false;
-            let events: Vec<String> = std::mem::take(&mut *app.tray_events.lock().unwrap());
-            for id in events {
-                match apply_action(mtm, app, &id, None) {
-                    Ok(true) => std::process::exit(0),
-                    Ok(false) => acted = true,
-                    Err(_) => {}
-                }
-            }
-            if !acted {
-                let front = app.typing_in.borrow().as_ref().map(|(b, n)| (b.clone(), n.clone(), quiet(app, b)));
-                let missing = missing_flags(app);
-                let front_changed = *app.last_tray_front.borrow() != front;
-                let missing_changed = *app.last_missing.borrow() != missing;
-                if front_changed || missing_changed {
-                    let has_front = app.fallback_tray.borrow().as_ref().is_some_and(|t| t.front.get());
-                    if front_changed && front.is_some() != has_front {
-                        rebuild_fallback_tray(mtm, app);
-                    } else if let Some(t) = app.fallback_tray.borrow().as_ref() {
-                        if let Some((ref _b, ref name, q)) = front {
-                            t.off_here.set_text(format!("Off in {name}"));
-                            t.off_here.set_checked(q);
-                        }
-                        let title = if missing.is_empty() {
-                            "Translation languages…".to_string()
-                        } else {
-                            format!("Translation languages… ({} missing)", missing.join(" "))
-                        };
-                        t.languages.set_text(title);
-                    }
-                    *app.last_tray_front.borrow_mut() = front;
-                    *app.last_missing.borrow_mut() = missing;
-                }
-            }
-        }
-
-        // 3. Preview + floating words tick.
         let field = app.ax_field.lock().unwrap().clone();
         tick(mtm, app, field);
         ensure_ui_timer(app, needs_ui_timer(app));
@@ -1596,8 +1383,6 @@ mod app {
                 if b == "com.apple.screencaptureui" {
                     crate::float::set_capturing_ui(true);
                     drain_and_tick(mtm, app);
-                } else if b == "uk.ccez.clip" {
-                    sync_fallback_tray(mtm, app);
                 }
             }),
         );
@@ -1609,8 +1394,6 @@ mod app {
                 if b == "com.apple.screencaptureui" {
                     crate::float::set_capturing_ui(false);
                     drain_and_tick(mtm, app);
-                } else if b == "uk.ccez.clip" {
-                    sync_fallback_tray(mtm, app);
                 }
             }),
         );
