@@ -75,10 +75,16 @@ https://claude.ai/artifact/BMPuXSqMHX8s5msaQwv6NV
   One blue figure marks singular and two mint figures mark plural.
   A lavender badge with an outlined second figure says “Singular or plural”
   when the dictionary allows both. Forms without a number tag have no badge.
-- Contextual meanings use Apple's on-device model with a ten-second timeout.
-  The dictionary stays visible if the model is unavailable. Context is cached
-  in memory for up to 128 lookups. Startup removes the old meanings.json
-  and meanings.tmp cache files. Vocabulary and learning status are separate.
+- Definitions follow the primary language of the active Mac keyboard, even
+  on an open card. Switching input sources leaves the ranked sentence preview,
+  pronunciation, Copy and vocabulary status alone.
+- For multiple senses Apple's on-device model picks a meaning in context.
+  Apple Translation translates the English glosses locally. When the keyboard
+  matches the word's language, the card tries a short explanation or synonym.
+  English dictionary text is the fallback if a local model is unavailable.
+  The model has a ten-second timeout and translation has four seconds.
+  Up to 128 results are kept in memory by word, sentence and language pair.
+  Startup removes the old meanings.json and meanings.tmp cache files.
 - Words show their status as on the phone (a Learning word underlined in coral, a known one dimmed; owner, 2026-11-13: language colours are for the screen words); clicking one opens a card
   (meaning, Learning / Known) without taking focus. Statuses sync with
   ccez-words every 5 minutes; the server comes from

@@ -16,6 +16,14 @@ static NSArray *sources(void) {
     return CFBridgingRelease(TISCreateInputSourceList((__bridge CFDictionaryRef)filter, false));
 }
 
+// A layout can support dozens of languages. Use its primary language, keeping
+// script tags such as zh-Hans. The menu badge is not a language identifier.
+static NSString *primaryLanguage(TISInputSourceRef source) {
+    NSArray *languages = source ? (__bridge NSArray *)TISGetInputSourceProperty(source, kTISPropertyInputSourceLanguages) : nil;
+    NSString *first = languages.firstObject;
+    return first.length ? first : nil;
+}
+
 static NSString *badgeText(TISInputSourceRef source) {
     NSString *key = property(source, kTISPropertyInputSourceID);
     if ([key isEqual:@"com.apple.keylayout.US"]) return @"US";
@@ -23,8 +31,7 @@ static NSString *badgeText(TISInputSourceRef source) {
     if ([key hasSuffix:@".ITABC"]) return @"拼";
     if ([key hasSuffix:@".Japanese"]) return @"あ";
     if ([key hasSuffix:@".2SetKorean"]) return @"한";
-    NSArray *languages = (__bridge NSArray *)TISGetInputSourceProperty(source, kTISPropertyInputSourceLanguages);
-    NSString *code = [[languages.firstObject componentsSeparatedByString:@"-"] firstObject];
+    NSString *code = [[primaryLanguage(source) componentsSeparatedByString:@"-"] firstObject];
     return code.length ? code.uppercaseString : @"⌨";
 }
 
@@ -78,6 +85,7 @@ typedef void (*Action)(const char *, const char *);
 @property(nonatomic,strong) NSStatusItem *status;
 @property(nonatomic) Populate populate;
 @property(nonatomic) Action action;
+@property(nonatomic,copy) NSString *definitionLanguage;
 @end
 
 @implementation KeysKeyboardMenu
@@ -88,6 +96,11 @@ typedef void (*Action)(const char *, const char *);
     NSString *name = property(source, kTISPropertyLocalizedName);
     self.status.button.toolTip = [@"ccez-keys · " stringByAppendingString:name ?: @""];
     self.status.button.accessibilityLabel = self.status.button.toolTip;
+    NSString *language = primaryLanguage(source) ?: @"en";
+    if (![self.definitionLanguage isEqualToString:language]) {
+        self.definitionLanguage = language;
+        self.action("input_language", language.UTF8String);
+    }
     CFRelease(source);
 }
 - (void)start {

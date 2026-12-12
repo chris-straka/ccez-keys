@@ -894,8 +894,14 @@ impl View {
         self.card_open() && window != self.card.windowNumber()
     }
 
-    pub fn open_card(&self, mtm: MainThreadMarker, head: &str, sub: &str, meaning: &str, status: u8) {
-        self.build_card(mtm, head, sub, meaning, status);
+    pub fn open_card(&self, mtm: MainThreadMarker, head: &str, sub: &str, meaning: &str, dictionary: &str, status: u8) {
+        // Measure the available senses, not the one-character placeholder.
+        // This keeps the buttons still and leaves room for a second line.
+        let pending = meaning == "…" && !dictionary.is_empty();
+        self.build_card(mtm, head, sub, if pending { dictionary } else { meaning }, status);
+        if pending && let Some(l) = self.card_meaning.borrow().as_ref() {
+            l.setStringValue(&NSString::from_str(meaning));
+        }
         self.place_card(mtm);
         self.card.orderFrontRegardless();
         self.card_open.store(true, std::sync::atomic::Ordering::Release);
@@ -941,7 +947,8 @@ impl View {
             (None, None) => (0.0, 0.0),
         };
         // Reserve the line break for a picked sense before it arrives.
-        let mean = wrapped(&meaning.replacen("; ", "\n", 1), 14.0, false, 5, width);
+        let lines = if meaning.contains('\n') { meaning.to_owned() } else { meaning.replacen("; ", "\n", 1) };
+        let mean = wrapped(&lines, 14.0, false, 5, width);
         let mh = measure(&mean, width).max(18.0);
         let h = 12.0 + 23.0 + gap + row_h + 7.0 + mh + 12.0 + FOOTER;
         self.card_size.set((W, h));
@@ -1010,7 +1017,12 @@ impl View {
     /// Update just the text. A late answer cannot move the controls or reopen a card.
     pub fn update_meaning(&self, meaning: &str) {
         if self.card_open() && let Some(l) = self.card_meaning.borrow().as_ref() {
-            l.setStringValue(&NSString::from_str(meaning));
+            let text = NSString::from_str(meaning);
+            l.setStringValue(&text);
+            // A different script can take more lines than the original.
+            let size = l.frame().size;
+            let clipped = l.sizeThatFits(NSSize::new(size.width, 200.0)).height.ceil() > size.height;
+            l.setToolTip(clipped.then_some(&text));
         }
     }
 

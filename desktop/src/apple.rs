@@ -87,9 +87,14 @@ impl Helper {
         result
     }
 
-    pub fn meaning(&mut self, lang: &str, word: &str, sentence: &str, senses: &[String]) -> Option<String> {
-        let ask = json!({"meaning":{"lang":lang,"word":word,"sentence":sentence,"senses":senses}});
+    pub fn meaning(&mut self, lang: &str, word: &str, sentence: &str, senses: &[String], explain_in: Option<&str>) -> Option<String> {
+        let ask = json!({"meaning":{"lang":lang,"word":word,"sentence":sentence,"senses":senses,"explainIn":explain_in}});
         self.request(ask, MEANING).ok()?["text"].as_str().map(str::to_owned)
+    }
+
+    pub fn translate_definition(&mut self, target: &str, english: &str) -> Option<String> {
+        let ask = json!({"from":"en","to":target,"text":english,"readings":false});
+        self.request(ask, PREVIEW).ok()?["text"].as_str().map(str::to_owned)
     }
 }
 

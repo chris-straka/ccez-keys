@@ -92,12 +92,8 @@ mod app {
     ];
 
     struct OpenCard {
-        lang: String,
-        key: String,
-        text: String,
-        sub: String,
-        dictionary: String,
-        context: crate::meaning::Key,
+        vocab_key: String,
+        lookup: crate::meaning::Lookup,
     }
 
     struct App {
@@ -112,6 +108,7 @@ mod app {
         gestures: std::sync::mpsc::Receiver<Gesture>,
         engine: std::sync::Arc<ccez_keys_core::Engine>,
         card: RefCell<Option<OpenCard>>,
+        keyboard_language: RefCell<String>,
         meanings: crate::meaning::Meanings,
         prefs: RefCell<crate::prefs::Prefs>,
         /** The app being typed in (bundle id, name): the menu's "Off in …" is about it. */
@@ -573,13 +570,14 @@ mod app {
         } else if was_translating && out.close_card {
             app.worker.cancel();
         }
-        // A card's meaning-here, arriving after it opened.
-        if let Some((k, here)) = app.meanings.out.lock().unwrap().take()
-            && app.view.card_open()
-            && let Some(card) = app.card.borrow().as_ref()
-            && card.context == k
-        {
-            app.view.update_meaning(&crate::view::card_gloss(&card.sub, &crate::cards::card_text(Some(&here), &card.dictionary)));
+        // A keyboard switch can change an open card without changing the sentence.
+        let meaning = {
+            let mut card = app.card.borrow_mut();
+            let current = card.as_mut().filter(|_| app.view.card_open()).map(|c| &mut c.lookup);
+            app.meanings.update(current, &app.keyboard_language.borrow())
+        };
+        if let Some(text) = meaning {
+            app.view.update_meaning(&text);
         }
         if let Some(note) = app.swapped.lock().unwrap().take() {
             app.view.toast(mtm, &note);
@@ -989,6 +987,7 @@ mod app {
             ),
             engine: engine.clone(),
             card: RefCell::default(),
+            keyboard_language: RefCell::new("en".into()),
             meanings: crate::meaning::Meanings::new(&dirs(), wake.clone(), log),
             langs,
             flags: flags(),
@@ -1143,16 +1142,17 @@ mod app {
                     crate::view::COPY_TAG => {
                         if app.view.card_open() && let Some(card) = app.card.borrow().as_ref() {
                             // Copy the form that was clicked, even if the card shows an article or a lemma.
-                            app.view.copy_result(copy(&card.text));
+                            app.view.copy_result(copy(&card.lookup.key.word));
                         }
                     }
                     -1 => {
                         close_card(app);
                     }
                     -2 | -3 => {
-                        let Some(OpenCard { lang, key, .. }) = app.card.take() else {
+                        let Some(OpenCard { vocab_key: key, lookup }) = app.card.take() else {
                             return;
                         };
+                        let lang = lookup.key.lang;
                         let want = if tag == -2 { ccez_keys_core::WordStatus::Learning } else { ccez_keys_core::WordStatus::Known };
                         let now = app.engine.word_status(lang.clone(), key.clone());
                         let next = if now == want { ccez_keys_core::WordStatus::New } else { want };
@@ -1209,18 +1209,20 @@ mod app {
                             _ => 0,
                         };
                         crate::speak::say(&lang, &tok.text);
-                        // What it means in this sentence: kept from before, or asked of the on-device model.
-                        let sentence: String = rows[ri].toks.iter().map(|t| t.text.as_str()).collect();
-                        let mkey = crate::meaning::key(&lang, &tok.text, &sentence);
-                        let here = app.meanings.known(&mkey);
-                        if here.is_none() {
-                            let senses = crate::cards::card_senses(&app.engine, &lang, card.as_ref());
-                            app.meanings.ask(mkey.clone(), senses);
-                        }
+                        let sentence = rows[ri].toks.iter().map(|t| t.text.as_str()).collect();
+                        let target = app.keyboard_language.borrow().clone();
+                        // Clean up English dictionary notes before translation.
+                        let senses = crate::cards::card_senses(&app.engine, &lang, card.as_ref())
+                            .iter().map(|s| crate::view::card_gloss(&sub, s)).collect();
+                        let lookup = crate::meaning::Lookup {
+                            key: crate::meaning::Key { lang, word: tok.text, sentence, target },
+                            dictionary: crate::view::card_gloss(&sub, &meaning),
+                            senses,
+                        };
+                        let gloss = app.meanings.lookup(&lookup);
                         app.view.anchor_card(t);
-                        let gloss = crate::cards::card_text(here.as_deref(), &meaning);
-                        app.view.open_card(mtm, &head, &sub, &crate::view::card_gloss(&sub, &gloss), st);
-                        *app.card.borrow_mut() = Some(OpenCard { lang, key, text: tok.text, sub, dictionary: meaning, context: mkey });
+                        app.view.open_card(mtm, &head, &sub, &gloss, &lookup.dictionary, st);
+                        *app.card.borrow_mut() = Some(OpenCard { vocab_key: key, lookup });
                         // The card stays as long as the preview, counted from the click.
                         app.preview.borrow_mut().touch(Instant::now());
                     }
@@ -1268,6 +1270,13 @@ mod app {
         }
         let Ok(id) = unsafe { CStr::from_ptr(id) }.to_str() else { return };
         let arg = if arg.is_null() { None } else { unsafe { CStr::from_ptr(arg) }.to_str().ok() };
+        if id == "input_language" {
+            app.keyboard_language.replace(crate::meaning::keyboard_language(arg.unwrap_or_default()));
+            if app.view.card_open() {
+                wake_main();
+            }
+            return;
+        }
         match apply_action(mtm, app, id, arg) {
             Ok(true) => std::process::exit(0),
             Ok(false) => wake_main(),
