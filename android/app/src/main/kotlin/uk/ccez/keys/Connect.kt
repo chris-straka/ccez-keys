@@ -1,0 +1,176 @@
+package uk.ccez.keys
+
+import android.content.Context
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
+import android.os.Bundle
+import android.os.SystemClock
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyProperties
+import android.util.Base64
+import android.util.AtomicFile
+import org.json.JSONObject
+import java.io.ByteArrayOutputStream
+import java.io.DataInputStream
+import java.io.File
+import java.io.InputStream
+import java.net.URL
+import java.security.KeyStore
+import java.security.cert.CertificateFactory
+import java.security.cert.X509Certificate
+import java.util.concurrent.Semaphore
+import javax.crypto.Cipher
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
+import javax.crypto.spec.GCMParameterSpec
+import javax.crypto.spec.SecretKeySpec
+import javax.net.ssl.HttpsURLConnection
+import javax.net.ssl.SSLContext
+import javax.net.ssl.TrustManagerFactory
+
+/** The keyboard owns the pairing. Other apps can request a translation,
+ * never the credentials or the inbox. All network work is off the UI thread. */
+object Connect {
+    private const val ALIAS = "ccez-connect-1"
+    private const val GCM = "AES/GCM/NoPadding"
+    private val slots = Semaphore(2)
+    private fun file(ctx: Context) = AtomicFile(File(ctx.noBackupFilesDir, "connect.bin"))
+    private fun secret(): SecretKey {
+        val ks = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+        (ks.getKey(ALIAS, null) as? SecretKey)?.let { return it }
+        return KeyGenerator.getInstance("AES", "AndroidKeyStore").apply {
+            init(KeyGenParameterSpec.Builder(ALIAS, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
+                .setBlockModes("GCM").setEncryptionPaddings("NoPadding").build())
+        }.generateKey()
+    }
+
+    @Volatile private var cached: Link? = null
+    @Synchronized fun pair(ctx: Context, bytes: ByteArray) {
+        require(bytes.size in 1..16384)
+        val link = Link(JSONObject(bytes.decodeToString()))
+        val c = Cipher.getInstance(GCM).apply { init(Cipher.ENCRYPT_MODE, secret()) }
+        val blob = c.iv + c.doFinal(bytes)
+        val f = file(ctx)
+        val stream = f.startWrite()
+        try { stream.write(blob); f.finishWrite(stream) }
+        catch (ex: Exception) { f.failWrite(stream); throw ex }
+        cached = link
+    }
+
+    @Synchronized private fun link(ctx: Context): Link? {
+        cached?.let { return it }
+        return runCatching {
+            val bytes = file(ctx).readFully()
+            val c = Cipher.getInstance(GCM).apply { init(Cipher.DECRYPT_MODE, secret(), GCMParameterSpec(128, bytes, 0, 12)) }
+            Link(JSONObject(c.doFinal(bytes, 12, bytes.size - 12).decodeToString())).also { cached = it }
+        }.getOrNull()
+    }
+
+    fun paired(ctx: Context) = file(ctx).baseFile.exists()
+    private class Link(config: JSONObject) {
+        private fun parse(bytes: String) = Base64.decode(bytes, Base64.DEFAULT)
+        private val send = SecretKeySpec(parse(config.getString("send")).also { require(it.size == 32) }, "AES")
+        private val receive = SecretKeySpec(parse(config.getString("receive")).also { require(it.size == 32) }, "AES")
+        private val lan = config.getJSONArray("lan").let { a -> List(a.length()) { a.getString(it) } }
+        private val remote = config.optString("remote")
+        private val access = config.optString("client_id")
+        private val token = config.optString("client_secret")
+        private val tls = SSLContext.getInstance("TLS").apply {
+            val cert = CertificateFactory.getInstance("X.509").generateCertificate(
+                config.getString("certificate").byteInputStream()) as X509Certificate
+            cert.checkValidity()
+            val ks = KeyStore.getInstance(KeyStore.getDefaultType()).apply { load(null); setCertificateEntry("mac", cert) }
+            val tm = TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm()).apply { init(ks) }
+            init(null, tm.trustManagers, null)
+        }
+        @Volatile private var lastLan = ""
+        @Volatile private var tryAfter = 0L
+
+        fun request(ctx: Context, q: JSONObject): JSONObject? {
+            val cm = ctx.getSystemService(ConnectivityManager::class.java)
+            val wifi = cm?.getNetworkCapabilities(cm.activeNetwork)?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true
+            if (wifi && SystemClock.elapsedRealtime() >= tryAfter) {
+                for (addr in (listOf(lastLan) + lan).filter { it.isNotBlank() }.distinct()) {
+                    val r = runCatching { exchange(addr, q, false) }.getOrNull()
+                    if (r != null) {
+                        lastLan = addr
+                        return r.put("via", "lan")
+                    }
+                }
+                tryAfter = SystemClock.elapsedRealtime() + 20_000
+            }
+            if (remote.isBlank()) return null
+            return runCatching { exchange(remote, q, true).put("via", "remote") }.getOrNull()
+        }
+
+        private fun exchange(addr: String, q: JSONObject, away: Boolean): JSONObject {
+            val conn = URL("https://$addr/v1/exchange").openConnection() as HttpsURLConnection
+            try {
+                conn.instanceFollowRedirects = false
+                conn.useCaches = false
+                conn.connectTimeout = if (away) 1000 else 350
+                conn.readTimeout = when {
+                    q.optBoolean("wait") -> 21000
+                    q.optString("op") == "next" -> 8000
+                    else -> 2800
+                }
+                if (away) {
+                    conn.setRequestProperty("CF-Access-Client-Id", access)
+                    conn.setRequestProperty("CF-Access-Client-Secret", token)
+                } else conn.sslSocketFactory = tls.socketFactory
+                conn.requestMethod = "POST"
+                conn.doOutput = true
+                conn.setRequestProperty("Content-Type", "application/octet-stream")
+                val c = Cipher.getInstance(GCM).apply { init(Cipher.ENCRYPT_MODE, send); updateAAD("connect/1".toByteArray()) }
+                val wire = c.iv + c.doFinal(q.put("time", System.currentTimeMillis()).toString().toByteArray())
+                conn.setFixedLengthStreamingMode(wire.size)
+                conn.outputStream.use { it.write(wire) }
+                require(conn.responseCode == 200)
+                val limit = if (q.getString("op") == "next") 17*1024*1024 else 128*1024
+                val bytes = conn.inputStream.use { readEnvelope(it, conn.contentLength, limit) }
+                val nonce = c.iv.joinToString("") { "%02x".format(it) }
+                val d = Cipher.getInstance(GCM).apply {
+                    init(Cipher.DECRYPT_MODE, receive, GCMParameterSpec(128, bytes, 0, 12))
+                    updateAAD("connect/1/$nonce".toByteArray())
+                }
+                return JSONObject(d.doFinal(bytes, 12, bytes.size - 12).decodeToString())
+            } finally { conn.disconnect() }
+        }
+    }
+    fun translate(ctx: Context, from: String, to: String, text: String): Bundle {
+        val out = Bundle()
+        out.putString("status", "unavailable")
+        if (from == to || text.isBlank() || text.length > 5000 || !slots.tryAcquire()) return out
+        try {
+            val mac = link(ctx) ?: return out.apply { putString("status", "unpaired") }
+            val r = mac.request(ctx, JSONObject().put("op", "translate").put("from", from).put("to", to).put("text", text))
+            if (r?.optString("status") == "ok" && r.optString("text").isNotBlank()) {
+                out.putString("text", r.getString("text"))
+                out.putString("via", r.getString("via"))
+                out.putString("status", "ok")
+            }
+            return out
+        } finally { slots.release() }
+    }
+
+    fun next(ctx: Context, wait: Boolean) = link(ctx)?.request(ctx, JSONObject().put("op", "next").put("wait", wait))
+    fun ack(ctx: Context, id: String) = link(ctx)?.request(ctx, JSONObject().put("op", "ack").put("id", id))?.optString("status") == "ok"
+}
+
+// A proxy may stream the reply without Content-Length. Bound both forms before decrypting.
+internal fun readEnvelope(input: InputStream, length: Int, limit: Int): ByteArray {
+    if (length != -1) {
+        require(length in 28..limit)
+        return ByteArray(length).also { DataInputStream(input).readFully(it) }
+    }
+    val out = ByteArrayOutputStream()
+    val chunk = ByteArray(8192)
+    while (true) {
+        val count = input.read(chunk)
+        if (count < 0) break
+        require(count <= limit - out.size())
+        out.write(chunk, 0, count)
+    }
+    require(out.size() >= 28)
+    return out.toByteArray()
+}

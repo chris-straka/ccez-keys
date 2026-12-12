@@ -40,6 +40,16 @@ class Provider : ContentProvider() {
         val ctx = context ?: throw SecurityException("no context")
         val uid = Binder.getCallingUid()
         val pkg = Keyring.caller(ctx, uid, callingPackage) ?: throw SecurityException("unknown caller")
+        if (method == "translate") {
+            if (pkg !in setOf("uk.ccez.translate", "uk.ccez.tube") || !Keyring.allowed(ctx, pkg)) {
+                return Bundle().apply { putString("status", "denied") }
+            }
+            val identity = Binder.clearCallingIdentity()
+            try {
+                return uk.ccez.keys.Connect.translate(ctx, extras?.getString("from").orEmpty(),
+                    extras?.getString("to").orEmpty(), extras?.getString("text").orEmpty())
+            } finally { Binder.restoreCallingIdentity(identity) }
+        }
         if (method != "key") throw SecurityException("no method $method")
         val out = Bundle()
         val status = Keyring.answer(ctx, pkg, arg ?: Keyring.PROVIDER, out)

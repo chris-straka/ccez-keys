@@ -29,9 +29,10 @@ object Shots {
 
     /** Screenshots of the last day, newest first. */
     fun recent(ctx: Context, n: Int = 6): List<Uri> {
-        if (!allowed(ctx)) return emptyList()
+        val incoming = uk.ccez.keys.Incoming.recent(ctx)
+        if (!allowed(ctx)) return incoming
         val since = System.currentTimeMillis() / 1000 - 24 * 3600
-        return runCatching {
+        return incoming + runCatching {
             ctx.contentResolver.query(
                 MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
                 arrayOf(MediaStore.Images.Media._ID),

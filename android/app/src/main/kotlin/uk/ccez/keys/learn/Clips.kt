@@ -76,7 +76,10 @@ object Clips {
             Shots.thumb(ctx, uri)?.let { Latest.Picture(uri, it, p.getLong("picture-at", 0)) }
         }
         val shot = Shots.newest(ctx)?.let { (uri, at) -> Shots.thumb(ctx, uri)?.let { Latest.Picture(uri, it, at) } }
-        return order(texts, listOfNotNull(copied, shot).distinctBy { it.uri }).take(n)
+        val incoming = uk.ccez.keys.Incoming.latest(ctx, n).mapNotNull { (uri, time) ->
+            Shots.thumb(ctx, uri)?.let { Latest.Picture(uri, it, time) }
+        }
+        return order(texts, (listOfNotNull(copied, shot) + incoming).distinctBy { it.uri }).take(n)
     }
 
     /**

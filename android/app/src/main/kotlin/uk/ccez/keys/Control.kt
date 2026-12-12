@@ -38,6 +38,16 @@ class Control : ContentProvider() {
         val app = App.instance
         val (read, write) = android.os.ParcelFileDescriptor.createPipe()
         when (uri.path) {
+            "/connect" -> {
+                Thread {
+                    runCatching {
+                        android.os.ParcelFileDescriptor.AutoCloseInputStream(read).use {
+                            Connect.pair(app, it.readBytes())
+                        }
+                    }.onFailure { app.log("error", "connect-pair", "error" to it.javaClass.simpleName) }
+                }.start()
+                return write
+            }
             "/backup" -> {
                 Thread {
                     runCatching { android.os.ParcelFileDescriptor.AutoCloseOutputStream(write).use { it.write(Backup.export(app).toByteArray()) } }
@@ -74,6 +84,12 @@ class Control : ContentProvider() {
         try {
             val result = when (method) {
                 "status" -> status(app)
+                "connect" -> {
+                    if (arg == "test") {
+                        val r = Connect.translate(app, "fr", "de", "Bonjour, comment allez-vous ?")
+                        r.getString("via") ?: r.getString("status").orEmpty()
+                    } else if (Connect.paired(app)) "paired" else "unpaired"
+                }
                 // Where each key is on screen (tests tap any layout with it).
                 "keymap" -> {
                     val f = app.keymap ?: error("keyboard not up")

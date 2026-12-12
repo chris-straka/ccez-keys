@@ -7,6 +7,15 @@ import uk.ccez.keys.learn.bare
 import uk.ccez.keys.learn.inContext
 
 class StripTest {
+    @Test fun pairedSentencesAndContextualRewrites() {
+        val line = "Où se trouve la gare ?"
+        assertEquals(true, uk.ccez.keys.learn.preferMac(true, false, line))
+        assertEquals(true, uk.ccez.keys.learn.preferMac(true, false, "最寄りの駅はどこですか。"))
+        assertEquals(false, uk.ccez.keys.learn.preferMac(false, false, line))
+        assertEquals(false, uk.ccez.keys.learn.preferMac(true, true, line))
+        assertEquals(false, uk.ccez.keys.learn.preferMac(true, false, "Schadenfreude"))
+    }
+
     @Test fun endPunctuationGoes() {
         assertEquals("テスト", bare("テスト・"))
         assertEquals("chat", bare("chat."))

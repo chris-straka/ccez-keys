@@ -195,7 +195,11 @@ class Typist(private val service: KeysService, private val ui: UiState) : Keyboa
         return cached?.takeIf { it.base === raw } ?: CachedInput(raw).also { it.base = raw; cached = it }
     }
 
+    private var inbox: kotlinx.coroutines.Job? = null
+
     fun start(info: EditorInfo) {
+        inbox?.cancel()
+        strip.leaveField()
         editor = info
         // Another field, or this one reset (a sent message): its text afresh,
         // not what the last one held (Chrome keeps one connection for all its fields).
@@ -234,6 +238,9 @@ class Typist(private val service: KeysService, private val ui: UiState) : Keyboa
         reviewSeq++
         if (!noLearn && !numeric && !rawKeys && app.flag("learning.strip") && fieldEmpty()) review(null)
         findLatest()
+        if (!noLearn && !rawKeys && !numeric && app.flag("buttons.clipboard")) {
+            inbox = Incoming.listen(app) { ui.inboxVersion++; findLatest() }
+        }
     }
 
     private var latestJob: kotlinx.coroutines.Job? = null
@@ -294,6 +301,8 @@ class Typist(private val service: KeysService, private val ui: UiState) : Keyboa
     }
 
     fun finish() {
+        inbox?.cancel()
+        strip.leaveField()
         Stats.flush()
         // An Ask chat goes with its field: left open, the next field's keys
         // (a password's too) went into it and Enter sent them to the AI.

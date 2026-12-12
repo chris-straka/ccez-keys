@@ -3,6 +3,7 @@ package uk.ccez.keys.learn
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import uk.ccez.keys.App
@@ -147,6 +148,18 @@ class Strip(private val ui: UiState) {
 
     private var polite = false
     private var refineJob: Job? = null
+    @Volatile private var field = 0L
+    private val mac = java.util.Collections.synchronizedMap(object : LinkedHashMap<String, String>(64, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, String>?) = size > 64
+    })
+
+    fun leaveField() {
+        field++
+        source = ""
+        job?.cancel()
+        refineJob?.cancel()
+        ui.strip = null
+    }
     /** Wordings and glosses asked for and not yet back: never asked twice at once. */
     private val asking: MutableSet<String> = java.util.Collections.synchronizedSet(HashSet())
     /**
@@ -193,6 +206,7 @@ class Strip(private val ui: UiState) {
      * 2026-12-10: "too many DeepSeek requests").
      */
     fun update(sentence: String, typingLang: String, allowed: Boolean, polite: Boolean = false, ai: Boolean = true, settled: Boolean = true, midWord: Boolean = false) {
+        if (sentence != source || !allowed || !ai || !settled || this.polite != polite) refineJob?.cancel()
         this.polite = polite
         this.ai = ai
         this.settled = settled
@@ -275,6 +289,7 @@ class Strip(private val ui: UiState) {
     private suspend fun show(keep: Boolean = false) {
         // This sentence and language, read once: typing goes on while this runs.
         val src = source
+        val session = field
         val from = typing
         val all = targets(from)
         if (all.isEmpty()) {
@@ -292,7 +307,8 @@ class Strip(private val ui: UiState) {
         for ((n, k) in order.withIndex()) {
             val lang = all[k]
             // A full stop added isn't a new sentence for the AI: the key leaves end marks out.
-            val better = synchronized(refined) { refined["$from|$lang|$polite|${bare(src)}"] }
+            val lookup = "$from|$lang|$polite|${bare(src)}"
+            val better = synchronized(refined) { refined[lookup] } ?: mac[lookup]
             // Only the first may fetch its model; the others are tried with what's on the phone.
             val got = better ?: Translator.translate(src, from, lang, download = n == 0)
             if (got == null) {
@@ -336,7 +352,8 @@ class Strip(private val ui: UiState) {
         // A dictionary that arrives now brings readings and statuses: redraw.
         app.scope.launch { if (Dictionaries.ensure(lang) && ui.strip?.lang == lang) redraw() }
         val key = "$from|$lang|$polite|${bare(src)}"
-        val pending = better == null && refine(key, src, from, lang, all)
+        if (session != field || src != source) return
+        val pending = better == null && refine(key, src, from, lang, all, session)
         val flags = all.map { Langs.of(app, it)?.flag ?: it }
         val next = emptyList<String>()
         withContext(Dispatchers.Main) {
@@ -411,7 +428,7 @@ class Strip(private val ui: UiState) {
      * Once typing pauses, the AI's wording (natural, in the app's register)
      * replaces ML Kit's literal one. True when the AI will be asked.
      */
-    private fun refine(key: String, source: String, from: String, to: String, all: List<String>): Boolean {
+    private fun refine(key: String, source: String, from: String, to: String, all: List<String>, session: Long): Boolean {
         // Already on its way (a redraw, the same sentence again): its answer redraws the line.
         if (key in asking) return true
         // Not sent yet: the sentence moved on, so no need.
@@ -428,11 +445,33 @@ class Strip(private val ui: UiState) {
         }
         // A rare word: the languages after it on the line too, all replaced at once.
         val also = if (rare) (1 until minOf(all.size, 5)).map { all[(index + it) % all.size] } else emptyList()
-        val aiKey = Secrets.get(app) ?: return false
+        // The same privacy gates as AI. Keep tone-sensitive rewrites and
+        // unusual single words on the existing contextual path.
+        val useMac = preferMac(uk.ccez.keys.Connect.paired(app), polite, source)
+        val aiKey = Secrets.get(app)
+        if (!useMac && aiKey == null) return false
         val polite = polite
         val wait = if (midWord) LONG_PAUSE else 1200L
         refineJob = app.scope.launch {
-            delay(wait)
+            val pause = if (useMac && !midWord) 450L else wait
+            delay(pause)
+            if (session != field || source != this@Strip.source || !ai || !settled ||
+                !app.flag("learning.refine") || !app.flag("learning.strip") || uk.ccez.keys.core.looksSecret(source)) return@launch
+            if (useMac) {
+                val result = uk.ccez.keys.Connect.translate(app, from, to, source)
+                kotlinx.coroutines.currentCoroutineContext().ensureActive()
+                if (session != field || source != this@Strip.source || !ai || !settled) return@launch
+                val got = result.getString("text")
+                if (!got.isNullOrBlank() && !bare(got).equals(bare(source), ignoreCase = true)) {
+                    mac[key] = got
+                    redraw()
+                    return@launch
+                }
+                // Offline or unsupported: retain ML Kit, without a new cloud request.
+                withContext(Dispatchers.Main) { ui.strip?.takeIf { it.source == source && it.lang == to }?.let { ui.strip = it.copy(pending = false) } }
+                return@launch
+            }
+            if (aiKey == null) return@launch
             if (synchronized(refined) { refined.containsKey(key) } || !asking.add(key)) return@launch
             // Sent from here on: the answer is kept and shown even if typing goes on
             // (a request can't be called back; going back to the sentence finds it).
@@ -538,6 +577,11 @@ class Strip(private val ui: UiState) {
         }
     }
 }
+
+/** Called only after the normal privacy, word count and pause checks. */
+internal fun preferMac(paired: Boolean, polite: Boolean, text: String): Boolean =
+    paired && !polite && (text.any { it.isWhitespace() } ||
+        (text.length >= 6 && text.any { it in '\u3040'..'\u9fff' }))
 
 /** Languages tried for the lead on each refresh, at most (each one a translation). */
 private const val SEARCH = 4

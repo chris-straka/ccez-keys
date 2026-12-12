@@ -26,6 +26,7 @@ enum class Panel { KEYS, FACE, SETTINGS, CLIPS, VOICE, DRAW }
 /** What the Compose parts draw from. */
 class UiState {
     var panel by mutableStateOf(Panel.KEYS)
+    var inboxVersion by mutableStateOf(0)
     var bar by mutableStateOf<Bar>(Bar.Buttons)
     var popup by mutableStateOf<Popup?>(null)
     /** The newest copy, until it's pasted or something else is copied. */

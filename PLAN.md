@@ -441,3 +441,11 @@ Donate: only in a Play Store build (CCEZ_KEYS_STORE=1, CCEZ_KEYS_DONATE_URL).
 ## Bug review, 2026-11-13
 
 Findings in docs/review-2026-11-13.md. Fixed that day: see the commits of 2026-11-13; everything else there is still open.
+
+## Connect, 2026-12-12
+
+See [Connect](docs/connect.md) for phone pairing, clipboard delivery and
+the approved Android clients. ML Kit shows first, then Apple Translation
+for ordinary sentences on a paired phone. The existing AI remains for
+polite rewrites and unusual words. Unpaired installs keep the old path.
+Only deliberate clipboard sends enter the phone. No clipboard mirroring.

@@ -723,7 +723,8 @@ private fun ClipsPanel(ui: UiState, typist: Typist) {
     var items by remember { mutableStateOf(uk.ccez.keys.learn.Clips.all(ctx)) }
     // The day's screenshots first (Android leaves them off the clipboard), then copies, two to a row.
     var shots by remember { mutableStateOf<List<Pair<android.net.Uri, androidx.compose.ui.graphics.ImageBitmap>>>(emptyList()) }
-    androidx.compose.runtime.LaunchedEffect(Unit) {
+    androidx.compose.runtime.LaunchedEffect(ui.inboxVersion) {
+        items = uk.ccez.keys.learn.Clips.all(ctx)
         shots = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
             uk.ccez.keys.learn.Shots.recent(ctx).mapNotNull { u -> uk.ccez.keys.learn.Shots.thumb(ctx, u)?.let { u to it.asImageBitmap() } }
         }
