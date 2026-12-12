@@ -30,15 +30,17 @@ static NSString *badgeText(TISInputSourceRef source) {
 
 static NSImage *badge(TISInputSourceRef source, BOOL outline) {
     NSString *text = badgeText(source);
-    NSDictionary *attrs = @{ NSFontAttributeName: [NSFont systemFontOfSize:11.5 weight:NSFontWeightSemibold],
+    NSFont *font = outline ? [NSFont systemFontOfSize:11 weight:NSFontWeightMedium]
+                           : [NSFont systemFontOfSize:11.5 weight:NSFontWeightSemibold];
+    NSDictionary *attrs = @{ NSFontAttributeName: font,
                              NSForegroundColorAttributeName: NSColor.blackColor };
     NSSize size = [text sizeWithAttributes:attrs];
-    NSSize box = NSMakeSize(MAX(22, ceil(size.width)+6),16);
+    NSSize box = NSMakeSize(MAX(22, ceil(size.width)+5),16);
     NSImage *image = [NSImage imageWithSize:box flipped:NO drawingHandler:^BOOL(NSRect rect) {
         [NSColor.blackColor set];
-        NSBezierPath *path = [NSBezierPath bezierPathWithRoundedRect:NSInsetRect(rect,0.75,0.75) xRadius:4.5 yRadius:4.5];
+        NSBezierPath *path = [NSBezierPath bezierPathWithRoundedRect:NSInsetRect(rect,0.5,0.5) xRadius:5 yRadius:5];
         if (outline) {
-            path.lineWidth = 1.5;
+            path.lineWidth = 1;
             [path stroke];
         } else {
             [path fill];
