@@ -3,7 +3,7 @@
 use std::io::{BufRead, BufReader, Read, Write};
 use std::process::{Child, Command, Stdio};
 use std::sync::mpsc::{self, Sender};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use crate::worker::{TranslateError as Error, Translated, Translator};
 use serde_json::{Value, json};
@@ -59,7 +59,10 @@ pub struct Helper {
 }
 
 impl Helper {
-    fn request(&mut self, mut body: Value, timeout: Duration) -> Result<Value, Error> {
+    fn request(&mut self, mut body: Value, timeout: Duration, current: Option<&dyn Fn() -> bool>) -> Result<Value, Error> {
+        if current.is_some_and(|live| !live()) {
+            return Err(Error::Disconnected);
+        }
         if self.session.is_none() {
             let path = std::env::current_exe().map_err(|_| Error::Disconnected)?.with_file_name("ccez-keys-translate");
             self.session = Some(Session::spawn(&mut Command::new(path))?);
@@ -74,12 +77,7 @@ impl Helper {
             .tx
             .send((body, tx))
             .map_err(|_| Error::Disconnected)
-            .and_then(|_| {
-                rx.recv_timeout(timeout).map_err(|e| match e {
-                    mpsc::RecvTimeoutError::Timeout => Error::Timeout,
-                    mpsc::RecvTimeoutError::Disconnected => Error::Disconnected,
-                })
-            })
+            .and_then(|_| wait_for_reply(rx, timeout, current))
             .and_then(|v| response(v, self.id));
         if matches!(result, Err(Error::Timeout | Error::Disconnected | Error::BadReply)) {
             self.session = None;
@@ -87,14 +85,38 @@ impl Helper {
         result
     }
 
-    pub fn meaning(&mut self, lang: &str, word: &str, sentence: &str, senses: &[String], explain_in: Option<&str>) -> Option<String> {
+    pub fn meaning(&mut self, lang: &str, word: &str, sentence: &str, senses: &[String], explain_in: Option<&str>, current: &dyn Fn() -> bool) -> Option<String> {
         let ask = json!({"meaning":{"lang":lang,"word":word,"sentence":sentence,"senses":senses,"explainIn":explain_in}});
-        self.request(ask, MEANING).ok()?["text"].as_str().map(str::to_owned)
+        self.request(ask, MEANING, Some(current)).ok()?["text"].as_str().map(str::to_owned)
     }
 
-    pub fn translate_definition(&mut self, target: &str, english: &str) -> Option<String> {
-        let ask = json!({"from":"en","to":target,"text":english,"readings":false});
-        self.request(ask, PREVIEW).ok()?["text"].as_str().map(str::to_owned)
+    pub fn translate_definition(&mut self, from: &str, target: &str, text: &str, current: &dyn Fn() -> bool) -> Option<String> {
+        let ask = json!({"from":from,"to":target,"text":text,"readings":false});
+        self.request(ask, PREVIEW, Some(current)).ok()?["text"].as_str().map(str::to_owned)
+    }
+}
+
+// Only an outstanding word-card request needs a cancellation check. The
+// caller discards the session on disconnect, so a late reply cannot leak
+// into the next exchange. Sentence previews keep their single blocking wait.
+fn wait_for_reply(rx: mpsc::Receiver<Value>, timeout: Duration, current: Option<&dyn Fn() -> bool>) -> Result<Value, Error> {
+    let deadline = Instant::now() + timeout;
+    loop {
+        let mut remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            return Err(Error::Timeout);
+        }
+        if let Some(live) = current {
+            if !live() {
+                return Err(Error::Disconnected);
+            }
+            remaining = remaining.min(Duration::from_millis(40));
+        }
+        match rx.recv_timeout(remaining) {
+            Ok(reply) => return Ok(reply),
+            Err(mpsc::RecvTimeoutError::Disconnected) => return Err(Error::Disconnected),
+            Err(mpsc::RecvTimeoutError::Timeout) => continue,
+        }
     }
 }
 
@@ -113,9 +135,17 @@ fn response(v: Value, id: u64) -> Result<Value, Error> {
 
 impl Translator for Helper {
     fn translate(&mut self, from: &str, to: &str, text: &str) -> Result<Translated, Error> {
-        let v = self.request(json!({"from":from,"to":to,"text":text,"readings":true}), PREVIEW)?;
+        let v = self.request(json!({"from":from,"to":to,"text":text,"readings":true}), PREVIEW, None)?;
         let ruby = v["ruby"].as_array().into_iter().flatten().filter_map(|p| Some((p[0].as_str()?.to_string(), p[1].as_str()?.to_string(), p[2].as_str().unwrap_or_default().to_string()))).collect();
         Ok((v["text"].as_str().ok_or(Error::BadReply)?.to_owned(), ruby))
+    }
+}
+
+#[cfg(test)]
+impl Helper {
+    pub(crate) fn scripted(script: &str) -> Self {
+        let session = Session::spawn(Command::new("/bin/sh").arg("-c").arg(script)).unwrap();
+        Self { session: Some(session), id: 0 }
     }
 }
 
@@ -133,12 +163,25 @@ mod tests {
     }
 
     #[test]
+    fn superseding_a_stalled_card_interrupts_the_wait_and_discards_its_session() {
+        let mut helper = Helper::scripted("exec /bin/sleep 10");
+        let checks = std::cell::Cell::new(0);
+        let live = || {
+            checks.set(checks.get() + 1);
+            checks.get() <= 2
+        };
+        let result = helper.request(json!({}), Duration::from_secs(2), Some(&live));
+        assert_eq!(result, Err(Error::Disconnected));
+        assert!(helper.session.is_none());
+    }
+
+    #[test]
     fn timeout_crash_or_bad_reply_discard_the_process_and_allow_restart() {
         let session = |s: &str| Session::spawn(Command::new("/bin/sh").arg("-c").arg(s)).unwrap();
         for (script, cause) in [("exec /bin/sleep 10", Error::Timeout), ("exit 2", Error::Disconnected), ("echo invalide", Error::BadReply)] {
             let mut helper = Helper { session: Some(session(script)), id: 0 };
             let limit = if cause == Error::Timeout { Duration::from_millis(50) } else { PREVIEW };
-            assert_eq!(helper.request(json!({}), limit), Err(cause));
+            assert_eq!(helper.request(json!({}), limit, None), Err(cause));
             assert!(helper.session.is_none());
             helper.session = Some(session(r#"read -r line; echo '{"id":2,"text":"gare"}'"#));
             assert_eq!(helper.translate("de", "fr", "Bahnhof").unwrap().0, "gare");

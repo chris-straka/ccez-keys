@@ -1455,6 +1455,7 @@ mod app {
     }
 
     fn close_card(app: &App) {
+        app.meanings.cancel();
         app.card.take();
         app.view.close_card();
     }

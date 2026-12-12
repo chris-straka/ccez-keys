@@ -81,9 +81,14 @@ https://claude.ai/artifact/BMPuXSqMHX8s5msaQwv6NV
 - For multiple senses Apple's on-device model picks a meaning in context.
   Apple Translation translates the English glosses locally. When the keyboard
   matches the word's language, the card tries a short explanation or synonym.
-  English dictionary text is the fallback if a local model is unavailable.
+  If the dictionary and the model both miss a word, the card tries to
+  translate that word directly between different languages. If translation
+  fails, it shows the available English meaning and retries on the next click.
   The model has a ten-second timeout and translation has four seconds.
-  Up to 128 results are kept in memory by word, sentence and language pair.
+  Only the newest card is queued. Closing it or switching words or keyboards
+  cancels an outstanding helper request on the card worker. Sentence previews
+  have their own helper. Up to 128 successful definitions stay in memory by
+  word, sentence and language pair.
   Startup removes the old meanings.json and meanings.tmp cache files.
 - Words show their status as on the phone (a Learning word underlined in coral, a known one dimmed; owner, 2026-11-13: language colours are for the screen words); clicking one opens a card
   (meaning, Learning / Known) without taking focus. Statuses sync with
