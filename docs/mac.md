@@ -94,8 +94,10 @@ want. Pause is not the right word for it." So:
   app. The menu and ⌘⌘ control the same session. When the field has a
   sentence, the menu names the next language in the cycle. Choosing it
   leaves the input source unchanged.
-- **Translation settings** includes “Only after ⌘⌘”, per-app exclusions,
-  language count, readings, selection, word actions and chat replacement.
+- **Translation settings** includes “Only after ⌘⌘”, language count, readings,
+  selection, word actions and chat replacement. “Off in [app]” appears in
+  automatic mode. With “Only after ⌘⌘” on, it appears only for blocked
+  apps so you can clear an exclusion that would prevent ⌘⌘ from working.
   Words on screen, Open at login and Quit belong to ccez-keys. There is
   no shared menu socket or dependency on ccez-clip.
 

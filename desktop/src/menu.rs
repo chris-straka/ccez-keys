@@ -164,6 +164,8 @@ pub fn build_menu(s: &MenuState) -> Vec<Node> {
         items.push(Node::Action { id: "cycle".into(), title: "Next language".into(), arg: Some(lang.clone()) });
     }
     if let Some((bundle, name, is_quiet)) = &s.front
+        // A saved exclusion blocks ⌘⌘ too. Keep it reachable so it can be cleared.
+        && (!s.shortcut || *is_quiet)
         && !bundle.is_empty()
         && bundle != "uk.ccez.clip"
         && bundle != "uk.ccez.keys.mac"
@@ -209,12 +211,12 @@ mod tests {
     }
 
     #[test]
-    fn builds_menu_with_custom_presets_and_off_in() {
+    fn builds_shortcut_menu_with_custom_presets() {
         let items = build_menu(&sample_state());
         let Some(Node::Submenu { items: settings, .. }) = items.iter().find(|n| matches!(n, Node::Submenu { title, .. } if title == "Translation settings")) else {
             panic!("missing Translation settings submenu");
         };
-        assert!(settings.iter().any(|n| matches!(n, Node::Check { id, title, checked: false, arg: Some(a) } if id == "off_in" && title == "Off in Antigravity" && a == "com.google.antigravity")));
+        assert!(!settings.iter().any(|n| matches!(n, Node::Check { id, .. } if id == "off_in")));
         assert!(settings.iter().any(|n| matches!(n, Node::Action { id, title, .. } if id == "languages" && title == "Translation languages… (🇫🇷 missing)")));
         let Some(Node::Submenu { items: words, .. }) = items.iter().find(|n| matches!(n, Node::Submenu { title, .. } if title == "Words on screen")) else {
             panic!("missing Words on screen submenu");
@@ -250,9 +252,30 @@ mod tests {
     }
 
     #[test]
+    fn app_exclusions_are_available_in_automatic_mode_and_can_always_be_cleared() {
+        for (shortcut, blocked, visible) in [(true, false, false), (true, true, true), (false, false, true), (false, true, true)] {
+            let mut s = sample_state();
+            s.shortcut = shortcut;
+            s.front = Some(("com.openai.chat".into(), "ChatGPT".into(), blocked));
+            s.listening = false;
+            let items = build_menu(&s);
+            let Some(Node::Submenu { items: settings, .. }) = items.get(1) else {
+                panic!("missing Translation settings submenu");
+            };
+            let row = settings.iter().find(|n| matches!(n, Node::Check { id, .. } if id == "off_in"));
+            assert_eq!(row.is_some(), visible);
+            if let Some(Node::Check { checked, arg, .. }) = row {
+                assert_eq!(*checked, blocked);
+                assert_eq!(arg.as_deref(), Some("com.openai.chat"));
+            }
+        }
+    }
+
+    #[test]
     fn omits_off_in_for_ccez_clip_and_self() {
         for pkg in ["uk.ccez.clip", "uk.ccez.keys.mac"] {
             let mut s = sample_state();
+            s.shortcut = false;
             s.front = Some((pkg.into(), "App".into(), false));
             let items = build_menu(&s);
             assert!(!format!("{items:?}").contains("off_in"), "{pkg} leaked off_in");
