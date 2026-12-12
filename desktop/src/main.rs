@@ -94,6 +94,55 @@ mod app {
     struct OpenCard {
         vocab_key: String,
         lookup: crate::meaning::Lookup,
+        meaning: String,
+        dictionary: String,
+        show_dictionary: bool,
+    }
+
+    impl OpenCard {
+        fn toggle_dictionary(&mut self) -> (bool, &str) {
+            self.show_dictionary = !self.show_dictionary;
+            let text = match self.show_dictionary {
+                false => self.meaning.as_str(),
+                true if self.dictionary.is_empty() => "No dictionary entry",
+                true => &self.dictionary,
+            };
+            (self.show_dictionary, text)
+        }
+
+        // The clicked form, even if the heading shows an article or lemma.
+        fn copy_word(&self, pb: &objc2_app_kit::NSPasteboard) -> bool {
+            put(pb, &self.lookup.word)
+        }
+
+        // A reply can arrive while the reader is browsing the dictionary.
+        // Keep it for Back without disturbing the visible entry.
+        fn receive(&mut self, text: String) -> Option<&str> {
+            self.meaning = text;
+            (!self.show_dictionary).then_some(&self.meaning)
+        }
+    }
+
+    #[test]
+    fn dictionary_stays_put_through_late_meanings_and_keyboard_switches() {
+        let mut card = OpenCard {
+            vocab_key: "vol".into(),
+            lookup: crate::meaning::Lookup { lang: "fr".into(), word: "vol".into(), sentence: "Le vol décolle.".into(), target: "de".into() },
+            meaning: "…".into(),
+            dictionary: "flight\ntheft".into(),
+            show_dictionary: false,
+        };
+        assert_eq!(card.toggle_dictionary(), (true, "flight\ntheft"));
+        assert!(card.receive("Flug".into()).is_none());
+        assert_eq!(card.toggle_dictionary(), (false, "Flug"));
+        assert_eq!(card.toggle_dictionary(), (true, "flight\ntheft"));
+        assert!(card.receive("…".into()).is_none());
+        assert!(card.receive("飛行".into()).is_none());
+        assert_eq!(card.toggle_dictionary(), (false, "飛行"));
+        assert_eq!(card.receive("비행".into()), Some("비행"));
+        card.dictionary.clear();
+        assert_eq!(card.toggle_dictionary(), (true, "No dictionary entry"));
+        assert_eq!(card.toggle_dictionary(), (false, "비행"));
     }
 
     struct App {
@@ -571,13 +620,15 @@ mod app {
             app.worker.cancel();
         }
         // A keyboard switch can change an open card without changing the sentence.
-        let meaning = {
-            let mut card = app.card.borrow_mut();
-            let current = card.as_mut().filter(|_| app.view.card_open()).map(|c| &mut c.lookup);
-            app.meanings.update(current, &app.keyboard_language.borrow())
-        };
-        if let Some(text) = meaning {
-            app.view.update_meaning(&text);
+        {
+            let mut open = app.card.borrow_mut();
+            let mut card = open.as_mut().filter(|_| app.view.card_open());
+            let result = app.meanings.update(card.as_deref_mut().map(|c| &mut c.lookup), &app.keyboard_language.borrow());
+            if let (Some(card), Some(text)) = (card, result)
+                && let Some(visible) = card.receive(text)
+            {
+                app.view.update_meaning(mtm, visible);
+            }
         }
         if let Some(note) = app.swapped.lock().unwrap().take() {
             app.view.toast(mtm, &note);
@@ -648,11 +699,6 @@ mod app {
         }
     }
 
-    /// Puts `text` on the clipboard, as plain text.
-    fn copy(text: &str) -> bool {
-        put(&objc2_app_kit::NSPasteboard::generalPasteboard(), text)
-    }
-
     fn put(pb: &objc2_app_kit::NSPasteboard, text: &str) -> bool {
         pb.clearContents();
         pb.setString_forType(&objc2_foundation::NSString::from_str(text), unsafe { objc2_app_kit::NSPasteboardTypeString })
@@ -668,6 +714,25 @@ mod app {
             let got = pb.stringForType(unsafe { objc2_app_kit::NSPasteboardTypeString }).map(|s| s.to_string());
             assert_eq!(got.as_deref(), Some(text));
         }
+    }
+
+    #[test]
+    fn copy_uses_the_clicked_form_even_in_dictionary_view() {
+        let pb = objc2_app_kit::NSPasteboard::pasteboardWithUniqueName();
+        assert!(put(&pb, "駅"));
+        let mut card = OpenCard {
+            vocab_key: "quelque".into(),
+            lookup: crate::meaning::Lookup { lang: "fr".into(), word: "quelques".into(), sentence: "Il reste quelques places.".into(), target: "de".into() },
+            meaning: "…".into(),
+            dictionary: "some".into(),
+            show_dictionary: false,
+        };
+        card.toggle_dictionary();
+        card.receive("einige".into());
+        let value = || pb.stringForType(unsafe { objc2_app_kit::NSPasteboardTypeString }).unwrap().to_string();
+        assert_eq!(value(), "駅");
+        assert!(card.copy_word(&pb));
+        assert_eq!(value(), "quelques");
     }
 
     /// Queue a replacement on the reader that owns the exact field.
@@ -1139,20 +1204,26 @@ mod app {
                             app.view.toast(mtm, &format!("Undone: {word}"));
                         }
                     }
+                    crate::view::DICTIONARY_TAG => {
+                        if app.view.card_open() && let Some(card) = app.card.borrow_mut().as_mut() {
+                            let (opening, text) = card.toggle_dictionary();
+                            app.view.show_dictionary(mtm, opening, text);
+                            app.preview.borrow_mut().touch(Instant::now());
+                        }
+                    }
                     crate::view::COPY_TAG => {
                         if app.view.card_open() && let Some(card) = app.card.borrow().as_ref() {
-                            // Copy the form that was clicked, even if the card shows an article or a lemma.
-                            app.view.copy_result(copy(&card.lookup.key.word));
+                            app.view.copy_result(card.copy_word(&objc2_app_kit::NSPasteboard::generalPasteboard()));
                         }
                     }
                     -1 => {
                         close_card(app);
                     }
                     -2 | -3 => {
-                        let Some(OpenCard { vocab_key: key, lookup }) = app.card.take() else {
+                        let Some(OpenCard { vocab_key: key, lookup, .. }) = app.card.take() else {
                             return;
                         };
-                        let lang = lookup.key.lang;
+                        let lang = lookup.lang;
                         let want = if tag == -2 { ccez_keys_core::WordStatus::Learning } else { ccez_keys_core::WordStatus::Known };
                         let now = app.engine.word_status(lang.clone(), key.clone());
                         let next = if now == want { ccez_keys_core::WordStatus::New } else { want };
@@ -1168,12 +1239,11 @@ mod app {
                     }
                     t if t <= -1_000_000 => swap(app, (-1_000_000 - t) as usize),
                     t if t <= -1000 => {
-                        // A line's marks or blank space: the line read aloud and copied.
+                        // Punctuation and gaps only pronounce the sentence.
                         let rows = app.preview.borrow().line.clone();
                         if let Some(r) = rows.get((-1000 - t) as usize).filter(|r| !r.toks.iter().any(|t| t.key == PENDING)) {
                             let text: String = r.toks.iter().map(|t| t.text.as_str()).collect::<String>().trim().to_string();
                             crate::speak::say(&r.lang, &text);
-                            copy(&text);
                             app.preview.borrow_mut().touch(Instant::now());
                         }
                     }
@@ -1211,18 +1281,12 @@ mod app {
                         crate::speak::say(&lang, &tok.text);
                         let sentence = rows[ri].toks.iter().map(|t| t.text.as_str()).collect();
                         let target = app.keyboard_language.borrow().clone();
-                        // Clean up English dictionary notes before translation.
-                        let senses = crate::cards::card_senses(&app.engine, &lang, card.as_ref())
-                            .iter().map(|s| crate::view::card_gloss(&sub, s)).collect();
-                        let lookup = crate::meaning::Lookup {
-                            key: crate::meaning::Key { lang, word: tok.text, sentence, target },
-                            dictionary: crate::view::card_gloss(&sub, &meaning),
-                            senses,
-                        };
-                        let gloss = app.meanings.lookup(&lookup);
+                        let lookup = crate::meaning::Lookup { lang, word: tok.text, sentence, target };
+                        let dictionary = crate::view::card_gloss(&sub, &meaning).replace("; ", "\n");
+                        let meaning = app.meanings.lookup(&lookup);
                         app.view.anchor_card(t);
-                        app.view.open_card(mtm, &head, &sub, &gloss, &lookup.dictionary, st);
-                        *app.card.borrow_mut() = Some(OpenCard { vocab_key: key, lookup });
+                        app.view.open_card(mtm, &head, &sub, &meaning, st);
+                        *app.card.borrow_mut() = Some(OpenCard { vocab_key: key, lookup, meaning, dictionary, show_dictionary: false });
                         // The card stays as long as the preview, counted from the click.
                         app.preview.borrow_mut().touch(Instant::now());
                     }

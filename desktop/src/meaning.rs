@@ -1,5 +1,5 @@
 //! Contextual meanings stay in memory. A single worker serves the newest
-//! card first, with the dictionary still visible if the model is unavailable.
+//! card first. The local dictionary stays separate from model requests.
 use std::cell::RefCell;
 use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard, mpsc};
@@ -26,93 +26,26 @@ pub fn keyboard_language(code: &str) -> String {
 }
 
 #[derive(Clone, PartialEq, Eq)]
-pub struct Key {
+pub struct Lookup {
     pub lang: String,
     pub word: String,
     pub sentence: String,
     pub target: String,
 }
 
-#[derive(Clone)]
-pub struct Lookup {
-    pub key: Key,
-    pub dictionary: String,
-    pub senses: Vec<String>,
-}
+type Definition = Result<String, Error>;
+const UNAVAILABLE: &str = "Meaning unavailable";
 
-impl Lookup {
-    fn same_language(&self) -> bool {
-        let base = |s: &str| s.split(['-', '_']).next().unwrap_or_default().to_ascii_lowercase();
-        base(&self.key.lang) == base(&self.key.target)
-    }
-
-    fn initial(&self) -> String {
-        if self.key.target == "en" && !self.dictionary.is_empty() {
-            self.dictionary.clone()
-        } else {
-            "…".into()
-        }
-    }
-
-    fn resolve(&self, helper: &mut crate::apple::Helper, current: &dyn Fn() -> bool) -> Definition {
-        let k = &self.key;
-        let explain = k.target != "en" && self.same_language();
-        let sense = match self.senses.as_slice() {
-            [only] if !explain => Ok(only.clone()),
-            _ => helper.meaning(&k.lang, &k.word, &k.sentence, &self.senses, explain.then_some(&k.target), current),
-        };
-        let english = match sense {
-            Ok(text) if explain => return Definition::Resolved(text),
-            Ok(text) => crate::cards::card_text(Some(&text), &self.dictionary),
-            Err(Error::Cancelled) => return Definition::Cancelled,
-            Err(cause) if k.target == "en" && !self.dictionary.is_empty() => return self.fallback(cause),
-            Err(cause) if self.dictionary.is_empty() && self.same_language() => return self.fallback(cause),
-            Err(_) => self.dictionary.clone(),
-        };
-
-        // With neither a dictionary entry nor a contextual meaning, try
-        // translating just the word. A same-language echo isn't a definition.
-        let (from, source) = if english.is_empty() {
-            (k.lang.as_str(), k.word.as_str())
-        } else if k.target == "en" {
-            return Definition::Resolved(english);
-        } else {
-            ("en", english.as_str())
-        };
-        let translated = match helper.translate_definition(from, &k.target, source, current) {
-            Ok(text) => text,
-            Err(Error::Cancelled) => return Definition::Cancelled,
-            Err(cause) => return Definition::fallback(english, cause),
-        };
-        let text = translated.lines().map(str::trim).filter(|s| !s.is_empty()).collect::<Vec<_>>().join("\n");
-        if text.is_empty() || ((explain || english.is_empty()) && text.to_lowercase() == k.word.to_lowercase()) {
-            return Definition::fallback(english, Error::NoDefinition);
-        }
-        Definition::Resolved(text)
-    }
-
-    fn fallback(&self, cause: Error) -> Definition {
-        Definition::fallback(self.dictionary.clone(), cause)
+fn failure_message(cause: Error) -> &'static str {
+    match cause {
+        Error::Unavailable => "On-device model unavailable",
+        Error::Unsupported => "Language unsupported",
+        Error::Timeout => "Meaning timed out",
+        _ => UNAVAILABLE,
     }
 }
 
-enum Definition {
-    Resolved(String),
-    Fallback { text: String, cause: Error },
-    Cancelled,
-}
-
-fn or_dash(text: String) -> String {
-    if text.trim().is_empty() { "—".into() } else { text }
-}
-
-impl Definition {
-    fn fallback(text: String, cause: Error) -> Self {
-        Self::Fallback { text: or_dash(text), cause }
-    }
-}
-
-type Answer = (Key, String);
+type Answer = (Lookup, String);
 type Wake = Arc<dyn Fn() + Send + Sync>;
 type Log = fn(&str, &str);
 
@@ -122,7 +55,7 @@ type Log = fn(&str, &str);
 struct Slot {
     pending: Option<Lookup>,
     running: bool,
-    ready: Option<(Key, Definition)>,
+    ready: Option<(Lookup, Definition)>,
 }
 
 impl Slot {
@@ -132,8 +65,8 @@ impl Slot {
         Some(job)
     }
 
-    fn finish(&mut self, key: Key, result: Definition) -> bool {
-        if !std::mem::take(&mut self.running) || matches!(result, Definition::Cancelled) {
+    fn finish(&mut self, key: Lookup, result: Definition) -> bool {
+        if !std::mem::take(&mut self.running) || matches!(result, Err(Error::Cancelled)) {
             return false;
         }
         self.ready = Some((key, result));
@@ -189,17 +122,14 @@ impl Meanings {
             let mut last_failure = None;
             while rx.recv().is_ok() {
                 let Some(job) = lock_slot(&slot).start() else { continue };
-                let result = job.resolve(&mut helper, &|| lock_slot(&slot).running);
+                let result = helper.meaning(&job, &|| lock_slot(&slot).running);
                 // A failure category is safe to log. Neither the request nor
                 // the model's response belongs in diagnostics.
-                let failure = match &result {
-                    Definition::Fallback { cause, .. } => Some(cause.clone()),
-                    _ => None,
-                };
-                if lock_slot(&slot).finish(job.key, result) {
+                let failure = result.as_ref().err().cloned();
+                if lock_slot(&slot).finish(job, result) {
                     wake();
                     if failure != last_failure && let Some(cause) = &failure {
-                        log("warn", &format!("word-card fallback: {cause:?}"));
+                        log("warn", &format!("word-card meaning: {cause:?}"));
                     }
                     last_failure = failure;
                 }
@@ -217,8 +147,8 @@ impl Meanings {
             self.cancel();
             return None;
         };
-        if job.key.target != target {
-            job.key.target = target.into();
+        if job.target != target {
+            job.target = target.into();
             return Some(self.lookup(job));
         }
         // The open card's UI timer also polls here if a worker exited before
@@ -230,15 +160,15 @@ impl Meanings {
             drop(slot);
             self.worker.take();
             (self.log)("warn", "word-card worker stopped during lookup");
-            return Some(or_dash(job.dictionary.clone()));
+            return Some(UNAVAILABLE.into());
         }
         let (key, result) = slot.ready.take()?;
         drop(slot);
-        if key != job.key {
+        if key != *job {
             return None;
         }
         match result {
-            Definition::Resolved(text) => {
+            Ok(text) => {
                 let mut cache = self.cache.borrow_mut();
                 if cache.len() == 128 {
                     cache.remove(0);
@@ -246,26 +176,23 @@ impl Meanings {
                 cache.push((key, text.clone()));
                 Some(text)
             }
-            Definition::Fallback { text, .. } => Some(text),
-            Definition::Cancelled => None,
+            Err(Error::Cancelled) => None,
+            Err(cause) => Some(failure_message(cause).into()),
         }
     }
 
     pub fn lookup(&self, job: &Lookup) -> String {
         self.cancel();
-        if let Some((_, value)) = self.cache.borrow().iter().find(|(k, _)| *k == job.key) {
+        if let Some((_, value)) = self.cache.borrow().iter().find(|(k, _)| *k == *job) {
             return value.clone();
-        }
-        if job.key.target == "en" && let [only] = job.senses.as_slice() {
-            return crate::cards::card_text(Some(only), &job.dictionary);
         }
         if let Err(message) = self.submit(job.clone()) {
             self.cancel();
             self.worker.take();
             (self.log)("warn", message);
-            return or_dash(job.dictionary.clone());
+            return UNAVAILABLE.into();
         }
-        job.initial()
+        "…".into()
     }
 
     fn submit(&self, job: Lookup) -> Result<(), &'static str> {
@@ -283,7 +210,6 @@ impl Meanings {
         }
     }
 }
-
 
 #[test]
 fn retires_only_the_old_card_cache() {
@@ -330,36 +256,32 @@ mod tests {
     }
 
     fn gare(target: &str) -> Lookup {
-        Lookup {
-            key: Key { lang: "fr".into(), word: "gare".into(), sentence: "Où est la gare ?".into(), target: target.into() },
-            dictionary: "train station".into(),
-            senses: vec!["train station".into()],
-        }
+        Lookup { lang: "fr".into(), word: "gare".into(), sentence: "Où est la gare ?".into(), target: target.into() }
     }
 
     #[test]
     fn switching_keyboards_reuses_only_the_right_language_and_sentence() {
         let (service, rx, _hold) = channel();
         let mut job = gare("en");
-        assert_eq!(service.lookup(&job), "train station");
-        assert!(rx.try_recv().is_err());
-        service.cache.borrow_mut().push((gare("ja").key, "駅".into()));
+        assert_eq!(service.lookup(&job), "…");
+        rx.try_recv().unwrap();
+        service.cache.borrow_mut().push((gare("ja"), "駅".into()));
         assert_eq!(service.update(Some(&mut job), "ja").as_deref(), Some("駅"));
         assert_eq!(service.update(Some(&mut job), "ko").as_deref(), Some("…"));
         rx.try_recv().unwrap();
-        assert_eq!(lock_slot(&service.slot).start().unwrap().key.target, "ko");
+        assert_eq!(lock_slot(&service.slot).start().unwrap().target, "ko");
         assert_eq!(service.update(Some(&mut job), "ja").as_deref(), Some("駅"));
-        job.key.sentence = "Je pars de la gare.".into();
+        job.sentence = "Je pars de la gare.".into();
         assert_eq!(service.lookup(&job), "…");
         rx.try_recv().unwrap();
-        assert_eq!(lock_slot(&service.slot).start().unwrap().key.sentence, job.key.sentence);
+        assert_eq!(lock_slot(&service.slot).start().unwrap().sentence, job.sentence);
     }
 
     #[test]
     fn late_results_cannot_change_a_new_or_closed_card() {
         let (service, _rx, _hold) = channel();
         let mut job = gare("ja");
-        let answer = || lock_slot(&service.slot).ready = Some((gare("ko").key, Definition::Resolved("기차역".into())));
+        let answer = || lock_slot(&service.slot).ready = Some((gare("ko"), Ok("기차역".into())));
         answer();
         assert!(service.update(Some(&mut job), "ja").is_none());
         answer();
@@ -380,64 +302,52 @@ mod tests {
         for lang in ["ja", "ko", "fr", "zh-Hans"] {
             assert_eq!(service.update(Some(&mut job), lang).as_deref(), Some("…"));
         }
-        assert!(!lock_slot(&service.slot).finish(old.key, Definition::Resolved("lieu de départ".into())));
+        assert!(!lock_slot(&service.slot).finish(old, Ok("lieu de départ".into())));
         assert_eq!(rx.try_iter().count(), 1);
         let newest = lock_slot(&service.slot).start().unwrap();
-        assert_eq!(newest.key.target, "zh-Hans");
+        assert_eq!(newest.target, "zh-Hans");
         service.update(None, "zh-Hans");
-        assert!(!lock_slot(&service.slot).finish(newest.key, Definition::Resolved("火车站".into())));
+        assert!(!lock_slot(&service.slot).finish(newest, Ok("火车站".into())));
         assert!(service.cache.borrow().is_empty());
     }
 
     #[test]
-    fn unavailable_translation_retries_on_the_next_click() {
+    fn failed_meanings_retry_only_on_the_next_click() {
         let (service, rx, _hold) = channel();
         let mut job = gare("ja");
         let mut helper = crate::apple::Helper::scripted(r#"
-            read -r line; echo '{"id":1,"error":"missing"}'
+            read -r line; echo '{"id":1,"error":"unavailable"}'
             read -r line; echo '{"id":2,"text":"駅"}'
         "#);
-        for expected in ["train station", "駅"] {
+        for expected in ["On-device model unavailable", "駅"] {
             assert_eq!(service.lookup(&job), "…");
             rx.try_recv().unwrap();
             let request = lock_slot(&service.slot).start().unwrap();
-            let result = request.resolve(&mut helper, &|| true);
-            assert!(lock_slot(&service.slot).finish(request.key, result));
+            let result = helper.meaning(&request, &|| true);
+            assert!(lock_slot(&service.slot).finish(request, result));
             assert_eq!(service.update(Some(&mut job), "ja").as_deref(), Some(expected));
+            assert!(service.update(Some(&mut job), "ja").is_none());
         }
         assert_eq!(service.lookup(&job), "駅");
         assert!(rx.try_recv().is_err());
     }
 
     #[test]
-    fn a_dictionary_miss_can_translate_the_word_directly_without_the_sentence() {
-        let mut job = gare("ja");
-        job.dictionary.clear();
-        job.senses.clear();
+    fn one_model_request_uses_sentence_and_keyboard_without_dictionary_or_translation() {
         let mut helper = crate::apple::Helper::scripted(r#"
-            read -r line; echo '{"id":1,"error":"unavailable"}'
             read -r line
-            case "$line" in *sentence*|*'Où'*|*'train station'*) exit 1 ;; esac
-            for field in '"from":"fr"' '"text":"gare"' '"to":"ja"'; do
+            case "$line" in *senses*|*dictionary*|*'"from"'*) exit 1 ;; esac
+            for field in '"target":"fr-CA"' '"word":"gare"' '"sentence":"Où est la gare ?"'; do
                 case "$line" in *"$field"*) ;; *) exit 1 ;; esac
             done
-            echo '{"id":2,"text":"駅"}'
+            echo '{"id":1,"text":"lieu de départ des trains"}'
         "#);
-        assert!(matches!(job.resolve(&mut helper, &|| true), Definition::Resolved(text) if text == "駅"));
+        let response = helper.meaning(&gare("fr-CA"), &|| true).unwrap();
+        assert_eq!(response, "lieu de départ des trains");
     }
 
     #[test]
-    fn repeated_word_and_missing_local_model_leave_a_useful_fallback() {
-        let job = gare("fr");
-        let mut helper = crate::apple::Helper::scripted(r#"
-            read -r line; echo '{"id":1,"error":"unavailable"}'
-            read -r line; echo '{"id":2,"text":"Gare"}'
-        "#);
-        assert!(matches!(job.resolve(&mut helper, &|| true), Definition::Fallback { text, cause: Error::NoDefinition } if text == "train station"));
-    }
-
-    #[test]
-    fn a_dead_worker_falls_back_once_and_restarts_on_the_next_click() {
+    fn a_dead_worker_reports_failure_once_and_restarts_on_the_next_click() {
         let (service, rx, hold) = channel();
         let mut job = gare("ja");
         assert_eq!(service.lookup(&job), "…");
@@ -449,7 +359,7 @@ mod tests {
             assert!(start.elapsed().as_secs() < 2);
             std::thread::yield_now();
         }
-        assert_eq!(service.update(Some(&mut job), "ja").as_deref(), Some("train station"));
+        assert_eq!(service.update(Some(&mut job), "ja").as_deref(), Some(UNAVAILABLE));
         assert!(service.update(Some(&mut job), "ja").is_none());
         assert!(service.worker.borrow().is_none());
         assert_eq!(service.lookup(&job), "…");
@@ -467,31 +377,22 @@ mod tests {
         });
         assert!(failed.join().is_err());
         service.cancel();
-        assert_eq!(service.lookup(&gare("en")), "train station");
+        assert_eq!(service.lookup(&gare("en")), "…");
     }
 
     #[test]
-    fn cancellation_stops_before_the_secondary_translation() {
+    fn cancellation_stops_before_the_model_request() {
         let mut helper = crate::apple::Helper::scripted("exit 2");
-        let mut job = gare("ko");
-        job.senses.clear();
-        let checks = std::cell::Cell::new(0);
-        let cancelled = || {
-            checks.set(checks.get() + 1);
-            false
-        };
-        assert!(matches!(job.resolve(&mut helper, &cancelled), Definition::Cancelled));
-        assert_eq!(checks.get(), 1);
+        assert_eq!(helper.meaning(&gare("ko"), &|| false), Err(Error::Cancelled));
     }
 
     #[test]
-    fn matching_language_uses_a_definition_and_worker_failure_keeps_the_dictionary() {
+    fn worker_disconnect_is_visible_and_allows_retry() {
         let (service, rx, _hold) = channel();
         let job = gare("fr-CA");
-        assert!(job.same_language());
-        assert!(!gare("ja").same_language());
         assert_eq!(service.lookup(&job), "…");
         drop(rx);
-        assert_eq!(service.lookup(&job), "train station");
+        assert_eq!(service.lookup(&job), UNAVAILABLE);
+        assert!(service.worker.borrow().is_none());
     }
 }

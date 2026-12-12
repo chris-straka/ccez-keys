@@ -23,7 +23,7 @@ https://claude.ai/artifact/BMPuXSqMHX8s5msaQwv6NV
 - Preview the sentence up to the cursor. A new sentence or line starts
   fresh. Show the beginning first and wrap to a second line when space
   allows. Only a clipped ending gets “…” (Shift-scroll to read on).
-  Copying a sentence and right-click replacement use the full translation.
+  Pronunciation and right-click replacement use the full translation.
 - Never the AI (and no preview) for password fields or anything that looks
   like a password, API key or token (long mixed letter/digit runs, sk-…,
   ghp_…). Security, privacy and performance first.
@@ -69,7 +69,7 @@ https://claude.ai/artifact/BMPuXSqMHX8s5msaQwv6NV
 - Keyboard abbreviations such as “cmd” carried over from the source are
   dimmed and left out of vocabulary study. They stay in the translation.
 - Word cards open above the clicked word when space permits. The definition
-  updates in place, keeping Learning, Known and Copy fixed. Clicking outside
+  appears in place above Learning, Known, Dictionary and Copy. Clicking outside
   the card or pressing Escape closes it immediately. Escape goes through to
   the editor when no card is open. Clicking another word opens its card.
   One blue figure marks singular and two mint figures mark plural.
@@ -78,18 +78,17 @@ https://claude.ai/artifact/BMPuXSqMHX8s5msaQwv6NV
 - Definitions follow the primary language of the active Mac keyboard, even
   on an open card. Switching input sources leaves the ranked sentence preview,
   pronunciation, Copy and vocabulary status alone.
-- For multiple senses Apple's on-device model picks a meaning in context.
-  Apple Translation translates the English glosses locally. When the keyboard
-  matches the word's language, the card tries a short explanation or synonym.
-  If the dictionary and the model both miss a word, the card tries to
-  translate that word directly between different languages. If translation
-  fails, it shows the available English meaning and retries on the next click.
-  The model has a ten-second timeout and translation has four seconds.
-  Only the newest card is queued. Closing it or switching words or keyboards
-  cancels an outstanding helper request on the card worker. If the worker
-  exits during a lookup, the open card falls back once. The next uncached
-  lookup starts a fresh worker. Consecutive identical fallback warnings are
-  suppressed. They record the failure category only. Cancellation is silent.
+- A click asks Apple’s on-device language model for one meaning in the
+  context of the translated sentence. If the keyboard language matches the
+  word, it asks for a short paraphrase. The card shows “…” while waiting.
+  Dictionary shows up to three entries from the local English dictionary
+  even if the model is unavailable. Back restores the contextual meaning.
+  Neither a model reply nor a keyboard change interrupts Dictionary.
+- The model has a ten-second timeout. Only the newest card is queued.
+  Closing it or switching words or keyboards cancels an outstanding helper
+  request on the card worker. A failure shows a short message. The next
+  click retries. Consecutive identical warnings are suppressed. They
+  record the failure category only. Cancellation is silent.
   Sentence previews have their own helper. Up to 128 successful definitions stay in memory by
   word, sentence and language pair.
   Startup removes the old meanings.json and meanings.tmp cache files.
@@ -99,7 +98,8 @@ https://claude.ai/artifact/BMPuXSqMHX8s5msaQwv6NV
   `~/.config/ccez-keys/words-server` (one line, outside the repo).
 - Dictionaries (ja, zh) come from ccez-lang-core's release, checked
   against SHA256SUMS.
-- Click the space around the words to hear and copy the translation.
+- Click punctuation or space around the words to hear the translation.
+  Only the card’s Copy button writes to the clipboard.
   Right-click the line to replace the sentence and use ⌘Z to undo.
 
 ## Reliability and checks

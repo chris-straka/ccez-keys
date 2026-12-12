@@ -53,6 +53,7 @@ objc2::define_class!(
 /// The toast's Undo button.
 pub const UNDO_TAG: isize = -9;
 pub const COPY_TAG: isize = -4;
+pub const DICTIONARY_TAG: isize = -5;
 
 /// A word's click tag: row * WORDS + its index in the row.
 pub const WORDS: isize = 100_000;
@@ -757,7 +758,7 @@ impl View {
     pub fn tick_feedback(&self, now: std::time::Instant) {
         if self.copy_until.get().is_some_and(|t| now >= t) {
             self.copy_until.set(None);
-            self.copy_title("Copy");
+            self.button_title(COPY_TAG, "Copy");
         }
         if self.toast_until.get().is_some_and(|t| now >= t) {
             self.toast_until.set(None);
@@ -894,14 +895,8 @@ impl View {
         self.card_open() && window != self.card.windowNumber()
     }
 
-    pub fn open_card(&self, mtm: MainThreadMarker, head: &str, sub: &str, meaning: &str, dictionary: &str, status: u8) {
-        // Measure the available senses, not the one-character placeholder.
-        // This keeps the buttons still and leaves room for a second line.
-        let pending = meaning == "…" && !dictionary.is_empty();
-        self.build_card(mtm, head, sub, if pending { dictionary } else { meaning }, status);
-        if pending && let Some(l) = self.card_meaning.borrow().as_ref() {
-            l.setStringValue(&NSString::from_str(meaning));
-        }
+    pub fn open_card(&self, mtm: MainThreadMarker, head: &str, sub: &str, meaning: &str, status: u8) {
+        self.build_card(mtm, head, sub, meaning, status);
         self.place_card(mtm);
         self.card.orderFrontRegardless();
         self.card_open.store(true, std::sync::atomic::Ordering::Release);
@@ -909,7 +904,13 @@ impl View {
 
     fn build_card(&self, mtm: MainThreadMarker, head: &str, sub: &str, meaning: &str, status: u8) {
         self.copy_until.set(None);
-        const W: f64 = 282.0;
+        let actions = [
+            ("Learning", -2, status == 1, 80.0),
+            ("Known", -3, status == 2, 72.0),
+            ("Dictionary", DICTIONARY_TAG, false, 94.0),
+            ("Copy", COPY_TAG, false, 72.0),
+        ];
+        let w: f64 = actions.iter().map(|a| a.3).sum();
         const PAD: f64 = 14.0;
         const FOOTER: f64 = 34.0;
         const BADGE_W: f64 = 24.0;
@@ -918,7 +919,7 @@ impl View {
         for v in content.subviews().iter() {
             v.removeFromSuperview();
         }
-        let width = W - 2.0 * PAD;
+        let width = w - 2.0 * PAD;
         let word = label(mtm, head, 18.0, false);
         word.setFont(Some(&NSFont::systemFontOfSize_weight(18.0, unsafe { objc2_app_kit::NSFontWeightSemibold })));
         word.setLineBreakMode(objc2_app_kit::NSLineBreakMode::ByTruncatingTail);
@@ -946,13 +947,11 @@ impl View {
             (None, Some(_)) => (text_h, 2.0),
             (None, None) => (0.0, 0.0),
         };
-        // Reserve the line break for a picked sense before it arrives.
-        let lines = if meaning.contains('\n') { meaning.to_owned() } else { meaning.replacen("; ", "\n", 1) };
-        let mean = wrapped(&lines, 14.0, false, 5, width);
+        let mean = wrapped(meaning, 14.0, false, 5, width);
         let mh = measure(&mean, width).max(18.0);
         let h = 12.0 + 23.0 + gap + row_h + 7.0 + mh + 12.0 + FOOTER;
-        self.card_size.set((W, h));
-        self.card_bg.setFrame(rect(0.0, 0.0, W, h));
+        self.card_size.set((w, h));
+        self.card_bg.setFrame(rect(0.0, 0.0, w, h));
         let y = h - 12.0 - 23.0;
         word.setFrame(rect(PAD, y, width - 24.0, 23.0));
         content.addSubview(&word);
@@ -978,7 +977,7 @@ impl View {
             b.setFrame(frame);
             content.addSubview(&b);
         };
-        rule(rect(0.0, FOOTER, W, 1.0));
+        rule(rect(0.0, FOOTER, w, 1.0));
         let button = |title: &str, tag, on, size, frame| {
             let t = Tok { text: title.into(), reading: String::new(), word: false, key: String::new(), status: if on { 1 } else { 0 } };
             let b = word_button(mtm, &self.clicker, &t, size, tag);
@@ -986,21 +985,24 @@ impl View {
             content.addSubview(&b);
             b
         };
-        let close = button("×", -1, false, 17.0, rect(W - 34.0, y, 24.0, 24.0));
+        let close = button("×", -1, false, 17.0, rect(w - 34.0, y, 24.0, 24.0));
         close.setToolTip(Some(&NSString::from_str("Close (Esc)")));
-        let col = W / 3.0;
-        for (index, (name, tag, on)) in [("Learning", -2, status == 1), ("Known", -3, status == 2), ("Copy", COPY_TAG, false)].into_iter().enumerate() {
-            let x = index as f64 * col;
-            if index > 0 {
+        let mut x = 0.0;
+        for (name, tag, on, col) in actions {
+            if x > 0.0 {
                 rule(rect(x, 0.0, 1.0, FOOTER));
             }
-            button(name, tag, on, 13.0, rect(x, 0.0, col, FOOTER));
+            let b = button(name, tag, on, 13.0, rect(x, 0.0, col, FOOTER));
+            if tag == COPY_TAG {
+                b.setToolTip(Some(&NSString::from_str("Copy word")));
+            }
+            x += col;
         }
     }
 
-    fn copy_title(&self, title: &str) {
+    fn button_title(&self, tag: isize, title: &str) {
         use objc2_foundation::{NSMutableCopying, NSRange};
-        if let Some(view) = self.card_bg.viewWithTag(COPY_TAG)
+        if let Some(view) = self.card_bg.viewWithTag(tag)
             && let Some(button) = view.downcast_ref::<NSButton>()
         {
             let label = button.attributedTitle().mutableCopy();
@@ -1010,20 +1012,51 @@ impl View {
     }
 
     pub fn copy_result(&self, copied: bool) {
-        self.copy_title(if copied { "Copied" } else { "Unavailable" });
+        self.button_title(COPY_TAG, if copied { "Copied" } else { "Failed" });
         self.copy_until.set(Some(std::time::Instant::now() + std::time::Duration::from_millis(1200)));
     }
 
-    /// Update just the text. A late answer cannot move the controls or reopen a card.
-    pub fn update_meaning(&self, meaning: &str) {
-        if self.card_open() && let Some(l) = self.card_meaning.borrow().as_ref() {
-            let text = NSString::from_str(meaning);
-            l.setStringValue(&text);
-            // A different script can take more lines than the original.
-            let size = l.frame().size;
-            let clipped = l.sizeThatFits(NSSize::new(size.width, 200.0)).height.ceil() > size.height;
-            l.setToolTip(clipped.then_some(&text));
+    pub fn show_dictionary(&self, mtm: MainThreadMarker, open: bool, text: &str) {
+        self.button_title(DICTIONARY_TAG, if open { "Back" } else { "Dictionary" });
+        self.update_meaning(mtm, text);
+    }
+
+    /// Expand away from the translation. Keep existing buttons and their
+    /// feedback intact when the new text needs a different number of lines.
+    pub fn update_meaning(&self, mtm: MainThreadMarker, meaning: &str) {
+        if !self.card_open() {
+            return;
         }
+        let label = self.card_meaning.borrow();
+        let Some(l) = label.as_ref() else { return };
+        let text = NSString::from_str(meaning);
+        l.setStringValue(&text);
+        let mut frame = l.frame();
+        let width = frame.size.width;
+        l.setMaximumNumberOfLines(0);
+        let full = l.sizeThatFits(NSSize::new(width, f64::MAX)).height.ceil();
+        l.setMaximumNumberOfLines(5);
+        let height = l.sizeThatFits(NSSize::new(width, 200.0)).height.ceil().max(18.0);
+        l.setToolTip((full > height).then_some(&text));
+        let delta = height - frame.size.height;
+        if delta == 0.0 {
+            return;
+        }
+        frame.size.height = height;
+        l.setFrame(frame);
+        let (w, h) = self.card_size.get();
+        self.card_size.set((w, h + delta));
+        self.card_bg.setFrame(rect(0.0, 0.0, w, h + delta));
+        if let Some(content) = self.card_bg.contentView() {
+            for view in content.subviews().iter() {
+                let mut f = view.frame();
+                if f.origin.y > frame.origin.y {
+                    f.origin.y += delta;
+                    view.setFrame(f);
+                }
+            }
+        }
+        self.place_card(mtm);
     }
 
     pub fn close_card(&self) {

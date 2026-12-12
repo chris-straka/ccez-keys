@@ -86,14 +86,9 @@ impl Helper {
         result
     }
 
-    pub fn meaning(&mut self, lang: &str, word: &str, sentence: &str, senses: &[String], explain_in: Option<&str>, current: &dyn Fn() -> bool) -> Result<String, Error> {
-        let ask = json!({"meaning":{"lang":lang,"word":word,"sentence":sentence,"senses":senses,"explainIn":explain_in}});
+    pub fn meaning(&mut self, word: &crate::meaning::Lookup, current: &dyn Fn() -> bool) -> Result<String, Error> {
+        let ask = json!({"meaning":{"lang":word.lang,"word":word.word,"sentence":word.sentence,"target":word.target}});
         self.request(ask, MEANING, Some(current))?["text"].as_str().map(str::to_owned).ok_or(Error::BadReply)
-    }
-
-    pub fn translate_definition(&mut self, from: &str, target: &str, text: &str, current: &dyn Fn() -> bool) -> Result<String, Error> {
-        let ask = json!({"from":from,"to":target,"text":text,"readings":false});
-        self.request(ask, PREVIEW, Some(current))?["text"].as_str().map(str::to_owned).ok_or(Error::BadReply)
     }
 }
 
@@ -130,7 +125,7 @@ fn response(v: Value, id: u64) -> Result<Value, Error> {
             "missing" => Error::Missing,
             "unsupported" => Error::Unsupported,
             "unavailable" => Error::Unavailable,
-            "no definition" | "no pick" | "too long" => Error::NoDefinition,
+            "no definition" => Error::NoDefinition,
             "bad request" => Error::BadReply,
             _ => Error::Temporary,
         }),
@@ -173,17 +168,15 @@ mod tests {
     fn card_requests_keep_specific_errors_without_echoing_helper_details() {
         let mut helper = Helper::scripted(r#"
             read -r line; echo '{"id":1,"error":"unavailable"}'
-            read -r line; echo '{"id":2,"error":"no pick"}'
+            read -r line; echo '{"id":2,"error":"no definition"}'
             read -r line; echo '{"id":3,"error":"unsupported"}'
             read -r line; echo '{"id":4,"error":"missing"}'
             read -r line; echo '{"id":5,"error":"arbitrary response body"}'
             read -r line; echo '{"id":6,"text":false}'
         "#);
-        for cause in [Error::Unavailable, Error::NoDefinition] {
-            assert_eq!(helper.meaning("fr", "gare", "Où est la gare ?", &[], None, &|| true), Err(cause));
-        }
-        for cause in [Error::Unsupported, Error::Missing, Error::Temporary, Error::BadReply] {
-            assert_eq!(helper.translate_definition("fr", "ja", "gare", &|| true), Err(cause));
+        let job = crate::meaning::Lookup { lang: "fr".into(), word: "gare".into(), sentence: "Où est la gare ?".into(), target: "ja".into() };
+        for cause in [Error::Unavailable, Error::NoDefinition, Error::Unsupported, Error::Missing, Error::Temporary, Error::BadReply] {
+            assert_eq!(helper.meaning(&job, &|| true), Err(cause));
         }
         assert!(helper.session.is_none());
     }
