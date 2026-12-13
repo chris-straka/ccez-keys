@@ -11,6 +11,7 @@ pub struct Clicked {
     pub dictionary: String,
     pub verb: bool,
     pub noun: bool,
+    pub hints: String,
 }
 
 struct Verb {
@@ -40,21 +41,41 @@ pub fn click(engine: &Engine, lang: &str, toks: &[Tok], i: usize) -> Option<Clic
         }
         sub.push_str(&format!("{} · {}", form.grammar, form.lemma));
         let dictionary = base.meanings.into_iter().filter(|s| ccez_keys_core::text::form_tag(s.clone()).is_empty()).take(3).collect::<Vec<_>>().join("; ");
-        return Some(Clicked { head: form.word.clone(), word: form.word, key: form.lemma, sub, dictionary, noun: false, verb: true });
+        return Some(Clicked { head: form.word.clone(), word: form.word, key: form.lemma, sub, dictionary, noun: false, verb: true, hints: String::new() });
     }
     let mut tok = original.clone();
     // A single kanji or hanzi clicked stands for its whole word.
     if (lang.starts_with("ja") || lang.starts_with("zh")) && tok.key != tok.text && !tok.key.is_empty() {
         let (a, b) = run(toks, i);
-        tok.reading = reading(&toks[a..=b], if lang.starts_with("zh") { " " } else { "" });
-        tok.text = tok.key.clone();
+        let pieces = &toks[a..=b];
+        let chinese = lang.starts_with("zh");
+        // Adjacent repeats share a lookup key. Use a single occurrence.
+        let n = if chinese && pieces.iter().all(|t| t.text.chars().count() == 1) { tok.key.chars().count().min(pieces.len()) } else { pieces.len() };
+        let start = (i - a) / n * n;
+        let pieces = &pieces[start..(start + n).min(pieces.len())];
+        tok.reading = reading(pieces, if chinese { " " } else { "" });
+        tok.text = pieces.iter().map(|t| t.text.as_str()).collect();
     }
     let card = engine.word_card(lang.into(), tok.text.clone(), if tok.key != tok.text { tok.key.clone() } else { String::new() });
     let (head, sub, dictionary) = crate::cards::card_face(engine, lang, &tok, card.as_ref());
+    // The Chinese dictionary indexes both scripts under the simplified
+    // lemma. Keep the clicked script for the heading and its pinyin.
+    let head = if lang.starts_with("zh") { tok.text.clone() } else { head };
     let key = card.as_ref().map(|c| if c.lemma.is_empty() { tok.text.clone() } else { c.lemma.clone() }).unwrap_or(tok.key);
     let verb = card.as_ref().and_then(|c| c.pos.first()).is_some_and(|pos| pos == "verb");
     let noun = card.as_ref().is_some_and(|c| !c.article.is_empty() || c.pos == ["noun"]);
-    Some(Clicked { word: tok.text, key, head, sub, dictionary, verb, noun })
+    let mut hints = card.as_ref().filter(|_| noun).map(|c| c.gender.clone()).unwrap_or_default();
+    // The unaccented Russian entry gives the case, even when a small
+    // numeral licenses the counting form. Do not generalize from spelling.
+    if lang.split('-').next() == Some("ru")
+        && noun
+        && sub.starts_with("genitive singular · ")
+        && let Some(aux) = preceding_word(toks, i)
+        && matches!(aux.as_str(), "два" | "две" | "три" | "четыре" | "2" | "3" | "4")
+    {
+        hints.push_str(" paucal");
+    }
+    Some(Clicked { word: tok.text, key, head, sub, dictionary, verb, noun, hints })
 }
 
 // JMdict includes the conjugation class and transitivity in this field.
@@ -75,21 +96,29 @@ fn run(toks: &[Tok], i: usize) -> (usize, usize) {
 }
 
 fn reading(toks: &[Tok], sep: &str) -> String {
+    if toks.iter().all(|t| t.reading.is_empty()) || (sep == " " && toks.iter().any(|t| t.reading.is_empty())) {
+        return String::new();
+    }
     toks.iter().map(|t| if t.reading.is_empty() { t.text.as_str() } else { t.reading.as_str() }).collect::<Vec<_>>().join(sep)
+}
+
+fn preceding_word(toks: &[Tok], i: usize) -> Option<String> {
+    let [word, gap] = toks.get(i.checked_sub(2)?..i)? else { return None };
+    if gap.text.is_empty() || !gap.text.chars().all(|c| matches!(c, ' ' | '\u{a0}' | '\u{202f}')) {
+        return None;
+    }
+    Some(word.text.to_lowercase())
 }
 
 fn french(toks: &[Tok], i: usize) -> Option<Verb> {
     // The dictionary can select a noun (les allées) or stop one step
     // short (arrivées → arrivé). Require adjacent être and agreement.
-    let [aux, space] = toks.get(i.checked_sub(2)?..i)? else { return None };
-    if space.text.is_empty() || !space.text.chars().all(|c| matches!(c, ' ' | '\u{a0}' | '\u{202f}')) {
-        return None;
-    }
+    let aux = preceding_word(toks, i)?;
     let word = &toks[i].text;
     let plural = word.ends_with('s');
     let bare = word.strip_suffix('s').unwrap_or(word);
     let feminine = bare.ends_with('e');
-    match aux.text.to_lowercase().as_str() {
+    match aux.as_str() {
         "suis" | "es" | "est" | "étais" | "était" | "serai" | "seras" | "sera" if !plural => {}
         "sommes" | "sont" | "étions" | "étaient" | "serons" | "seront" if plural => {}
         "êtes" | "étiez" | "serez" => {}
@@ -122,9 +151,11 @@ fn japanese(engine: &Engine, toks: &[Tok], i: usize) -> Option<Verb> {
     // macOS splits 食べました into 食 / べ / まし / た. A click on
     // any piece should resolve to the same form. Match whole tokens only.
     let (_, end) = run(toks, i);
-    let last = (end..toks.len().min(end + 5)).find(|&n| matches!(toks[n].text.as_str(), "た" | "だ"))?;
+    let last = (end..toks.len().min(end + 5)).find(|&n| matches!(toks[n].text.as_str(), "た" | "だ" | "て" | "で"))?;
     let is = |offset: usize, text: &str| last.checked_sub(offset).is_some_and(|n| toks[n].text == text);
-    let (length, grammar) = if is(0, "た") && is(1, "でし") && is(2, "ん") && is(3, "ませ") {
+    let (length, grammar) = if is(0, "て") || is(0, "で") {
+        (1, "te-form")
+    } else if is(0, "た") && is(1, "でし") && is(2, "ん") && is(3, "ませ") {
         (4, "⏪ polite negative")
     } else if is(0, "た") && is(1, "まし") {
         (2, "⏪ polite")
@@ -142,7 +173,7 @@ fn japanese(engine: &Engine, toks: &[Tok], i: usize) -> Option<Verb> {
         return None;
     }
     // Verify the boundary and dictionary form with the installed analyser.
-    // A た/だ alone, a copula or a noun doesn't establish a verb tense.
+    // An isolated ending, copula or particle is insufficient.
     let word: String = toks[first..=last].iter().map(|t| t.text.as_str()).collect();
     let parts = engine.strip_words("ja".into(), word.clone());
     let base = parts.first()?;
@@ -195,6 +226,23 @@ mod tests {
             assert!(noun.noun && !noun.verb);
             assert_eq!(noun.key, "allée");
         }
+        if e.dictionary_ready("zh".into()) {
+            let train = [("火", "huǒ"), ("車", "chē"), ("火", "huǒ"), ("車", "chē")].map(|(text, rt)| Tok { key: "火車".into(), reading: rt.into(), ..token(text) });
+            for i in 0..train.len() {
+                let c = click(&e, "zh-Hant", &train, i).unwrap();
+                assert_eq!((&*c.head, &*c.word, &*c.sub), ("火車", "火車", "huǒ chē"));
+            }
+        }
+        if e.dictionary_ready("ru".into()) {
+            for (before, paucal) in [("два", true), ("нет", false), ("12", false)] {
+                let c = click(&e, "ru", &[before, " ", "часа"].map(token), 2).unwrap();
+                assert_eq!(c.hints.contains("paucal"), paucal, "{before}: {}", c.sub);
+            }
+        }
+        if e.dictionary_ready("hu".into()) {
+            let c = click(&e, "hu", &[token("házban")], 0).unwrap();
+            assert_eq!(c.sub, "inessive singular · ház");
+        }
         if e.dictionary_ready("ja".into()) && dict.join("ipadic").is_dir() {
             for (ending, label) in [("た", "plain"), ("まし た", "polite"), ("なかっ た", "plain negative"), ("ませ ん でし た", "polite negative")] {
                 let mut tokens = meal();
@@ -209,9 +257,21 @@ mod tests {
                     assert_eq!(v.sub, format!("たべ{}   ⏪ {label} · 食べる", ending.replace(' ', "")));
                 }
             }
+            for (stem, suffix, lemma) in [("食べ", "て", "食べる"), ("読ん", "で", "読む")] {
+                let words = [token(stem), token(suffix)];
+                for i in 0..words.len() {
+                    let form = click(&e, "ja", &words, i).unwrap();
+                    assert_eq!(form.key, lemma);
+                    assert_eq!(form.sub, format!("te-form · {lemma}"));
+                }
+            }
             for text in ["読ん", "行っ", "話し"] {
                 let words = [token(text), token(if text == "読ん" { "だ" } else { "た" })];
                 assert!(click(&e, "ja", &words, 0).unwrap().sub.contains("⏪"));
+            }
+            for text in ["学校 で", "本 で", "静か で", "て", "で"] {
+                let tokens: Vec<_> = text.split_whitespace().map(token).collect();
+                assert!(!click(&e, "ja", &tokens, tokens.len() - 1).unwrap().sub.contains("te-form"), "{text}");
             }
             for text in ["子供 だっ た", "本 だ", "た", "食べ たい", "食べ 。 た", "寒かっ た"] {
                 let tokens: Vec<_> = text.split_whitespace().map(token).collect();

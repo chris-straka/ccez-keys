@@ -5,8 +5,10 @@ use objc2::{MainThreadMarker, MainThreadOnly};
 use objc2_app_kit::{NSBackingStoreType, NSBox, NSBoxType, NSButton, NSColor, NSFont, NSPanel, NSScreen, NSTextField, NSTitlePosition, NSWindowCollectionBehavior, NSWindowStyleMask};
 use objc2_foundation::{NSPoint, NSRect, NSSize, NSString};
 
+use crate::badges::{Badge, Features};
 use crate::model::{Place, Rect};
 pub use crate::model::{Row, Tok};
+use ccez_keys_core::Ruby;
 
 const MAX_W: f64 = 880.0;
 const PAD_X: f64 = 12.0;
@@ -183,149 +185,94 @@ fn line_button(mtm: MainThreadMarker, title: &str, clicker: &Clicker) -> Retaine
     Retained::into_super(b)
 }
 
-// The shared form tags use these markers. Draw our own badges on the Mac.
-const SINGULAR: &str = "👤";
-const PLURAL: &str = "👨‍👨‍👧‍👦";
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Number {
-    Singular,
-    Plural,
-    Either,
+fn grammar_badge(mtm: MainThreadMarker, badge: &Badge, tooltip: &str) -> Option<Retained<objc2_app_kit::NSImageView>> {
+    use objc2::AnyThread;
+    use objc2_app_kit::{NSImage, NSImageView};
+    let image = NSImage::initWithData(NSImage::alloc(), &objc2_foundation::NSData::with_bytes(badge.svg))?;
+    let name = NSString::from_str(tooltip);
+    image.setAccessibilityDescription(Some(&name));
+    let icon = NSImageView::imageViewWithImage(&image, mtm);
+    icon.setToolTip(Some(&name));
+    Some(icon)
 }
 
-impl Number {
-    fn from_sub(sub: &str) -> Option<Self> {
-        let (grammar, _) = sub.split_once(" · ")?;
-        match (grammar.contains(SINGULAR), grammar.contains(PLURAL)) {
-            (true, false) => Some(Self::Singular),
-            (false, true) => Some(Self::Plural),
-            (true, true) => Some(Self::Either),
-            _ => None,
-        }
-    }
-
-    fn name(self) -> &'static str {
-        match self {
-            Self::Singular => "Singular",
-            Self::Plural => "Plural",
-            Self::Either => "Singular or plural",
-        }
-    }
-
-    fn badge(self, mtm: MainThreadMarker) -> Option<Retained<objc2_app_kit::NSImageView>> {
-        use objc2::AnyThread;
-        use objc2_app_kit::{NSImage, NSImageView};
-        let svg: &[u8] = match self {
-            Self::Singular => include_bytes!("../assets/grammar/singular.svg"),
-            Self::Plural => include_bytes!("../assets/grammar/plural.svg"),
-            Self::Either => include_bytes!("../assets/grammar/either.svg"),
-        };
-        let image = NSImage::initWithData(NSImage::alloc(), &objc2_foundation::NSData::with_bytes(svg))?;
-        let name = NSString::from_str(self.name());
-        image.setAccessibilityDescription(Some(&name));
-        let icon = NSImageView::imageViewWithImage(&image, mtm);
-        icon.setToolTip(Some(&name));
-        Some(icon)
-    }
-
-    // Keep readings, person and tense. Spell out a shared form even
-    // with the badge, since the optional second figure can be unfamiliar.
-    fn detail(self, grammar: &str, has_badge: bool) -> String {
-        let mut parts = Vec::new();
-        if self == Self::Either || !has_badge {
-            parts.push(self.name());
-        }
-        let mut tags = grammar.split_whitespace().peekable();
-        while let Some(tag) = tags.next() {
-            if tag.contains(SINGULAR) || tag.contains(PLURAL) {
-                // A shared form can use a slash or separate tags joined by "or".
-                if self == Self::Either && matches!(tags.peek(), Some(&"or" | &"and" | &"/")) && matches!(tags.clone().nth(1), Some(SINGULAR | PLURAL)) {
-                    tags.next();
-                }
-                parts.extend(tag.split('/').filter(|t| !matches!(*t, SINGULAR | PLURAL | "")));
-            } else {
-                parts.push(tag);
-            }
-        }
-        parts.join(" ")
-    }
-}
-
-/// card_face combines a reading and an optional inflection tag ending in " · lemma".
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Default)]
 pub struct CardForm<'a> {
     pub sub: &'a str,
     pub verb: bool,
+    pub hints: &'a str,
+    pub lang: &'a str,
+    pub readings: bool,
+}
+
+struct CardText<'a> {
+    reading: &'a str,
+    features: Features,
+    hover: String,
+    verb: Option<&'a str>,
+    base: Option<&'a str>,
 }
 
 impl<'a> CardForm<'a> {
-    // Hover reveals information the compact verb row leaves out. Never
-    // infer a participle from the past marker, which several forms share.
-    fn verb_label(self) -> Option<String> {
-        if !self.verb {
-            return None;
-        }
-        let (grammar, _) = self.sub.rsplit_once(" · ")?;
-        let tags = grammar.rsplit_once("   ").map_or(grammar, |(_, tags)| tags);
-        let text = match tags {
-            "⏪ plain" => return Some("Plain past (た-form)".into()),
-            "⏪ polite" => return Some("Polite past".into()),
-            "⏪ plain negative" => return Some("Plain past · Negative".into()),
-            "⏪ polite negative" => return Some("Polite past · Negative".into()),
-            _ => tags
-                .replace("⏪", "past")
-                .replace("▶", "present")
-                .replace("⏩", "future")
-                .replace("🔁", "continuous")
-                .replace(SINGULAR, "singular")
-                .replace(PLURAL, "plural")
-                .replace("participle feminine", "participle · Feminine")
-                .replace("participle masculine", "participle · Masculine")
-                .replace("present /subjunctive", "present indicative or subjunctive")
-                .replace("preterite", "· Simple past")
-                .replace("1st/3rd", "first or third person"),
+    // card_face encodes an optional reading, grammar tags and a lemma.
+    // Separate them once so a reading can never be interpreted as a tag.
+    fn parse(self, head: &str) -> CardText<'a> {
+        let (reading, grammar, base) = match self.sub.rsplit_once(" · ") {
+            Some((info, lemma)) => {
+                let (reading, grammar) = info.rsplit_once("   ").unwrap_or(("", info));
+                (reading, grammar, (!lemma.is_empty() && lemma != head).then_some(lemma))
+            }
+            None => (self.sub, "", None),
         };
-        let text = text.trim_start_matches("· ");
-        let mut chars = text.chars();
-        Some(format!("{}{}", chars.next()?.to_uppercase(), chars.as_str()))
+        let reading = if !self.readings && matches!(self.lang.split('-').next(), Some("ja" | "zh")) { "" } else { reading };
+        let features = Features::parse(grammar, self.hints);
+        let hover = match grammar {
+            "⏪ plain" => "Plain past (た-form)".into(),
+            "⏪ polite" => "Polite past".into(),
+            "⏪ plain negative" => "Plain past · Negative".into(),
+            "⏪ polite negative" => "Polite past · Negative".into(),
+            _ => features.summary(),
+        };
+        let (verb, base) = if self.verb { (base, None) } else { (None, base) };
+        CardText { reading, features, hover, verb, base }
     }
+}
 
-    fn details(self, head: &str, has_badge: bool) -> (String, Option<&'a str>) {
-        let Some((grammar, base)) = self.sub.rsplit_once(" · ") else { return (self.sub.to_owned(), None) };
-        let number = Number::from_sub(self.sub);
-        let base = (!base.is_empty() && base != head).then_some(base);
-        if self.verb
-            && let Some(verb) = base
-        {
-            // A verb gets one line in both views. Don't infer a tense from
-            // the spelling when the dictionary only says "inflection".
-            let (reading, tags) = grammar.rsplit_once("   ").unwrap_or(("", grammar));
-            let tense = tags.split_whitespace().find_map(|tag| match tag {
-                "⏪" | "preterite" | "imperfect" | "pluperfect" => Some("⏪"),
-                "▶" | "⏩" | "🔁" => Some(tag),
-                _ => None,
-            });
-            let fallback = number.filter(|n| !has_badge || *n == Number::Either).map(Number::name);
-            let line = [Some(reading).filter(|r| !r.is_empty()), fallback, tense, Some(verb)].into_iter().flatten().collect::<Vec<_>>().join(" ");
-            return (line, None);
+// Split readings only when they line up. Compound kanji can have a shared
+// reading. For an ambiguous split, center it over the whole word.
+fn heading_runs(lang: &str, head: &str, reading: &str) -> Vec<Ruby> {
+    if reading.is_empty() || reading == head || head.chars().count() > 24 || reading.chars().count() > 96 {
+        return Vec::new();
+    }
+    let han = |c: char| matches!(c as u32, 0x3400..=0x4dbf | 0x4e00..=0x9fff | 0xf900..=0xfaff | 0x3005 | 0x20000..=0x323af);
+    match lang.split('-').next() {
+        Some("ja") if head.chars().any(han) => ccez_keys_core::ruby_split(head.into(), reading.into()),
+        Some("zh") if head.chars().all(han) => {
+            let syllables = reading.split_whitespace();
+            if syllables.clone().count() == head.chars().count() {
+                head.chars().zip(syllables).map(|(ch, rt)| Ruby { text: ch.into(), rt: rt.into() }).collect()
+            } else {
+                vec![Ruby { text: head.into(), rt: reading.into() }]
+            }
         }
-        let detail = number.map_or_else(|| grammar.to_owned(), |n| n.detail(grammar, has_badge));
-        (detail, base)
+        _ => Vec::new(),
     }
 }
 
 /// A dictionary may append the number of the base form to an inherited
 /// definition, even though the user clicked the opposite inflection.
 pub fn card_gloss(sub: &str, gloss: &str) -> String {
-    let suffix = match Number::from_sub(sub) {
-        Some(Number::Plural) => " (singular)",
-        Some(Number::Singular) => " (plural)",
-        Some(Number::Either) | None => return gloss.to_owned(),
+    let Some((info, _)) = sub.rsplit_once(" · ") else { return gloss.to_owned() };
+    let grammar = info.rsplit_once("   ").map_or(info, |(_, g)| g);
+    let mut tags = grammar.split(|c: char| c.is_whitespace() || c == '/');
+    let singular = tags.clone().any(|t| matches!(t, "singular" | "👤"));
+    let plural = tags.any(|t| matches!(t, "plural" | "👨‍👨‍👧‍👦"));
+    let suffix = match (singular, plural) {
+        (false, true) => " (singular)",
+        (true, false) => " (plural)",
+        _ => return gloss.to_owned(),
     };
-    gloss.split('\n').map(|line| {
-        line.split("; ").map(|sense| sense.strip_suffix(suffix).unwrap_or(sense)).collect::<Vec<_>>().join("; ")
-    }).collect::<Vec<_>>().join("\n")
+    gloss.split('\n').map(|line| line.split("; ").map(|sense| sense.strip_suffix(suffix).unwrap_or(sense)).collect::<Vec<_>>().join("; ")).collect::<Vec<_>>().join("\n")
 }
 
 pub struct View {
@@ -626,11 +573,52 @@ const ACTION_Y: f64 = 6.0;
 const BADGE_W: f64 = 21.0;
 const BADGE_H: f64 = 18.0;
 
+// One column for each aligned reading and its base. The same frames are
+// reused when the definition finishes loading or Dictionary is toggled.
+struct TitlePiece {
+    text: Retained<NSTextField>,
+    reading: Option<Retained<NSTextField>>,
+    width: f64,
+}
+
+impl TitlePiece {
+    fn new(mtm: MainThreadMarker, text: &str, rt: &str) -> Self {
+        let text = label(mtm, text, 18.0, false);
+        text.setFont(Some(&NSFont::systemFontOfSize_weight(18.0, unsafe { objc2_app_kit::NSFontWeightSemibold })));
+        text.sizeToFit();
+        let reading = (!rt.is_empty()).then(|| label(mtm, rt, 11.0, true));
+        let width = text.frame().size.width.max(reading.as_ref().map_or(0.0, |l| l.frame().size.width)).ceil();
+        Self { text, reading, width }
+    }
+}
+
+// Wrap between annotated runs, never between a syllable and its character.
+// Adjacent labels each have a two-point inset. Leave a single inset between.
+const TITLE_INSET: f64 = 2.0;
+fn title_lines(widths: impl Iterator<Item = f64>, limit: f64) -> Vec<std::ops::Range<usize>> {
+    let mut lines = Vec::new();
+    let mut line = 0..0;
+    let mut x = 0.0;
+    for width in widths {
+        if !line.is_empty() && x + width > limit {
+            let start = line.end;
+            lines.push(line);
+            line = start..start;
+            x = 0.0;
+        }
+        line.end += 1;
+        x += width - TITLE_INSET;
+    }
+    lines.push(line);
+    lines
+}
+
 struct CardLabels {
     width: f64,
     actions: Retained<objc2_app_kit::NSView>,
-    word: Retained<NSTextField>,
-    badge: Option<Retained<objc2_app_kit::NSImageView>>,
+    title: Vec<TitlePiece>,
+    lines: Vec<std::ops::Range<usize>>,
+    badges: Vec<Retained<objc2_app_kit::NSImageView>>,
     detail: Option<Retained<NSTextField>>,
     base: Option<Retained<NSTextField>>,
     meaning: Retained<NSTextField>,
@@ -638,24 +626,52 @@ struct CardLabels {
 
 impl CardLabels {
     fn new(mtm: MainThreadMarker, content: &objc2_app_kit::NSView, head: &str, form: CardForm<'_>) -> Self {
-        let badge = Number::from_sub(form.sub).and_then(|n| n.badge(mtm));
-        let (detail, base) = form.details(head, badge.is_some());
-        let word = label(mtm, head, 18.0, false);
-        word.setFont(Some(&NSFont::systemFontOfSize_weight(18.0, unsafe { objc2_app_kit::NSFontWeightSemibold })));
-        word.sizeToFit();
-        let natural = word.frame().size.width.ceil() + 2.0 * CARD_PAD + Self::badge_space(badge.is_some());
-        let width = natural.clamp(4.0 * ACTION_W + 16.0, CARD_MAX_WIDTH);
-        if natural > width {
-            word.setUsesSingleLineMode(false);
-            word.setLineBreakMode(objc2_app_kit::NSLineBreakMode::ByCharWrapping);
-            word.setMaximumNumberOfLines(3);
-            word.setAllowsExpansionToolTips(true);
-            word.setToolTip(Some(&word.stringValue()));
+        let text = form.parse(head);
+        let features = &text.features;
+        let icons = features.visible(head).map(|b| grammar_badge(mtm, b, &features.tooltip(b))).collect::<Option<Vec<_>>>();
+        // An unreadable image should leave the grammar available as text.
+        let fallback = icons.is_none().then_some(text.hover.as_str());
+        let badges = icons.unwrap_or_default();
+        let padding = 2.0 * CARD_PAD + Self::badge_space(badges.len());
+        let mut title: Vec<_> = heading_runs(form.lang, head, text.reading).into_iter().map(|r| TitlePiece::new(mtm, &r.text, &r.rt)).collect();
+        let ruby = title.iter().any(|p| p.reading.is_some());
+        if !ruby || title.iter().any(|p| p.width + padding > CARD_MAX_WIDTH) {
+            // Keep a single wrapping field for ordinary text and indivisible
+            // compounds. Preserve a shared reading above the latter.
+            title = vec![TitlePiece::new(mtm, head, if ruby { text.reading } else { "" })];
         }
-        content.addSubview(&word);
-        if let Some(icon) = &badge {
+        let lines = title_lines(title.iter().map(|p| p.width), CARD_MAX_WIDTH - padding);
+        let natural = title.iter().map(|p| p.width).sum::<f64>() - (title.len() - 1) as f64 * TITLE_INSET + padding;
+        let width = natural.clamp(4.0 * ACTION_W + 16.0, CARD_MAX_WIDTH);
+        for piece in &title {
+            let word = &piece.text;
+            if piece.width + padding > width {
+                word.setUsesSingleLineMode(false);
+                word.setLineBreakMode(objc2_app_kit::NSLineBreakMode::ByCharWrapping);
+                word.setMaximumNumberOfLines(3);
+                word.setAllowsExpansionToolTips(true);
+                word.setToolTip(Some(&word.stringValue()));
+            } else if !text.hover.is_empty() {
+                word.setToolTip(Some(&NSString::from_str(&text.hover)));
+            }
+            content.addSubview(word);
+            if let Some(rt) = &piece.reading {
+                if rt.frame().size.width > width - padding {
+                    rt.setUsesSingleLineMode(false);
+                    rt.setLineBreakMode(objc2_app_kit::NSLineBreakMode::ByWordWrapping);
+                    rt.setMaximumNumberOfLines(3);
+                    rt.setToolTip(Some(&rt.stringValue()));
+                    let w = width - padding;
+                    rt.setFrame(rect(0.0, 0.0, w, rt.sizeThatFits(NSSize::new(w, 200.0)).height.ceil()));
+                }
+                content.addSubview(rt);
+            }
+        }
+        for icon in &badges {
             content.addSubview(icon);
         }
+        let reading = (!ruby && !text.reading.is_empty()).then_some(text.reading);
+        let detail = [reading, fallback, text.verb].into_iter().flatten().collect::<Vec<_>>().join(" ");
         let wrapped = |text: &str, size, grey, lines| {
             let l = NSTextField::wrappingLabelWithString(&NSString::from_str(text), mtm);
             l.setFont(Some(&NSFont::systemFontOfSize(size)));
@@ -668,10 +684,12 @@ impl CardLabels {
             l
         };
         let detail = (!detail.is_empty()).then(|| wrapped(&detail, 12.0, true, 2));
-        if let (Some(line), Some(label)) = (&detail, form.verb_label()) {
-            line.setToolTip(Some(&NSString::from_str(&label)));
+        if let Some(line) = &detail
+            && !text.hover.is_empty()
+        {
+            line.setToolTip(Some(&NSString::from_str(&text.hover)));
         }
-        let base = base.map(|lemma| {
+        let base = text.base.map(|lemma| {
             let l = wrapped(&format!("Base form · {lemma}"), 12.0, true, 2);
             l.setHidden(true);
             l
@@ -682,11 +700,11 @@ impl CardLabels {
         }
         let actions = objc2_app_kit::NSView::new(mtm);
         content.addSubview(&actions);
-        Self { width, actions, word, badge, detail, base, meaning }
+        Self { width, actions, title, lines, badges, detail, base, meaning }
     }
 
-    fn badge_space(visible: bool) -> f64 {
-        if visible { BADGE_W + 8.0 } else { 0.0 }
+    fn badge_space(count: usize) -> f64 {
+        if count == 0 { 0.0 } else { 8.0 + count as f64 * BADGE_W + (count - 1) as f64 * 4.0 }
     }
 
     /// Grow up from the fixed action row. Updating the meaning or toggling
@@ -727,13 +745,34 @@ impl CardLabels {
             line.setFrame(rect(CARD_PAD, y, width, h));
             y += h + 3.0;
         }
-        let title_w = width - Self::badge_space(self.badge.is_some());
-        let title_h = measure(&self.word, title_w).max(23.0);
-        self.word.setFrame(rect(CARD_PAD, y, title_w, title_h));
-        if let Some(icon) = &self.badge {
-            icon.setFrame(rect(w - CARD_PAD - BADGE_W, y + title_h - BADGE_H - 2.0, BADGE_W, BADGE_H));
+        let title_w = width - Self::badge_space(self.badges.len());
+        let mut badge_y = y;
+        for (row, range) in self.lines.iter().rev().enumerate() {
+            if row > 0 {
+                y += 3.0;
+            }
+            let pieces = &self.title[range.clone()];
+            let title_h = pieces.iter().map(|p| measure(&p.text, title_w)).fold(23.0, f64::max);
+            let mut x = CARD_PAD;
+            let mut reading_h = 0.0_f64;
+            for piece in pieces {
+                let col = piece.width.min(title_w);
+                let word_w = piece.text.frame().size.width.min(col);
+                piece.text.setFrame(rect(x + (col - word_w) / 2.0, y, word_w, title_h));
+                if let Some(rt) = &piece.reading {
+                    let size = rt.frame().size;
+                    rt.setFrame(rect(x + (col - size.width) / 2.0, y + title_h, size.width, size.height));
+                    reading_h = reading_h.max(size.height);
+                }
+                x += col - TITLE_INSET;
+            }
+            badge_y = y + title_h - BADGE_H - 2.0;
+            y += title_h + reading_h;
         }
-        (w, y + title_h + 10.0)
+        for (i, icon) in self.badges.iter().rev().enumerate() {
+            icon.setFrame(rect(w - CARD_PAD - BADGE_W - i as f64 * (BADGE_W + 4.0), badge_y, BADGE_W, BADGE_H));
+        }
+        (w, y + 10.0)
     }
 }
 
@@ -1213,55 +1252,71 @@ mod tests {
     const SIZE: (f64, f64) = (400.0, 150.0);
 
     #[test]
-    fn badges_preserve_the_other_tags_and_explain_shared_forms() {
-        for (head, sub, number, detail, base) in [
-            ("quelques", "👨‍👨‍👧‍👦 · quelque", Number::Plural, "", "quelque"),
-            ("va", "3rd 👤 ▶ · aller", Number::Singular, "3rd ▶", "aller"),
-            ("parle", "1st/3rd 👤 ▶ · parler", Number::Singular, "1st/3rd ▶", "parler"),
-            ("souris", "👤/👨‍👨‍👧‍👦 · souris", Number::Either, "Singular or plural", "souris"),
-            ("souris", "👨‍👨‍👧‍👦 or 👤 · souris", Number::Either, "Singular or plural", "souris"),
+    fn keep_the_verb_base_on_the_card_and_other_bases_in_dictionary() {
+        let plural = CardForm { sub: "👨‍👨‍👧‍👦 · quelque", ..Default::default() }.parse("quelques");
+        assert_eq!(plural.base, Some("quelque"));
+        assert!(plural.verb.is_none());
+        assert_eq!(plural.hover, "Plural");
+        for (head, sub, verb, label) in [
+            ("gegangen", "⏪ participle · gehen", "gehen", "Past participle"),
+            ("ging", "1st/3rd 👤 preterite · gehen", "gehen", "Preterite"),
+            ("parlent", "3rd 👨‍👨‍👧‍👦 ▶ indicative/subjunctive · parler", "parler", "Indicative or Subjunctive"),
+            ("allées", "⏪ participle feminine 👨‍👨‍👧‍👦 · aller", "aller", "Feminine"),
+            ("parle", "inflection · parler", "parler", "inflection"),
         ] {
-            assert_eq!(Number::from_sub(sub), Some(number));
-            assert_eq!(CardForm { sub, verb: false }.details(head, true), (detail.into(), (head != base).then_some(base)));
-        }
-        assert_eq!(CardForm { sub: "👨‍👨‍👧‍👦 · quelque", verb: false }.details("quelques", false), ("Plural".into(), Some("quelque")));
-    }
-
-    #[test]
-    fn verbs_show_the_infinitive_once_with_the_available_tense_and_reading() {
-        for (head, sub, expected) in [
-            ("gegangen", "⏪ participle · gehen", "⏪ gehen"),
-            ("mangé", "⏪ participle · manger", "⏪ manger"),
-            ("parlent", "3rd 👨‍👨‍👧‍👦 ▶ /subjunctive · parler", "▶ parler"),
-            ("sah", "1st/3rd 👤 preterite · sehen", "⏪ sehen"),
-            ("parle", "inflection · parler", "parler"),
-            ("食べた", "たべた   ⏪ · 食べる", "たべた ⏪ 食べる"),
-        ] {
-            assert_eq!(CardForm { sub, verb: true }.details(head, true), (expected.into(), None));
+            let f = CardForm { sub, verb: true, ..Default::default() }.parse(head);
+            assert_eq!(f.verb, Some(verb));
+            assert!(f.base.is_none() && f.reading.is_empty());
+            assert!(f.hover.contains(label));
         }
     }
 
     #[test]
-    fn hover_distinguishes_past_forms_and_excludes_readings() {
-        let label = |sub| CardForm { sub, verb: true }.verb_label().unwrap();
-        assert_eq!(label("⏪ participle · gehen"), "Past participle");
-        assert_eq!(label("1st/3rd 👤 preterite · gehen"), "First or third person singular · Simple past");
-        assert_eq!(label("たべた   ⏪ plain · 食べる"), "Plain past (た-form)");
-        assert_eq!(label("たべました   ⏪ polite · 食べる"), "Polite past");
-        assert_eq!(label("⏪ participle feminine 👨‍👨‍👧‍👦 · aller"), "Past participle · Feminine plural");
-        assert!(CardForm { sub: "たべる", verb: true }.verb_label().is_none());
+    fn align_only_the_kanji_and_keep_the_dictionary_form() {
+        let form = CardForm { lang: "ja", sub: "たべた   ⏪ plain · 食べる", verb: true, readings: true, hints: "" };
+        let text = form.parse("食べた");
+        assert_eq!(text.hover, "Plain past (た-form)");
+        assert_eq!(text.verb, Some("食べる"));
+        assert_eq!(text.reading, "たべた");
+        assert!(CardForm { readings: false, ..form }.parse("食べた").reading.is_empty());
+        let split = |head, reading| heading_runs("ja", head, reading).into_iter().map(|r| (r.text, r.rt)).collect::<Vec<_>>();
+        assert_eq!(split("食べた", text.reading), [("食".into(), "た".into()), ("べた".into(), "".into())]);
+        assert_eq!(split("取り戻す", "とりもどす"), [("取".into(), "と".into()), ("り".into(), "".into()), ("戻".into(), "もど".into()), ("す".into(), "".into())]);
+        assert_eq!(split("今日", "きょう"), [("今日".into(), "きょう".into())]);
+        assert!(split("たべる", "たべる").is_empty());
+    }
+
+    #[test]
+    fn wrap_at_reading_boundaries_in_long_headings() {
+        assert_eq!(title_lines([24.0, 28.0, 30.0, 22.0].into_iter(), 50.0), [0..2, 2..4]);
+        assert_eq!(title_lines([22.0, 28.0, 24.0].into_iter(), 40.0), [0..1, 1..2, 2..3]);
+        let oversized = title_lines([180.0].into_iter(), 140.0);
+        assert_eq!(oversized.len(), 1);
+        assert_eq!(oversized[0], 0..1);
+    }
+
+    #[test]
+    fn align_one_syllable_per_hanzi_or_keep_an_uncertain_reading_together() {
+        for lang in ["zh", "zh-Hans", "zh-Hant"] {
+            let p = heading_runs(lang, "火车", "huǒ chē");
+            assert_eq!(p, [Ruby { text: "火".into(), rt: "huǒ".into() }, Ruby { text: "车".into(), rt: "chē".into() }]);
+            assert_eq!(heading_runs(lang, "火車", "huǒchē"), [Ruby { text: "火車".into(), rt: "huǒchē".into() }]);
+            assert!(heading_runs(lang, "火車", "").is_empty());
+        }
     }
 
     #[test]
     fn readings_and_uninflected_headings_stay_intact() {
         for (head, sub) in [("駅", "えき"), ("火车", "huǒ chē"), ("le vol", "")] {
-            assert_eq!(Number::from_sub(sub), None);
-            assert_eq!(CardForm { sub, verb: false }.details(head, false), (sub.into(), None));
+            let text = CardForm { sub, ..Default::default() }.parse(head);
+            assert_eq!(text.reading, sub);
+            assert!(text.base.is_none() && text.verb.is_none() && text.hover.is_empty());
         }
     }
 
     #[test]
     fn number_of_the_base_form_does_not_contradict_the_heading() {
+        assert_eq!(card_gloss("plural · quelque", "some (singular)"), "some");
         assert_eq!(card_gloss("👨‍👨‍👧‍👦 · quelque", "some (singular)"), "some");
         assert_eq!(card_gloss("", "some (singular)"), "some (singular)");
         assert_eq!(card_gloss("👤 · aller", "va (familier)"), "va (familier)");

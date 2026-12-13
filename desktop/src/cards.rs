@@ -28,11 +28,19 @@ pub fn rows(shown: &crate::worker::Shown, p: &crate::prefs::Prefs, flags: &std::
 pub fn card_face(engine: &ccez_keys_core::Engine, lang: &str, tok: &crate::model::Tok, card: Option<&ccez_keys_core::Card>) -> (String, String, String) {
     use ccez_keys_core::text::form_tag;
     let Some(c) = card else { return (tok.text.clone(), tok.reading.clone(), String::new()) };
-    let real = |ms: &[String]| ms.iter().filter(|m| form_tag((*m).clone()).is_empty()).take(3).cloned().collect::<Vec<_>>();
+    let tag = |meaning: &str| {
+        #[cfg(target_os = "macos")]
+        if let Some(tags) = crate::badges::form_note(meaning, &c.lemma) {
+            // Preserve explicit moods and alternatives for the hover text.
+            return format!("{tags} · {}", c.lemma);
+        }
+        form_tag(meaning.to_owned())
+    };
+    let real = |ms: &[String]| ms.iter().filter(|m| tag(m).is_empty()).take(3).cloned().collect::<Vec<_>>();
     let mut meanings = real(&c.meanings);
     // Only a form of the card's own word gets the tag ("gegangen" of
     // "gehen"; "gare" is a word of its own, though also a form of "garer").
-    let form = (!c.lemma.is_empty() && c.lemma != tok.text).then(|| c.meanings.iter().map(|m| form_tag(m.clone())).find(|t| t.ends_with(&format!(" · {}", c.lemma)))).flatten();
+    let form = (!c.lemma.is_empty() && c.lemma != tok.text).then(|| c.meanings.iter().map(|m| tag(m)).find(|t| t.ends_with(&format!(" · {}", c.lemma)))).flatten();
     if meanings.is_empty()
         && !c.lemma.is_empty()
         && c.lemma != tok.text

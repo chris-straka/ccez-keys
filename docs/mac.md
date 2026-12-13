@@ -73,20 +73,29 @@ https://claude.ai/artifact/BMPuXSqMHX8s5msaQwv6NV
 - Keyboard abbreviations such as “cmd” carried over from the source are
   dimmed and left out of vocabulary study. They stay in the translation.
 - Word cards open above the clicked word when space permits. The heading
-  widens for long words and wraps at the card's maximum width. Readings
-  stay below the heading. Inflected verbs show the tense marker, when
-  available, and the infinitive once in both views (gegangen → ⏪ gehen).
-  Hover over the verb line for details such as “Past participle” or
-  “Plain past (た-form)”. The same arrow can appear on different forms.
+  widens for long words and wraps at the card's maximum width. With
+  readings enabled, furigana sits above the kanji and pinyin above each
+  hanzi. A shared or uncertain reading stays together over the word.
+  Inflected verbs keep their dictionary form on a line below (gegangen → gehen).
+- Up to two grammar icons appear at the upper right, with number last.
+  Hover over either for its meaning and the remaining grammar, including
+  alternatives. Hovering over the word or verb line also shows the analysis.
+  A single chevron marks the preterite (ging), two a past participle (gegangen).
+  The 153 entries in the icon set cover 17 groups. One additional icon
+  indicates a shared singular/plural form. Coverage varies by dictionary.
   Only clicking a word runs the extra grammar checks. They use the local
   dictionary and nearby tokens, with no additional model request.
   - French checks agreement after an adjacent form of être for a small
     set of common participles. In “elles sont allées”, the card uses aller.
     In “les allées”, it keeps the dictionary's noun allée.
-  - Japanese checks a verb stem and the endings た, だ, ました, なかった
-    and ませんでした against the installed analyzer and dictionary. Clicking
-    any part of 食べました opens the same card. Copy and speech use the whole
-    inflected form, while vocabulary actions use 食べる.
+  - Japanese checks a verb stem and the endings た, だ, て, で, ました,
+    なかった and ませんでした against the installed analyzer and dictionary.
+    食べた and 食べて already show the ending. The mark appears for the
+    voiced endings in 読んだ and 読んで. Clicking any part of 食べました
+    opens the same card. Copy and speech use the whole inflected form,
+    while vocabulary actions use 食べる.
+  - Russian marks the paucal construction after a separate two, three
+    or four when the dictionary also reports genitive singular (два часа).
   - Other forms and missing dictionary evidence keep the normal lookup.
 - A single row of four icons sits below
   the meaning. 🌱 Learning and 🧠 Known set the word’s status. A short coral

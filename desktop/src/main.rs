@@ -14,6 +14,8 @@
 mod apple;
 #[cfg(target_os = "macos")]
 mod ax;
+#[cfg(target_os = "macos")]
+mod badges;
 mod cards;
 #[cfg(target_os = "macos")]
 mod chatswap;
@@ -1421,7 +1423,7 @@ mod app {
                         let (ri, ti) = ((t / crate::view::WORDS) as usize, (t % crate::view::WORDS) as usize);
                         let Some(row) = rows.get(ri) else { return };
                         let lang = row.lang.clone();
-                        let Some(crate::grammar::Clicked { word, key, head, sub, dictionary, verb, noun }) = crate::grammar::click(&app.engine, &lang, &row.toks, ti) else {
+                        let Some(crate::grammar::Clicked { word, key, head, sub, dictionary, verb, noun, hints }) = crate::grammar::click(&app.engine, &lang, &row.toks, ti) else {
                             return;
                         };
                         let st = match app.engine.word_status(lang.clone(), key.clone()) {
@@ -1436,7 +1438,8 @@ mod app {
                         let dictionary = crate::view::card_gloss(&sub, &dictionary).replace("; ", "\n");
                         let meaning = app.meanings.lookup(&lookup);
                         app.view.anchor_card(t);
-                        app.view.open_card(mtm, &head, crate::view::CardForm { sub: &sub, verb }, &meaning, st);
+                        let form = crate::view::CardForm { sub: &sub, verb, hints: &hints, lang: &row.lang, readings: app.prefs.borrow().readings };
+                        app.view.open_card(mtm, &head, form, &meaning, st);
                         *app.card.borrow_mut() = Some(OpenCard { vocab_key: key, lookup, meaning, dictionary, show_dictionary: false });
                         // The card stays as long as the preview, counted from the click.
                         app.preview.borrow_mut().touch(Instant::now());

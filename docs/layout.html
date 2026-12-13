@@ -185,7 +185,14 @@ svg.i { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-widt
 .mac-word { display: flex; flex-direction: column; justify-content: end; min-height: 205px; margin-top: 26px; scroll-margin-top: 24px; }
 .mac-card { box-sizing: border-box; width: max-content; min-width: min(160px, 100%); max-width: min(248px, 100%); line-height: 18px; padding: 10px 14px 6px; margin: 0 0 6px -12px; border-radius: 9px; background: #202023; color: #eee; font-size: 14px; box-shadow: 0 4px 14px #0006; }
 .mac-card strong { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 18px; font-weight: 600; line-height: 23px; overflow-wrap: anywhere; }
-.mac-card strong img { flex: none; width: 21px; }
+.mac-card strong img { flex: none; width: 21px; height: 18px; }
+.mac-card strong .badges { display: inline-flex; gap: 4px; }
+.mac-card rt { font-size: 11px; color: #bdbdc2; font-weight: 400; }
+.mac-card ruby:lang(zh) { display: inline-ruby; margin-right: 3px; }
+#mac-grammar { display: flex; flex-wrap: wrap; align-items: end; gap: 16px; padding: 24px; background: #191919; border-radius: 12px; scroll-margin: 20px; }
+#mac-grammar .mac-card { margin: 0; font-family: system-ui, sans-serif; }
+#mac-grammar footer { display: grid; grid-template-columns: repeat(4, 36px); text-align: center; line-height: 28px; margin: 6px -6px 0; justify-content: center; }
+#mac-grammar footer span:first-child { text-decoration: underline #fa8c73 2px; text-underline-offset: 6px; }
 .mac-card small:not([hidden]) { display: block; color: #b3b3b9; font-size: 12px; line-height: 16px; margin-top: 3px; }
 .mac-numbers { display: flex; flex-wrap: wrap; gap: 14px; margin: 12px 0; font-size: 13px; }
 .mac-numbers span { display: inline-flex; gap: 6px; align-items: center; }
@@ -610,8 +617,8 @@ svg.i { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-widt
       </div>
       <div class="mac-sample mac-word" id="mac-verb">
         <div class="mac-card" id="verb-card">
-          <strong lang="de">gegangen</strong>
-          <small lang="de">⏪ gehen</small>
+          <strong lang="de">gegangen <img src="../desktop/assets/grammar/past-participle.svg" alt="Past participle" title="Past participle"></strong>
+          <small lang="de">gehen</small>
           <span class="gloss" lang="fr" aria-live="polite">allé</span>
           <div>
             <button aria-pressed="true" aria-label="Learning" title="Learning">🌱</button>
@@ -629,7 +636,45 @@ svg.i { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-widt
     <div class="mac-numbers" id="mac-numbers">
       <span><img src="../desktop/assets/grammar/singular.svg" alt="">Singular</span>
       <span><img src="../desktop/assets/grammar/plural.svg" alt="">Plural</span>
+      <span><img src="../desktop/assets/grammar/dual.svg" alt="">Dual</span>
+      <span><img src="../desktop/assets/grammar/paucal.svg" alt="">Paucal</span>
       <span><img src="../desktop/assets/grammar/either.svg" alt="">Singular or plural</span>
+    </div>
+    <div id="mac-grammar">
+      <div class="mac-card">
+        <strong lang="de">gegangen <span class="badges"><img src="../desktop/assets/grammar/past-participle.svg" alt="Past participle" title="Past participle"></span></strong>
+        <small lang="de">gehen</small>
+        <span class="gloss" lang="fr">allé</span>
+        <footer aria-hidden="true"><span>🌱</span><span>🧠</span><span>📖</span><span>📋</span></footer>
+      </div>
+      <div class="mac-card">
+        <strong lang="de">ging <span class="badges"><img src="../desktop/assets/grammar/preterite.svg" alt="Preterite · First or third person" title="Preterite · First or third person"><img src="../desktop/assets/grammar/singular.svg" alt="Singular" title="Singular"></span></strong>
+        <small lang="de">gehen</small>
+        <span class="gloss" lang="fr">allait</span>
+        <footer aria-hidden="true"><span>🌱</span><span>🧠</span><span>📖</span><span>📋</span></footer>
+      </div>
+      <div class="mac-card">
+        <strong lang="fr">allées <span class="badges"><img src="../desktop/assets/grammar/past-participle.svg" alt="Past participle" title="Past participle"><img src="../desktop/assets/grammar/plural.svg" alt="Plural · Feminine" title="Plural · Feminine"></span></strong>
+        <small lang="fr">aller</small>
+        <span class="gloss" lang="de">gegangen</span>
+        <footer aria-hidden="true"><span>🌱</span><span>🧠</span><span>📖</span><span>📋</span></footer>
+      </div>
+      <div class="mac-card">
+        <strong lang="ja"><span title="Plain past (た-form)"><ruby>食<rt>た</rt></ruby>べた</span></strong>
+        <small lang="ja">食べる</small>
+        <span class="gloss" lang="fr">a mangé</span>
+        <footer aria-hidden="true"><span>🌱</span><span>🧠</span><span>📖</span><span>📋</span></footer>
+      </div>
+      <div class="mac-card">
+        <strong lang="zh"><span><ruby>火<rt>huǒ</rt></ruby><ruby>车<rt>chē</rt></ruby></span></strong>
+        <span class="gloss" lang="fr">le train</span>
+        <footer aria-hidden="true"><span>🌱</span><span>🧠</span><span>📖</span><span>📋</span></footer>
+      </div>
+      <div class="mac-card">
+        <strong lang="ru">часа́ <span class="badges"><img src="../desktop/assets/grammar/genitive.svg" alt="Genitive" title="Genitive"><img src="../desktop/assets/grammar/paucal.svg" alt="Paucal · A small number" title="Paucal · A small number"></span></strong>
+        <span class="gloss" lang="fr">heures</span>
+        <footer aria-hidden="true"><span>🌱</span><span>🧠</span><span>📖</span><span>📋</span></footer>
+      </div>
     </div>
   </section>
 
