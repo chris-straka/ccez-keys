@@ -27,6 +27,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
@@ -46,7 +47,7 @@ class MainActivity : ComponentActivity() {
                 Modifier.fillMaxSize().background(Colors.bg).safeDrawingPadding().imePadding().padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
-                Text("Ccez Keys", color = Colors.fg, fontSize = 22.sp)
+                Text(stringResource(R.string.app_name), color = Colors.fg, fontSize = 22.sp)
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     Button(onClick = { startActivity(Intent(Settings.ACTION_INPUT_METHOD_SETTINGS)) }, colors = buttons) { Text("Turn on") }
                     Button(onClick = { getSystemService(InputMethodManager::class.java)?.showInputMethodPicker() }, colors = buttons) { Text("Choose") }

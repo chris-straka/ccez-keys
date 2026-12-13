@@ -12,7 +12,7 @@ KC="$DIR/signing.keychain-db"
 VERSION="${1:-0.1.$(git rev-list --count HEAD)}"
 SHA1="$(cat "$DIR/signing-cert.sha1")"
 
-cargo build --release -p ccez-keys-desktop
+cargo build --release --locked -p ccez-keys-desktop
 APP=dist/ccez-keys.app
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"

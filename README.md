@@ -1,5 +1,9 @@
 # ccez-keys
 
+**Keys** is the Android keyboard. **Keys Translate** is the [Mac menu bar
+app](docs/mac.md) for translation previews and input switching. Both share
+the Rust core. The command-line tool is still `keys`.
+
 An Android keyboard for learning languages while you type. As you write,
 a strip above the suggestions shows your sentence in a language you're
 learning (furigana, pinyin, sound), skips words you already know, and

@@ -1,0 +1,286 @@
+import AppKit
+import Carbon
+
+// These callbacks are synchronous. Rust owns the translation state and
+// passes menu descriptions only. Draft text never enters this bridge.
+typealias Populate = @convention(c) (UnsafeMutableRawPointer) -> Void
+typealias Action = @convention(c) (UnsafePointer<CChar>, UnsafePointer<CChar>?) -> Void
+
+private struct Node: Decodable {
+    let kind: String
+    let title: String?
+    let id: String?
+    let arg: String?
+    let checked: Bool?
+    let items: [Node]?
+    let shortcut: String?
+}
+
+private struct Input {
+    let source: TISInputSource
+
+    static func matching(_ filter: [String: Any]) -> [Input] {
+        guard
+            let list = TISCreateInputSourceList(filter as CFDictionary, false)?.takeRetainedValue()
+                as? [TISInputSource]
+        else { return [] }
+        return list.map(Input.init)
+    }
+
+    static var current: Input? {
+        guard let source = TISCopyCurrentKeyboardInputSource()?.takeRetainedValue() else { return nil }
+        return Input(source: source)
+    }
+
+    private func property<T>(_ key: CFString) -> T? {
+        guard let raw = TISGetInputSourceProperty(source, key) else { return nil }
+        return Unmanaged<AnyObject>.fromOpaque(raw).takeUnretainedValue() as? T
+    }
+
+    var id: String { property(kTISPropertyInputSourceID) ?? "" }
+    var name: String {
+        id.hasSuffix(".Japanese") ? "Japanese" : property(kTISPropertyLocalizedName) ?? id
+    }
+
+    // Use the first language and keep its script tag for definitions.
+    var language: String? {
+        let languages: [String]? = property(kTISPropertyInputSourceLanguages)
+        guard let first = languages?.first, !first.isEmpty else { return nil }
+        return first
+    }
+
+    var badge: String {
+        switch id {
+        case "com.apple.keylayout.US": return "US"
+        case "com.apple.keylayout.Canadian-CSA": return "CA"
+        case let key where key.hasSuffix(".ITABC"): return "拼"
+        case let key where key.hasSuffix(".Japanese"): return "あ"
+        case let key where key.hasSuffix(".2SetKorean"): return "한"
+        default: return language?.split(separator: "-").first?.uppercased() ?? "⌨"
+        }
+    }
+
+    static var enabled: [Input] {
+        let order = ["US", "CA", "拼", "あ", "한"]
+        func rank(_ source: Input) -> Int { order.firstIndex(of: source.badge) ?? order.count }
+        return matching([
+            kTISPropertyInputSourceCategory as String: kTISCategoryKeyboardInputSource as String,
+            kTISPropertyInputSourceIsSelectCapable as String: true,
+        ]).sorted { rank($0) < rank($1) }
+    }
+
+    func icon(outline: Bool) -> NSImage {
+        let text = badge as NSString
+        let font = NSFont.systemFont(ofSize: outline ? 11 : 11.5, weight: outline ? .medium : .semibold)
+        let attrs: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: NSColor.black]
+        let size = text.size(withAttributes: attrs)
+        let box = NSSize(width: max(22, ceil(size.width) + 5), height: 16)
+        let image = NSImage(size: box, flipped: false) { rect in
+            NSGraphicsContext.saveGraphicsState()
+            defer { NSGraphicsContext.restoreGraphicsState() }
+            NSColor.black.set()
+            let path = NSBezierPath(roundedRect: rect.insetBy(dx: 0.5, dy: 0.5), xRadius: 5, yRadius: 5)
+            if outline {
+                path.lineWidth = 1
+                path.stroke()
+            } else {
+                path.fill()
+                NSGraphicsContext.current?.compositingOperation = .destinationOut
+            }
+            let point = NSPoint(
+                x: round((box.width - size.width) * 2) / 4, y: round((box.height - size.height) * 2) / 4)
+            text.draw(at: point, withAttributes: attrs)
+            return true
+        }
+        image.isTemplate = true
+        return image
+    }
+}
+
+// The system input menu's viewer controller may disappear. Use optional
+// Objective-C dispatch and fall back to Keyboard Settings when unavailable.
+@objc private protocol Viewer {
+    @objc(isEnabled) optional func viewerEnabled() -> Bool
+    @objc(toggle) optional func viewerToggle()
+}
+
+@MainActor
+final class KeyboardMenu: NSObject, NSMenuDelegate {
+    private let populate: Populate
+    private let action: Action
+    private var status: NSStatusItem?
+    private var definitionLanguage: String?
+    private static let viewer: AnyObject? = {
+        let path = "/System/Library/PrivateFrameworks/TextInputMenuUI.framework/TextInputMenuUI"
+        guard dlopen(path, RTLD_LAZY | RTLD_LOCAL) != nil,
+            let cls = NSClassFromString("KeyboardViewerController"),
+            class_getClassMethod(cls, NSSelectorFromString("isEnabled")) != nil,
+            class_getClassMethod(cls, NSSelectorFromString("toggle")) != nil
+        else { return nil }
+        return cls as AnyObject
+    }()
+
+    init(populate: @escaping Populate, action: @escaping Action) {
+        self.populate = populate
+        self.action = action
+    }
+
+    func start() {
+        let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+        item.autosaveName = "Keyboard"
+        let menu = NSMenu(title: "Keys Translate")
+        menu.delegate = self
+        item.menu = menu
+        status = item
+        for name in [
+            kTISNotifySelectedKeyboardInputSourceChanged, kTISNotifyEnabledKeyboardInputSourcesChanged,
+        ] {
+            guard let name else { continue }
+            DistributedNotificationCenter.default().addObserver(
+                self, selector: #selector(inputChanged(_:)), name: Notification.Name(name as String),
+                object: nil)
+        }
+        updateBadge()
+    }
+
+    @objc private func inputChanged(_ note: Notification) { updateBadge() }
+
+    private func updateBadge() {
+        guard let source = Input.current else { return }
+        if let button = status?.button {
+            button.image = source.icon(outline: true)
+            let label = "Keys Translate · " + source.name
+            button.toolTip = label
+            button.setAccessibilityLabel(label)
+        }
+        let language = source.language ?? "en"
+        if language != definitionLanguage {
+            definitionLanguage = language
+            action("input_language", language)
+        }
+    }
+
+    @objc private func selectSource(_ sender: NSMenuItem) {
+        guard let input = sender.representedObject as? Input else { return }
+        if TISSelectInputSource(input.source) != noErr { NSSound.beep() }
+        updateBadge()
+    }
+
+    @objc private func emoji() {
+        let matches = Input.matching([
+            kTISPropertyInputSourceID as String: "com.apple.CharacterPaletteIM"
+        ])
+        guard let input = matches.first, TISSelectInputSource(input.source) == noErr else {
+            NSApp.orderFrontCharacterPalette(nil)
+            return
+        }
+    }
+
+    @objc private func keyboardSettings() {
+        if let url = URL(string: "x-apple.systempreferences:com.apple.Keyboard-Settings.extension") {
+            NSWorkspace.shared.open(url)
+        }
+    }
+
+    @objc private func keyboardViewer() {
+        guard let viewer = Self.viewer else {
+            keyboardSettings()
+            return
+        }
+        viewer.viewerToggle?()
+    }
+
+    @objc private func run(_ sender: NSMenuItem) {
+        guard let node = sender.representedObject as? Node, let id = node.id else { return }
+        if let arg = node.arg {
+            action(id, arg)
+        } else {
+            action(id, nil)
+        }
+    }
+
+    private func add(_ title: String, to menu: NSMenu, action: Selector?) -> NSMenuItem {
+        let item = menu.addItem(withTitle: title, action: action, keyEquivalent: "")
+        item.target = self
+        return item
+    }
+
+    func append(_ data: Data, to menu: NSMenu) {
+        do {
+            append(try JSONDecoder().decode([Node].self, from: data), to: menu)
+        } catch {
+            NSLog("Keys Translate could not read the menu")
+        }
+    }
+
+    private func append(_ nodes: [Node], to menu: NSMenu) {
+        for node in nodes {
+            if node.kind == "sep" {
+                menu.addItem(.separator())
+                continue
+            }
+            guard let title = node.title else { continue }
+            let selector =
+                node.id == "keyboard_settings" ? #selector(keyboardSettings) : #selector(run(_:))
+            let item = add(title, to: menu, action: node.id == nil ? nil : selector)
+            item.representedObject = node
+            if node.checked == true { item.state = .on }
+            if let children = node.items {
+                let submenu = NSMenu(title: title)
+                append(children, to: submenu)
+                item.submenu = submenu
+            }
+            if let shortcut = node.shortcut {
+                // Visual hints only. Rust handles modifier-only shortcuts.
+                let paragraph = NSMutableParagraphStyle()
+                paragraph.tabStops = [NSTextTab(textAlignment: .right, location: 199)]
+                item.attributedTitle = NSAttributedString(
+                    string: title + "\t" + shortcut,
+                    attributes: [.paragraphStyle: paragraph, .font: NSFont.menuFont(ofSize: 0)])
+            }
+        }
+    }
+
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        menu.removeAllItems()
+        updateBadge()
+        let selected = Input.current?.id
+        for input in Input.enabled {
+            let item = add(input.name, to: menu, action: #selector(selectSource(_:)))
+            item.representedObject = input
+            item.image = input.icon(outline: false)
+            if input.id == selected { item.state = .on }
+        }
+        menu.addItem(.separator())
+        add("Show Emoji & Symbols", to: menu, action: #selector(emoji)).image =
+            NSImage(systemSymbolName: "keyboard.badge.ellipsis", accessibilityDescription: nil)
+        let enabled = Self.viewer?.viewerEnabled?() ?? false
+        add(
+            enabled ? "Hide Keyboard Viewer" : "Show Keyboard Viewer", to: menu,
+            action: #selector(keyboardViewer)
+        ).image =
+            NSImage(systemSymbolName: "keyboard", accessibilityDescription: nil)
+        menu.addItem(.separator())
+        #if compiler(>=6.4)
+            if #available(macOS 27, *) {
+                for item in menu.items where item.image != nil { item.preferredImageVisibility = .visible }
+            }
+        #endif
+        populate(Unmanaged.passUnretained(menu).toOpaque())
+    }
+}
+
+@MainActor private var owner: KeyboardMenu?
+
+@MainActor @_cdecl("keys_start_menu")
+func startMenu(_ populate: @escaping Populate, _ action: @escaping Action) {
+    let controller = KeyboardMenu(populate: populate, action: action)
+    owner = controller
+    controller.start()
+}
+
+@MainActor @_cdecl("keys_append_menu")
+func appendMenu(_ menu: UnsafeMutableRawPointer, _ bytes: UnsafePointer<UInt8>, _ length: Int) {
+    let target = Unmanaged<NSMenu>.fromOpaque(menu).takeUnretainedValue()
+    owner?.append(Data(bytes: bytes, count: length), to: target)
+}

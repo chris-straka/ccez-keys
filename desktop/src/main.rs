@@ -1900,7 +1900,7 @@ mod app {
     fn launcher() -> Option<auto_launch::AutoLaunch> {
         let exe = std::env::current_exe().ok()?;
         let bundle = exe.ancestors().find(|p| p.extension().is_some_and(|e| e == "app"))?.to_string_lossy().into_owned();
-        auto_launch::AutoLaunchBuilder::new().set_app_name("ccez-keys").set_app_path(&bundle).set_macos_launch_mode(auto_launch::MacOSLaunchMode::SMAppService).build().ok()
+        auto_launch::AutoLaunchBuilder::new().set_app_name("Keys Translate").set_app_path(&bundle).set_macos_launch_mode(auto_launch::MacOSLaunchMode::SMAppService).build().ok()
     }
 
     fn login_on() -> bool {

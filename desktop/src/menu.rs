@@ -174,7 +174,7 @@ pub fn build_menu(s: &MenuState) -> Vec<Node> {
     items.push(Node::Sep);
     items.push(Node::Action { id: "keyboard_settings".into(), title: "Open Keyboard Settings…".into(), arg: None });
     items.push(Node::Check { id: "login".into(), title: "Open at login".into(), checked: s.login_on, arg: None });
-    items.push(Node::Action { id: "quit".into(), title: "Quit ccez-keys".into(), arg: None });
+    items.push(Node::Action { id: "quit".into(), title: "Quit Keys Translate".into(), arg: None });
     items
 }
 

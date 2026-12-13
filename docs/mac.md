@@ -1,4 +1,4 @@
-# ccez-keys for Mac (decided 2026-11-09)
+# Keys Translate for Mac
 
 A menu bar app, on at login: while the owner types English anywhere on the
 Mac, a small preview shows the sentence in the languages they're learning,
@@ -30,7 +30,7 @@ https://claude.ai/artifact/BMPuXSqMHX8s5msaQwv6NV
 
 ## How it's built (agent's call)
 
-- Rust, like ccez-clip (menu bar, objc2), sharing ccez-keys' core and
+- Rust with AppKit via objc2 for previews, sharing ccez-keys' core and
   ccez-lang-core (dictionaries, cards, statuses, the AI client).
 - Reads the focused field off the main thread through Accessibility
   (`AXUIElement`: `AXStringForRange` near the cursor with `AXValue` fallback,
@@ -42,10 +42,14 @@ https://claude.ai/artifact/BMPuXSqMHX8s5msaQwv6NV
   keystroke also triggers a check and up to three follow-ups 25 ms apart
   to catch editors that apply a change after the key press. The shortcut
   listener can also dismiss the draft directly. Text comes from the focused field.
-- The native menu in `desktop/mac/KeyboardMenu.m` follows the active macOS
+- The Swift menu in `desktop/mac/KeyboardMenu.swift` follows the active macOS
   input source. Carbon Text Input Sources supplies the enabled keyboards,
   switches them and opens Emoji & Symbols. The badge follows external
   switches too. The separate translation list comes from `languages.learning`.
+  Cargo builds the menu with the system Swift compiler. To test menu actions
+  offscreen, run `swiftc -parse-as-library desktop/mac/*.swift -o dist/menu-check && dist/menu-check`
+  from the project root after creating `dist`. The app bundle keeps its
+  existing filename and identifier for updates and permissions.
 - Keyboard Viewer uses the system Input menu's private viewer controller
   when present. If it disappears, the command opens Keyboard Settings.
   To bring back Apple's menu, use Keyboard → Text Input → Edit → Show Input

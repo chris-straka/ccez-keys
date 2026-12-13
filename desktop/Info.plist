@@ -5,9 +5,9 @@
 	<key>CFBundleIdentifier</key>
 	<string>uk.ccez.keys.mac</string>
 	<key>CFBundleName</key>
-	<string>ccez-keys</string>
+	<string>Keys Translate</string>
 	<key>CFBundleDisplayName</key>
-	<string>ccez-keys</string>
+	<string>Keys Translate</string>
 	<key>CFBundleExecutable</key>
 	<string>ccez-keys-mac</string>
 	<key>CFBundleIconFile</key>
