@@ -1453,7 +1453,8 @@ mod app {
                         let dictionary = crate::view::card_gloss(&sub, &meaning).replace("; ", "\n");
                         let meaning = app.meanings.lookup(&lookup);
                         app.view.anchor_card(t);
-                        app.view.open_card(mtm, &head, &sub, &meaning, st);
+                        let verb = card.as_ref().and_then(|c| c.pos.first()).is_some_and(|pos| pos == "verb");
+                        app.view.open_card(mtm, &head, crate::view::CardForm { sub: &sub, verb }, &meaning, st);
                         *app.card.borrow_mut() = Some(OpenCard { vocab_key: key, lookup, meaning, dictionary, show_dictionary: false });
                         // The card stays as long as the preview, counted from the click.
                         app.preview.borrow_mut().touch(Instant::now());

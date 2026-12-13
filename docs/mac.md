@@ -74,10 +74,14 @@ https://claude.ai/artifact/BMPuXSqMHX8s5msaQwv6NV
   dimmed and left out of vocabulary study. They stay in the translation.
 - Word cards open above the clicked word when space permits. The heading
   widens for long words and wraps at the card's maximum width. Readings
-  and tense stay below the heading. A single row of four icons sits below
+  stay below the heading. Inflected verbs show the tense marker, when
+  available, and the infinitive once in both views (gegangen → ⏪ gehen).
+  A single row of four icons sits below
   the meaning. 🌱 Learning and 🧠 Known set the word’s status. A short coral
   line marks the current status. 📖 opens Dictionary, which includes the
-  base form for inflected words, and ↩️ restores the meaning.
+  base form for other inflected words, and ↩️ restores the meaning.
+  If a definition would exceed five lines the card widens up to 248 pt.
+  Hover over a shortened definition for the full text.
   📋 copies the word and briefly shows ✅ on success or ⚠️ on failure.
   Hover over any button for its name. Clicking outside the card or pressing
   Escape closes it immediately. Escape goes through to

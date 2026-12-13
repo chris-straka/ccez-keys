@@ -608,6 +608,23 @@ svg.i { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-widt
       <div class="mac-draft" lang="de">Ich lese einige Kommentare.
         <div aria-hidden="true">＋ <b>↑</b></div>
       </div>
+      <div class="mac-sample mac-word" id="mac-verb">
+        <div class="mac-card" id="verb-card">
+          <strong lang="de">gegangen</strong>
+          <small lang="de">⏪ gehen</small>
+          <span class="gloss" lang="fr" aria-live="polite">allé</span>
+          <div>
+            <button aria-pressed="true" aria-label="Learning" title="Learning">🌱</button>
+            <button aria-pressed="false" aria-label="Known" title="Known">🧠</button>
+            <button id="verb-dict" aria-expanded="false" aria-label="Dictionary" title="Dictionary">📖</button>
+            <button id="verb-copy" aria-label="Copy word" title="Copy word" aria-live="polite">📋</button>
+          </div>
+        </div>
+        <div class="mac-line" lang="de"><span>Ich bin <button id="verb-word" aria-expanded="true" aria-controls="verb-card">gegangen</button>.</span></div>
+      </div>
+      <div class="mac-draft" lang="fr">Je suis allé.
+        <div aria-hidden="true">＋ <b>↑</b></div>
+      </div>
     </div>
     <div class="mac-numbers" id="mac-numbers">
       <span><img src="../desktop/assets/grammar/singular.svg" alt="">Singular</span>
@@ -668,51 +685,57 @@ svg.i { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-widt
 
 <script>
 // Local demo only. It never changes the reader's vocabulary.
-const sampleWord = document.querySelector('#demo-word');
-const sampleCard = document.querySelector('#demo-card');
-const copyWord = document.querySelector('#demo-copy');
-const dictionary = document.querySelector('#demo-dict');
-const gloss = sampleCard.querySelector('.gloss');
-function setAction(button, icon, label) {
-  button.textContent = icon;
-  button.title = label;
-  button.setAttribute('aria-label', label);
+function wordDemo(id, definition) {
+  const sampleWord = document.getElementById(id + '-word');
+  const sampleCard = document.getElementById(id + '-card');
+  const copyWord = document.getElementById(id + '-copy');
+  const dictionary = document.getElementById(id + '-dict');
+  const gloss = sampleCard.querySelector('.gloss');
+  const meaning = gloss.textContent;
+  const target = gloss.lang;
+  function setAction(button, icon, label) {
+    button.textContent = icon;
+    button.title = label;
+    button.setAttribute('aria-label', label);
+  }
+  function showDictionary(open) {
+    setAction(dictionary, open ? '↩️' : '📖', open ? 'Back to meaning' : 'Dictionary');
+    dictionary.setAttribute('aria-expanded', String(open));
+    if (id === 'demo') sampleCard.querySelector('small').hidden = !open;
+    gloss.lang = open ? 'en' : target;
+    gloss.textContent = open ? definition : meaning;
+  }
+  dictionary.onclick = () => showDictionary(dictionary.getAttribute('aria-expanded') !== 'true');
+  let copyReset;
+  function showSample(open) {
+    showDictionary(false);
+    clearTimeout(copyReset);
+    setAction(copyWord, '📋', 'Copy word');
+    sampleCard.hidden = !open;
+    sampleWord.setAttribute('aria-expanded', String(open));
+  }
+  sampleWord.onclick = () => showSample(sampleCard.hidden);
+  document.addEventListener('pointerdown', e => {
+    if (!sampleCard.contains(e.target) && e.target !== sampleWord) showSample(false);
+  });
+  document.addEventListener('keydown', e => {
+    if (e.key === 'Escape' && !sampleCard.hidden) showSample(false);
+  });
+  const states = sampleCard.querySelectorAll('button[aria-pressed]');
+  states.forEach(button => button.onclick = () => {
+    const active = button.getAttribute('aria-pressed') === 'true';
+    states.forEach(b => b.setAttribute('aria-pressed', String(b === button && !active)));
+    showSample(false);
+  });
+  copyWord.onclick = async () => {
+    try { await navigator.clipboard.writeText(sampleWord.textContent); setAction(copyWord, '✅', 'Copied'); }
+    catch { setAction(copyWord, '⚠️', 'Copy failed'); }
+    clearTimeout(copyReset);
+    copyReset = setTimeout(() => setAction(copyWord, '📋', 'Copy word'), 1200);
+  };
 }
-function showDictionary(open) {
-  setAction(dictionary, open ? '↩️' : '📖', open ? 'Back to meaning' : 'Dictionary');
-  dictionary.setAttribute('aria-expanded', String(open));
-  sampleCard.querySelector('small').hidden = !open;
-  gloss.lang = open ? 'en' : 'de';
-  gloss.textContent = open ? 'some, a few' : 'einige';
-}
-dictionary.onclick = () => showDictionary(dictionary.getAttribute('aria-expanded') !== 'true');
-let copyReset;
-function showSample(open) {
-  showDictionary(false);
-  clearTimeout(copyReset);
-  setAction(copyWord, '📋', 'Copy word');
-  sampleCard.hidden = !open;
-  sampleWord.setAttribute('aria-expanded', String(open));
-}
-sampleWord.onclick = () => showSample(sampleCard.hidden);
-document.addEventListener('pointerdown', e => {
-  if (!sampleCard.contains(e.target) && e.target !== sampleWord) showSample(false);
-});
-document.addEventListener('keydown', e => {
-  if (e.key === 'Escape' && !sampleCard.hidden) showSample(false);
-});
-const states = sampleCard.querySelectorAll('button[aria-pressed]');
-states.forEach(button => button.onclick = () => {
-  const active = button.getAttribute('aria-pressed') === 'true';
-  states.forEach(b => b.setAttribute('aria-pressed', String(b === button && !active)));
-  showSample(false);
-});
-copyWord.onclick = async () => {
-  try { await navigator.clipboard.writeText(sampleWord.textContent); setAction(copyWord, '✅', 'Copied'); }
-  catch { setAction(copyWord, '⚠️', 'Copy failed'); }
-  clearTimeout(copyReset);
-  copyReset = setTimeout(() => setAction(copyWord, '📋', 'Copy word'), 1200);
-};
+wordDemo('demo', 'some, a few');
+wordDemo('verb', 'to go, to walk\nto leave');
 
 function bottom(space, auto, abc) {
   const face = abc ? '<span class="key mod face" style="flex:1.1">ABC</span>' : '<span class="key mod" style="flex:1"><svg class="i"><use href="#smile"/></svg></span>';

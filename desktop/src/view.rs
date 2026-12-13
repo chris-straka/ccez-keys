@@ -252,12 +252,36 @@ impl Number {
     }
 }
 
-/// card_face appends " · lemma" to inflection tags. Keep the reading and
-/// remaining tags on the face, and reserve the base form for Dictionary.
-fn card_details<'a>(head: &str, sub: &'a str, has_badge: bool) -> (String, Option<&'a str>) {
-    let Some((grammar, base)) = sub.rsplit_once(" · ") else { return (sub.to_owned(), None) };
-    let detail = Number::from_sub(sub).map_or_else(|| grammar.to_owned(), |n| n.detail(grammar, has_badge));
-    (detail, (!base.is_empty() && base != head).then_some(base))
+/// card_face combines a reading and an optional inflection tag ending in " · lemma".
+#[derive(Clone, Copy)]
+pub struct CardForm<'a> {
+    pub sub: &'a str,
+    pub verb: bool,
+}
+
+impl<'a> CardForm<'a> {
+    fn details(self, head: &str, has_badge: bool) -> (String, Option<&'a str>) {
+        let Some((grammar, base)) = self.sub.rsplit_once(" · ") else { return (self.sub.to_owned(), None) };
+        let number = Number::from_sub(self.sub);
+        let base = (!base.is_empty() && base != head).then_some(base);
+        if self.verb
+            && let Some(verb) = base
+        {
+            // A verb gets one line in both views. Don't infer a tense from
+            // the spelling when the dictionary only says "inflection".
+            let (reading, tags) = grammar.rsplit_once("   ").unwrap_or(("", grammar));
+            let tense = tags.split_whitespace().find_map(|tag| match tag {
+                "⏪" | "preterite" | "imperfect" | "pluperfect" => Some("⏪"),
+                "▶" | "⏩" | "🔁" => Some(tag),
+                _ => None,
+            });
+            let fallback = number.filter(|n| !has_badge || *n == Number::Either).map(Number::name);
+            let line = [Some(reading).filter(|r| !r.is_empty()), fallback, tense, Some(verb)].into_iter().flatten().collect::<Vec<_>>().join(" ");
+            return (line, None);
+        }
+        let detail = number.map_or_else(|| grammar.to_owned(), |n| n.detail(grammar, has_badge));
+        (detail, base)
+    }
 }
 
 /// A dictionary may append the number of the base form to an inherited
@@ -564,6 +588,7 @@ fn card_spot(preview: Rect, word_x: f64, (w, h): (f64, f64), vis: Rect, prefer_a
 }
 
 const CARD_PAD: f64 = 14.0;
+const CARD_MAX_WIDTH: f64 = 248.0;
 const ACTION_W: f64 = 36.0;
 const ACTION_H: f64 = 28.0;
 const ACTION_Y: f64 = 6.0;
@@ -572,6 +597,7 @@ const BADGE_H: f64 = 18.0;
 
 struct CardLabels {
     width: f64,
+    actions: Retained<objc2_app_kit::NSView>,
     word: Retained<NSTextField>,
     badge: Option<Retained<objc2_app_kit::NSImageView>>,
     detail: Option<Retained<NSTextField>>,
@@ -580,14 +606,14 @@ struct CardLabels {
 }
 
 impl CardLabels {
-    fn new(mtm: MainThreadMarker, content: &objc2_app_kit::NSView, head: &str, sub: &str) -> Self {
-        let badge = Number::from_sub(sub).and_then(|n| n.badge(mtm));
-        let (detail, base) = card_details(head, sub, badge.is_some());
+    fn new(mtm: MainThreadMarker, content: &objc2_app_kit::NSView, head: &str, form: CardForm<'_>) -> Self {
+        let badge = Number::from_sub(form.sub).and_then(|n| n.badge(mtm));
+        let (detail, base) = form.details(head, badge.is_some());
         let word = label(mtm, head, 18.0, false);
         word.setFont(Some(&NSFont::systemFontOfSize_weight(18.0, unsafe { objc2_app_kit::NSFontWeightSemibold })));
         word.sizeToFit();
         let natural = word.frame().size.width.ceil() + 2.0 * CARD_PAD + Self::badge_space(badge.is_some());
-        let width = natural.clamp(4.0 * ACTION_W + 16.0, 248.0);
+        let width = natural.clamp(4.0 * ACTION_W + 16.0, CARD_MAX_WIDTH);
         if natural > width {
             word.setUsesSingleLineMode(false);
             word.setLineBreakMode(objc2_app_kit::NSLineBreakMode::ByCharWrapping);
@@ -617,7 +643,12 @@ impl CardLabels {
             l
         });
         let meaning = wrapped("", 14.0, false, 5);
-        Self { width, word, badge, detail, base, meaning }
+        if let Some(cell) = meaning.cell() {
+            cell.setTruncatesLastVisibleLine(true);
+        }
+        let actions = objc2_app_kit::NSView::new(mtm);
+        content.addSubview(&actions);
+        Self { width, actions, word, badge, detail, base, meaning }
     }
 
     fn badge_space(visible: bool) -> f64 {
@@ -627,15 +658,27 @@ impl CardLabels {
     /// Grow up from the fixed action row. Updating the meaning or toggling
     /// Dictionary leaves the buttons, their tracking areas and feedback intact.
     fn layout(&self, meaning: &str) -> (f64, f64) {
-        let width = self.width - 2.0 * CARD_PAD;
         let measure = |l: &NSTextField, w| l.sizeThatFits(NSSize::new(w, 200.0)).height.ceil();
         let text = NSString::from_str(meaning);
         self.meaning.setStringValue(&text);
-        self.meaning.setMaximumNumberOfLines(0);
-        let full = self.meaning.sizeThatFits(NSSize::new(width, f64::MAX)).height.ceil();
-        self.meaning.setMaximumNumberOfLines(5);
-        let height = measure(&self.meaning, width).max(18.0);
-        self.meaning.setToolTip((full > height).then_some(&text));
+        let fit = |w: f64| {
+            self.meaning.setPreferredMaxLayoutWidth(w);
+            self.meaning.setMaximumNumberOfLines(0);
+            let full = self.meaning.sizeThatFits(NSSize::new(w, f64::MAX)).height.ceil();
+            self.meaning.setMaximumNumberOfLines(5);
+            let height = measure(&self.meaning, w).max(18.0);
+            (height, full > height)
+        };
+        // Try the compact size on each update. Give a clipped entry the
+        // original card width before falling back to a tooltip.
+        let compact = fit(self.width - 2.0 * CARD_PAD);
+        let (w, (height, clipped)) = match compact {
+            (_, true) if self.width < CARD_MAX_WIDTH => (CARD_MAX_WIDTH, fit(CARD_MAX_WIDTH - 2.0 * CARD_PAD)),
+            _ => (self.width, compact),
+        };
+        let width = w - 2.0 * CARD_PAD;
+        self.meaning.setToolTip(clipped.then_some(&text));
+        self.actions.setFrame(rect(((w - self.width) / 2.0).round(), 0.0, self.width, ACTION_Y + ACTION_H));
         let mut y = ACTION_Y + ACTION_H + 6.0;
         self.meaning.setFrame(rect(CARD_PAD, y, width, height));
         y += height;
@@ -654,9 +697,9 @@ impl CardLabels {
         let title_h = measure(&self.word, title_w).max(23.0);
         self.word.setFrame(rect(CARD_PAD, y, title_w, title_h));
         if let Some(icon) = &self.badge {
-            icon.setFrame(rect(self.width - CARD_PAD - BADGE_W, y + title_h - BADGE_H - 2.0, BADGE_W, BADGE_H));
+            icon.setFrame(rect(w - CARD_PAD - BADGE_W, y + title_h - BADGE_H - 2.0, BADGE_W, BADGE_H));
         }
-        (self.width, y + title_h + 10.0)
+        (w, y + title_h + 10.0)
     }
 }
 
@@ -1033,23 +1076,22 @@ impl View {
         self.card_open() && window != self.card.windowNumber()
     }
 
-    pub fn open_card(&self, mtm: MainThreadMarker, head: &str, sub: &str, meaning: &str, status: u8) {
-        self.build_card(mtm, head, sub, meaning, status);
+    pub fn open_card(&self, mtm: MainThreadMarker, head: &str, form: CardForm<'_>, meaning: &str, status: u8) {
+        self.build_card(mtm, head, form, meaning, status);
         self.place_card(mtm);
         self.card.orderFrontRegardless();
         self.card_open.store(true, std::sync::atomic::Ordering::Release);
     }
 
-    fn build_card(&self, mtm: MainThreadMarker, head: &str, sub: &str, meaning: &str, status: u8) {
+    fn build_card(&self, mtm: MainThreadMarker, head: &str, form: CardForm<'_>, meaning: &str, status: u8) {
         use objc2_app_kit::NSAccessibility;
         self.copy_until.set(None);
         let Some(content) = self.card_bg.contentView() else { return };
         for v in content.subviews().iter() {
             v.removeFromSuperview();
         }
-        let labels = CardLabels::new(mtm, &content, head, sub);
+        let labels = CardLabels::new(mtm, &content, head, form);
         let (w, h) = labels.layout(meaning);
-        self.card_labels.replace(Some(labels));
         self.card_size.set((w, h));
         self.card_bg.setFrame(rect(0.0, 0.0, w, h));
 
@@ -1064,7 +1106,7 @@ impl View {
                 mark.setCornerRadius(1.0);
                 mark.setFillColor(&rgb(0.98, 0.55, 0.45));
                 mark.setFrame(rect(x + (ACTION_W - 14.0) / 2.0, ACTION_Y, 14.0, 2.0));
-                content.addSubview(&mark);
+                labels.actions.addSubview(&mark);
             }
             let b = line_button(mtm, "", &self.clicker);
             b.setBordered(false);
@@ -1078,8 +1120,9 @@ impl View {
             action.apply(&b);
             b.setAccessibilitySelected(selected);
             pointer(&b);
-            content.addSubview(&b);
+            labels.actions.addSubview(&b);
         }
+        self.card_labels.replace(Some(labels));
     }
 
     fn update_action(&self, action: CardAction) {
@@ -1145,18 +1188,30 @@ mod tests {
             ("souris", "👨‍👨‍👧‍👦 or 👤 · souris", Number::Either, "Singular or plural", "souris"),
         ] {
             assert_eq!(Number::from_sub(sub), Some(number));
-            assert_eq!(card_details(head, sub, true), (detail.into(), (head != base).then_some(base)));
+            assert_eq!(CardForm { sub, verb: false }.details(head, true), (detail.into(), (head != base).then_some(base)));
         }
-        assert_eq!(card_details("quelques", "👨‍👨‍👧‍👦 · quelque", false), ("Plural".into(), Some("quelque")));
+        assert_eq!(CardForm { sub: "👨‍👨‍👧‍👦 · quelque", verb: false }.details("quelques", false), ("Plural".into(), Some("quelque")));
     }
 
     #[test]
-    fn dictionary_gets_the_base_form_without_hiding_readings_or_other_grammar() {
-        assert_eq!(card_details("gegangen", "⏪ participle · gehen", false), ("⏪ participle".into(), Some("gehen")));
-        assert_eq!(card_details("食べた", "たべた   ⏪ · 食べる", false), ("たべた   ⏪".into(), Some("食べる")));
+    fn verbs_show_the_infinitive_once_with_the_available_tense_and_reading() {
+        for (head, sub, expected) in [
+            ("gegangen", "⏪ participle · gehen", "⏪ gehen"),
+            ("mangé", "⏪ participle · manger", "⏪ manger"),
+            ("parlent", "3rd 👨‍👨‍👧‍👦 ▶ /subjunctive · parler", "▶ parler"),
+            ("sah", "1st/3rd 👤 preterite · sehen", "⏪ sehen"),
+            ("parle", "inflection · parler", "parler"),
+            ("食べた", "たべた   ⏪ · 食べる", "たべた ⏪ 食べる"),
+        ] {
+            assert_eq!(CardForm { sub, verb: true }.details(head, true), (expected.into(), None));
+        }
+    }
+
+    #[test]
+    fn readings_and_uninflected_headings_stay_intact() {
         for (head, sub) in [("駅", "えき"), ("火车", "huǒ chē"), ("le vol", "")] {
             assert_eq!(Number::from_sub(sub), None);
-            assert_eq!(card_details(head, sub, false), (sub.into(), None));
+            assert_eq!(CardForm { sub, verb: false }.details(head, false), (sub.into(), None));
         }
     }
 
