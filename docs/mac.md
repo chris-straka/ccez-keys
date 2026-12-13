@@ -162,9 +162,13 @@ https://claude.ai/artifact/BMPuXSqMHX8s5msaQwv6NV
   The app checks focus, selection and text again before replacing anything.
   Double-click and ⌥⏎ reuse a matching selection. Otherwise the editor
   may briefly highlight the range. Keys checks immediately and waits only
-  while the editor still reports the original selection or text. A rejected
-  write can fall back to typing over the verified range. Keys never writes
-  the whole field to replace one sentence or uses the clipboard for edits.
+  while the editor still reports the original selection or text. Keys
+  verifies the replacement and the surrounding text. A slow response
+  never triggers a second insertion. In writable web fields that report
+  success without applying edits, Keys can type over the verified range
+  directly. It checks the text and cursor after each chunk. An interruption
+  can leave a partial translation. Keys never writes the whole field to
+  replace one sentence or uses the clipboard for edits.
 - Run `cargo test --release -p ccez-keys-desktop typing_latency -- --nocapture`
   to measure the key handler with the field reader active and busy. The test
   posts no events and does not capture system-wide input latency.

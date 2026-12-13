@@ -610,7 +610,7 @@ pub fn describe() -> String {
 pub enum Put {
     /// The field holds it now.
     Done,
-    /// The range is selected (the app wouldn't take the text): typing replaces it.
+    /// The field still shows the pending edit's selection or previous state.
     Selected,
     /// The edit was cancelled or its result is uncertain. Never retry it.
     Nothing,
@@ -625,7 +625,7 @@ pub struct SwapTarget {
     selection: (usize, usize),
     start: usize,
     pub text: String,
-    allow_typing: bool,
+    method: EditMethod,
 }
 
 fn swap_span(value: &str, (at, len): (usize, usize), chat: bool) -> Option<(usize, String)> {
@@ -706,6 +706,35 @@ fn preview_span(value: &str, (at, len): (usize, usize), expected: &str) -> Optio
     Some((start, expected.into()))
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum EditMethod {
+    Direct,
+    DirectOrType,
+    Type,
+}
+
+fn edit_method(el: Ref, allow_typing: bool) -> Option<EditMethod> {
+    let writable = |attr: &str| {
+        let mut yes = 0;
+        let name = s(attr);
+        match unsafe { AXUIElementIsAttributeSettable(el, Retained::as_ptr(&name) as Ref, &mut yes) } {
+            0 => Some(yes != 0),
+            AX_UNSUPPORTED => Some(false),
+            _ => None,
+        }
+    };
+    if !writable("AXSelectedTextRange")? {
+        return None;
+    }
+    let direct = writable("AXSelectedText")?;
+    // WebKit can report success without applying AXSelectedText. Choose one
+    // path up front so a delayed web edit cannot race a second insertion.
+    if allow_typing && (!direct || attr(el, "AXDOMClassList").is_some()) && writable("AXValue")? {
+        return Some(EditMethod::Type);
+    }
+    direct.then_some(if allow_typing { EditMethod::DirectOrType } else { EditMethod::Direct })
+}
+
 impl SwapTarget {
     pub fn capture(pid: i32) -> Option<Self> {
         Self::capture_for(pid, None)
@@ -725,14 +754,7 @@ impl SwapTarget {
         if unsafe { AXUIElementGetPid(el.0, &mut owner) } != 0 || owner != pid {
             return None;
         }
-        let writable = |attr: &str| {
-            let mut yes = 0;
-            let name = s(attr);
-            unsafe { AXUIElementIsAttributeSettable(el.0, Retained::as_ptr(&name) as Ref, &mut yes) == 0 && yes != 0 }
-        };
-        if !writable("AXSelectedTextRange") || !(writable("AXSelectedText") || writable("AXValue")) {
-            return None;
-        }
+        let method = edit_method(el.0, chat || sentence.is_some())?;
         if FocusReader::default().read_element(&el)?.secure {
             return None;
         }
@@ -742,7 +764,7 @@ impl SwapTarget {
             Some(expected) => preview_span(&value, selection, expected)?,
             None => swap_span(&value, selection, chat)?,
         };
-        same_focus(el.0, pid).then_some(Self { el, pid, value, selection, start, text, allow_typing: chat || sentence.is_some() })
+        same_focus(el.0, pid).then_some(Self { el, pid, value, selection, start, text, method })
     }
 
     pub fn replace(&self, out: &str) -> bool {
@@ -754,7 +776,7 @@ impl SwapTarget {
         }
         let len = self.text.encode_utf16().count();
         let target = (self.start, len);
-        match replace_in(el, self.selection, target, &self.value, out, || same_focus(el, self.pid)) {
+        match replace_in(el, self.selection, target, &self.value, out, self.method, || same_focus(el, self.pid)) {
             Put::Done => true,
             // An editor can advertise writing support but reject the actual edit.
             Put::Selected => {
@@ -763,8 +785,8 @@ impl SwapTarget {
                 {
                     return false;
                 }
-                if self.allow_typing {
-                    return crate::keys::type_text(self.pid, out, || same_focus(el, self.pid));
+                if self.method != EditMethod::Direct {
+                    return self.type_over(target, out);
                 }
                 if self.selection != target {
                     select_in(el, self.selection.0, self.selection.1);
@@ -773,6 +795,21 @@ impl SwapTarget {
             }
             Put::Nothing => false,
         }
+    }
+
+    // Recheck after every chunk, including the last. A focus check alone
+    // cannot catch a user moving the caret within the same field.
+    fn type_over(&self, target: (usize, usize), out: &str) -> bool {
+        let el = self.el.0;
+        crate::keys::type_text(self.pid, out, |previous, inserted| {
+            wait_while_unchanged(350, Put::Selected, || {
+                if !same_focus(el, self.pid) {
+                    return Put::Nothing;
+                }
+                let Some(after) = attr(el, "AXValue").and_then(|r| string(&r)) else { return Put::Nothing };
+                typed_state(&self.value, target, previous, inserted, &after, selection_in(el))
+            }) == Put::Done
+        })
     }
 }
 
@@ -825,16 +862,45 @@ fn select_for_edit(
     wait_while_unchanged(120, Some(original), read) == Some(target)
 }
 
-fn check_write(err: i32, read: impl FnMut() -> Put) -> Put {
-    // An explicitly unsupported attribute can fall back immediately.
-    // Chromium may apply a write asynchronously even with "not implemented".
-    let grace_ms = match err {
-        0 | AX_FAILURE | AX_NOT_IMPLEMENTED => 150,
-        AX_ILLEGAL_ARGUMENT | AX_UNSUPPORTED => 0,
-        // On a messaging timeout the edit may still be in flight.
-        _ => return Put::Nothing,
+/// Compare in AX's UTF-16 offsets, preserving both sides of the edit.
+/// Web editors may use nonbreaking spaces around the inserted words.
+fn matches_edit(before: &str, (start, len): (usize, usize), text: &str, after: &str) -> bool {
+    let space = |u| match u {
+        0xa0 | 0x202f => 0x20,
+        _ => u,
     };
-    wait_while_unchanged(grace_ms, Put::Selected, read)
+    let expected = before.encode_utf16().take(start).chain(text.encode_utf16()).chain(before.encode_utf16().skip(start + len));
+    expected.map(space).eq(after.encode_utf16().map(space))
+}
+
+fn typed_state(before: &str, target: (usize, usize), previous: &str, inserted: &str, after: &str, selection: Option<(usize, usize)>) -> Put {
+    let caret = |s: &str| Some((target.0 + s.encode_utf16().count(), 0));
+    let old = if previous.is_empty() { Some(target) } else { caret(previous) };
+    let new = caret(inserted);
+    if selection != old && selection != new {
+        return Put::Nothing;
+    }
+    // AXValue and AXSelectedTextRange can update between the two reads.
+    // Wait for both to agree, and stop on any other text or position.
+    if matches_edit(before, target, inserted, after) {
+        return if selection == new { Put::Done } else { Put::Selected };
+    }
+    let unchanged = if previous.is_empty() { before == after } else { matches_edit(before, target, previous, after) };
+    if unchanged { Put::Selected } else { Put::Nothing }
+}
+
+fn check_write(err: i32, mut read: impl FnMut() -> Put) -> Put {
+    match err {
+        // Only an explicit rejection allows typing over the verified selection.
+        AX_ILLEGAL_ARGUMENT | AX_UNSUPPORTED => read(),
+        // Chromium can apply the edit asynchronously even with "not implemented".
+        // A deadline is never proof that a write won't arrive later.
+        0 | AX_FAILURE | AX_NOT_IMPLEMENTED => match wait_while_unchanged(350, Put::Selected, read) {
+            Put::Done => Put::Done,
+            _ => Put::Nothing,
+        },
+        _ => Put::Nothing,
+    }
 }
 
 fn replace_in(
@@ -843,6 +909,7 @@ fn replace_in(
     target: (usize, usize),
     before: &str,
     text: &str,
+    method: EditMethod,
     focused: impl Fn() -> bool,
 ) -> Put {
     let value = || attr(el, "AXValue").and_then(|r| string(&r));
@@ -857,6 +924,9 @@ fn replace_in(
     if !select_for_edit(original, target, read, || select_in(el, target.0, target.1)) {
         return Put::Nothing;
     }
+    if method == EditMethod::Type {
+        return Put::Selected;
+    }
     let new = s(text);
     let name = s("AXSelectedText");
     let err = unsafe { AXUIElementSetAttributeValue(el, Retained::as_ptr(&name) as Ref, Retained::as_ptr(&new) as Ref) };
@@ -866,9 +936,8 @@ fn replace_in(
             return Put::Nothing;
         }
         match value() {
-            // Web editors may normalize spaces. Never retry after a change.
-            Some(after) if after != before && err == 0 => Put::Done,
             Some(after) if after == before && selection_in(el) == Some(target) => Put::Selected,
+            Some(after) if after != before && matches_edit(before, target, text, &after) => Put::Done,
             _ => Put::Nothing,
         }
     })
@@ -933,6 +1002,40 @@ mod tests {
         let mut states = [Put::Selected, Put::Nothing].into_iter();
         assert_eq!(check_write(AX_NOT_IMPLEMENTED, || states.next().unwrap()), Put::Nothing);
         assert_eq!(check_write(-25204, || Put::Selected), Put::Nothing);
+    }
+
+    #[test]
+    fn an_accepted_but_unconfirmed_edit_never_turns_into_typing() {
+        assert_eq!(check_write(0, || Put::Selected), Put::Nothing);
+    }
+
+    #[test]
+    fn only_the_requested_edit_counts_even_with_nonbreaking_spaces() {
+        let before = "🚂 Ça va ?  Salut.";
+        let matches = |after| matches_edit(before, (3, 7), "Wie geht’s?", after);
+        assert!(matches("🚂 Wie geht’s?  Salut."));
+        assert!(matches("🚂 Wie\u{a0}geht’s? \u{202f}Salut."));
+        assert!(!matches("🚂 Bonjour !  Salut."));
+        assert!(!matches("Wie geht’s?  Salut."));
+        assert!(!matches("🚂 Wie geht’s?  Salut !"));
+        assert!(!matches("🚂 Wie geht’s?Wie geht’s?  Salut."));
+    }
+
+    #[test]
+    fn fallback_stops_on_a_moved_caret_or_unrelated_edit_in_the_same_field() {
+        let before = "🚂 Salut !";
+        let target = (3, 5);
+        let first = |text, sel| typed_state(before, target, "", "おはよう", text, sel);
+        assert_eq!(first(before, Some(target)), Put::Selected);
+        assert_eq!(first(before, Some((7, 0))), Put::Selected);
+        assert_eq!(first("🚂 おはよう !", Some(target)), Put::Selected);
+        assert_eq!(first("🚂 おはよう !", Some((7, 0))), Put::Done);
+        let next = |text, sel| typed_state(before, target, "おはよう", "おはようございます", text, sel);
+        assert_eq!(next("🚂 おはよう !", Some((7, 0))), Put::Selected);
+        assert_eq!(next("🚂 おはよう !", Some((6, 0))), Put::Nothing);
+        assert_eq!(next("🚂 おはよう ?", Some((7, 0))), Put::Nothing);
+        assert_eq!(next("🚂 おはようございます !", None), Put::Nothing);
+        assert_eq!(next("🚂 おはようございます !", Some((12, 0))), Put::Done);
     }
 
     #[test]
