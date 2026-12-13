@@ -38,6 +38,19 @@ struct MenuChecks {
         sub.performActionForItem(at: 0)
         precondition(actions.count == 3 && actions[1].0 == "translate" && actions[1].1 == nil)
         precondition(actions[2].0 == "choose" && actions[2].1 == "日本語")
+        precondition(menu.items.contains { $0.title == "Add Copied Word to Learning" })
+        let selection = NSPasteboard.withUniqueName()
+        defer { selection.releaseGlobally() }
+        var error: NSString?
+        controller.learnWord(selection, userData: nil, error: &error)
+        precondition(error != nil && actions.count == 3)
+        error = nil
+        selection.setString("épingle", forType: .string)
+        controller.learnWord(selection, userData: nil, error: &error)
+        precondition(error == nil && actions.count == 4)
+        precondition(actions.last?.0 == "selected_word" && actions.last?.1 == "épingle")
+        precondition(selection.string(forType: .string) == "épingle")
+        precondition(controller.responds(to: NSSelectorFromString("learnWord:userData:error:")))
         print("PASS · input sources, badge, menu refresh, shortcuts and callbacks")
     }
 }

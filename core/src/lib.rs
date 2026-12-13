@@ -12,6 +12,7 @@ pub mod learn;
 pub mod log;
 pub mod review;
 pub mod ruby;
+mod selection;
 pub mod settings;
 pub mod swipe;
 pub mod telex;
@@ -31,6 +32,7 @@ pub use layout::{Key, KeyKind, Layout, Page, Row};
 pub use learn::{Card, Ruby, StripWord, WordStatus};
 pub use review::Grade;
 pub use ruby::ruby_split;
+pub use selection::SelectedWord;
 pub use typing::Suggestions;
 
 uniffi::setup_scaffolding!();

@@ -127,6 +127,7 @@ final class KeyboardMenu: NSObject, NSMenuDelegate {
 
     func start() {
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+        NSApp.servicesProvider = self
         item.autosaveName = "Keyboard"
         let menu = NSMenu(title: "Keys Translate")
         menu.delegate = self
@@ -141,6 +142,37 @@ final class KeyboardMenu: NSObject, NSMenuDelegate {
                 object: nil)
         }
         updateBadge()
+    }
+
+    // A Service receives a private pasteboard. Never read the general one
+    // unless the user specifically chooses the menu bar fallback.
+    @objc func learnWord(
+        _ pasteboard: NSPasteboard, userData: String?,
+        error: AutoreleasingUnsafeMutablePointer<NSString?>
+    ) {
+        guard let word = pasteboard.string(forType: .string),
+            !word.isEmpty, word.utf8.count <= 512, !word.utf8.contains(0)
+        else {
+            error.pointee = "Select one word"
+            return
+        }
+        action("selected_word", word)
+    }
+
+    @objc private func learnCopiedWord() {
+        var error: NSString?
+        learnWord(.general, userData: nil, error: &error)
+        if let error { showWords(nil, error as String) }
+    }
+
+    func showWords(_ data: Data?, _ message: String = "") {
+        let menu = NSMenu()
+        if let data {
+            append(data, to: menu)
+        } else {
+            menu.addItem(withTitle: message, action: nil, keyEquivalent: "")
+        }
+        menu.popUp(positioning: nil, at: NSEvent.mouseLocation, in: nil)
     }
 
     @objc private func inputChanged(_ note: Notification) { updateBadge() }
@@ -266,6 +298,8 @@ final class KeyboardMenu: NSObject, NSMenuDelegate {
                 for item in menu.items where item.image != nil { item.preferredImageVisibility = .visible }
             }
         #endif
+        _ = add("Add Copied Word to Learning", to: menu, action: #selector(learnCopiedWord))
+        menu.addItem(.separator())
         populate(Unmanaged.passUnretained(menu).toOpaque())
     }
 }
@@ -283,4 +317,12 @@ func startMenu(_ populate: @escaping Populate, _ action: @escaping Action) {
 func appendMenu(_ menu: UnsafeMutableRawPointer, _ bytes: UnsafePointer<UInt8>, _ length: Int) {
     let target = Unmanaged<NSMenu>.fromOpaque(menu).takeUnretainedValue()
     owner?.append(Data(bytes: bytes, count: length), to: target)
+}
+
+
+// Dictionary lookups happen on a worker. Copy the bytes before it returns.
+@_cdecl("keys_show_words")
+func showWords(_ bytes: UnsafePointer<UInt8>, _ length: Int) {
+    let data = Data(bytes: bytes, count: length)
+    DispatchQueue.main.async { owner?.showWords(data) }
 }

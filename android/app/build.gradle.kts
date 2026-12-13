@@ -24,6 +24,7 @@ val buildRustCore by tasks.registering(Exec::class) {
     workingDir(coreDir)
     coreInputs.forEach { inputs.files(coreDir.file(it).asFile) }
     inputs.dir(dataDir.dir("layouts"))
+    inputs.file(dataDir.file("words/en.txt"))
     outputs.dir(rustJniLibs)
     commandLine(
         "cargo", "ndk", *abis.flatMap { listOf("-t", it) }.toTypedArray(), "--platform", "26",

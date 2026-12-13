@@ -20,6 +20,21 @@
 	<string>@VERSION@</string>
 	<key>LSMinimumSystemVersion</key>
 	<string>26.0</string>
+	<key>NSServices</key>
+	<array>
+		<dict>
+			<key>NSMenuItem</key>
+			<dict><key>default</key><string>Add to Learning</string></dict>
+			<key>NSMessage</key>
+			<string>learnWord</string>
+			<key>NSPortName</key>
+			<string>Keys Translate</string>
+			<key>NSSendTypes</key>
+			<array><string>public.utf8-plain-text</string><string>NSStringPboardType</string></array>
+			<key>NSRequiredContext</key>
+			<dict><key>NSWordLimit</key><integer>1</integer></dict>
+		</dict>
+	</array>
 	<key>LSUIElement</key>
 	<true/>
 	<key>NSHighResolutionCapable</key>
