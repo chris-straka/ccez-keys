@@ -818,6 +818,13 @@ mod app {
         } else if was_translating && out.close_card {
             app.worker.cancel();
         }
+        // Only a completed, visible translation can start background word lookups.
+        // Preview::tick has already excluded protected fields and stale answers.
+        {
+            let p = app.preview.borrow();
+            let rows = if out.show && p.complete && p.line_for == p.sentence { p.line.as_slice() } else { &[] };
+            app.meanings.preview(rows, &app.keyboard_language.borrow());
+        }
         // A keyboard switch can change an open card without changing the sentence.
         {
             let mut open = app.card.borrow_mut();
@@ -1451,6 +1458,9 @@ mod app {
             (action, g.pending_click.is_some())
         };
         if waiting {
+            if tag >= 0 {
+                app.meanings.prioritize(((tag / crate::view::WORDS) as usize, (tag % crate::view::WORDS) as usize));
+            }
             // One main-run-loop timer, never a sleep in the UI or keyboard tap.
             let callback = RcBlock::new(move |_: NonNull<NSTimer>| {
                 app.click_timer.take();
@@ -1540,9 +1550,9 @@ mod app {
                 let (ri, ti) = ((t / crate::view::WORDS) as usize, (t % crate::view::WORDS) as usize);
                 let Some(row) = rows.get(ri) else { return };
                 let lang = row.lang.clone();
-                let Some(crate::grammar::Clicked { word, key, head, sub, dictionary, verb, noun, hints }) = crate::grammar::click(&app.engine, &lang, &row.toks, ti) else {
-                    return;
-                };
+                let Some(clicked) = crate::grammar::click(&app.engine, &lang, &row.toks, ti) else { return };
+                let lookup = crate::meaning::Lookup::for_word(row, &clicked, &app.keyboard_language.borrow());
+                let crate::grammar::Clicked { word, key, head, sub, dictionary, verb, hints, .. } = clicked;
                 let st = match app.engine.word_status(lang.clone(), key.clone()) {
                     ccez_keys_core::WordStatus::Learning => 1,
                     ccez_keys_core::WordStatus::Known => 2,
@@ -1551,9 +1561,6 @@ mod app {
                 if speak {
                     crate::speak::say(&lang, &word);
                 }
-                let sentence = row.toks.iter().map(|t| t.text.as_str()).collect();
-                let target = app.keyboard_language.borrow().clone();
-                let lookup = crate::meaning::Lookup { lang, word, noun: noun.then(|| head.clone()), sentence, target };
                 let dictionary = crate::view::card_gloss(&sub, &dictionary).replace("; ", "\n");
                 let meaning = app.meanings.lookup(&lookup);
                 app.view.anchor_card(t);
@@ -1603,8 +1610,9 @@ mod app {
         let Ok(id) = unsafe { CStr::from_ptr(id) }.to_str() else { return };
         let arg = if arg.is_null() { None } else { unsafe { CStr::from_ptr(arg) }.to_str().ok() };
         if id == "input_language" {
-            app.keyboard_language.replace(crate::meaning::keyboard_language(arg.unwrap_or_default()));
-            if app.view.card_open() {
+            let target = crate::meaning::keyboard_language(arg.unwrap_or_default());
+            if *app.keyboard_language.borrow() != target {
+                app.keyboard_language.replace(target);
                 wake_main();
             }
             return;

@@ -1,5 +1,7 @@
-//! Contextual meanings stay in memory. A single worker serves the newest
-//! card first. The local dictionary stays separate from model requests.
+//! Two background workers share the visible translation and a bounded,
+//! in-memory cache. Only explicit word clicks can update the open card.
+use crate::model::Row;
+use std::collections::{HashSet, VecDeque};
 use std::cell::RefCell;
 use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard, mpsc};
@@ -88,26 +90,152 @@ type Answer = (Lookup, String);
 type Wake = Arc<dyn Fn() + Send + Sync>;
 type Log = fn(&str, &str);
 
-// A single slot coalesces requests. Replacing or clearing the slot also
-// cancels the previous job, even if the next lookup has the very same key.
-#[derive(Default)]
-struct Slot {
-    pending: Option<Lookup>,
-    running: bool,
-    ready: Option<(Lookup, Definition)>,
+// Each worker has its own cancellable helper. Only the completed, visible
+// translation supplies background work. The queue holds token positions,
+// not a copy of the whole sentence per token.
+const WORKERS: usize = 2;
+const CACHE_SIZE: usize = 128;
+type Position = (usize, usize);
+
+struct Batch {
+    rows: Vec<Row>,
+    target: String,
 }
 
-impl Slot {
-    fn start(&mut self) -> Option<Lookup> {
-        let job = self.pending.take()?;
-        self.running = true;
-        Some(job)
+impl Batch {
+    fn row_for(&self, key: &Lookup) -> Option<usize> {
+        if self.target != key.target {
+            return None;
+        }
+        self.rows.iter().position(|r| r.lang == key.lang && r.toks.iter().flat_map(|t| t.text.chars()).eq(key.sentence.chars()))
     }
 
-    fn finish(&mut self, key: Lookup, result: Definition) -> bool {
-        if !std::mem::take(&mut self.running) || matches!(result, Err(Error::Cancelled)) {
+    fn positions(&self) -> VecDeque<Position> {
+        let mut unfamiliar = VecDeque::new();
+        let mut known = VecDeque::new();
+        for (r, row) in self.rows.iter().enumerate() {
+            if row.toks.iter().any(|t| t.key == crate::preview::PENDING) {
+                continue;
+            }
+            for (i, tok) in row.toks.iter().enumerate() {
+                if tok.word {
+                    let queue = if tok.status == 2 { &mut known } else { &mut unfamiliar };
+                    queue.push_back((r, i));
+                }
+            }
+        }
+        unfamiliar.append(&mut known);
+        unfamiliar
+    }
+}
+
+impl Lookup {
+    pub fn for_word(row: &Row, clicked: &crate::grammar::Clicked, target: &str) -> Self {
+        Self {
+            lang: row.lang.clone(),
+            word: clicked.word.clone(),
+            noun: clicked.noun.then(|| clicked.head.clone()),
+            sentence: row.toks.iter().map(|t| t.text.as_str()).collect(),
+            target: target.into(),
+        }
+    }
+}
+
+type Prepare = dyn Fn(&Row, usize, &str) -> Option<Lookup> + Send + Sync;
+
+#[derive(Default)]
+struct Queue {
+    batch: Option<Arc<Batch>>,
+    pending: VecDeque<Position>,
+    // Several pieces of one Japanese or Chinese word can resolve to one card.
+    seen: HashSet<(usize, String, Option<String>)>,
+    active: [Option<Lookup>; WORKERS],
+    wanted: Option<Lookup>,
+    ready: Option<(Lookup, Definition)>,
+    cache: VecDeque<Answer>,
+}
+
+impl Queue {
+    fn reset(&mut self, batch: Option<Arc<Batch>>) {
+        let pending = batch.as_ref().map(|b| b.positions()).unwrap_or_default();
+        let mut next = Self { batch, pending, cache: std::mem::take(&mut self.cache), ..Self::default() };
+        // Holding Option can expose one finished row before the others.
+        // Keep its clicked card alive when the full preview arrives.
+        if let Some(batch) = &next.batch {
+            next.ready = self.ready.take().filter(|(job, _)| batch.row_for(job).is_some());
+            next.wanted = self.wanted.take().filter(|job| batch.row_for(job).is_some());
+            if let Some(job) = &next.wanted {
+                for (i, active) in self.active.iter_mut().enumerate() {
+                    if active.as_ref() == Some(job) {
+                        next.active[i] = active.take();
+                    }
+                }
+            }
+        }
+        *self = next;
+    }
+
+    fn cached(&self, key: &Lookup) -> Option<&str> {
+        self.cache.iter().rev().find(|(k, _)| k == key).map(|(_, s)| s.as_str())
+    }
+
+    fn running(&self, key: &Lookup) -> bool {
+        self.active.iter().flatten().any(|k| k == key)
+    }
+
+    fn close_card(&mut self) {
+        self.ready = None;
+        let Some(old) = self.wanted.take() else { return };
+        if self.batch.is_none() {
+            for active in &mut self.active {
+                if active.as_ref() == Some(&old) {
+                    *active = None;
+                }
+            }
+        }
+    }
+
+    fn request(&mut self, key: &Lookup) -> Option<String> {
+        self.close_card();
+        if let Some(text) = self.cached(key) {
+            return Some(text.into());
+        }
+        self.wanted = Some(key.clone());
+        None
+    }
+
+    fn start_card(&mut self, id: usize) -> Option<Lookup> {
+        let key = self.wanted.as_ref()?;
+        if self.running(key) {
+            return None;
+        }
+        // An explicit lookup also counts as this word's preload, even if
+        // the model returns no definition. A future click can still retry.
+        if let Some(row) = self.batch.as_ref().and_then(|b| b.row_for(key)) {
+            self.seen.insert((row, key.word.clone(), key.noun.clone()));
+        }
+        self.active[id] = Some(key.clone());
+        Some(key.clone())
+    }
+
+    fn finish(&mut self, id: usize, key: Lookup, result: Definition) -> bool {
+        if self.active[id].take().as_ref() != Some(&key) || matches!(result, Err(Error::Cancelled)) {
             return false;
         }
+        if let Ok(text) = &result {
+            if self.cache.len() == CACHE_SIZE {
+                self.cache.pop_front();
+            }
+            self.cache.push_back((key.clone(), text.clone()));
+        } else if !matches!(result, Err(Error::NoDefinition)) {
+            // Don't repeat a model or transport failure for every remaining
+            // word. A click can always retry, even for this same sentence.
+            self.pending.clear();
+        }
+        if self.wanted.as_ref() != Some(&key) {
+            return false;
+        }
+        self.wanted = None;
         self.ready = Some((key, result));
         true
     }
@@ -119,12 +247,12 @@ struct Worker {
 }
 
 pub struct Meanings {
-    cache: RefCell<Vec<Answer>>,
-    slot: Arc<Mutex<Slot>>,
-    worker: RefCell<Option<Worker>>,
+    queue: Arc<Mutex<Queue>>,
+    workers: RefCell<[Option<Worker>; WORKERS]>,
     wake: Wake,
     log: Log,
     article: Arc<Article>,
+    prepare: Arc<Prepare>,
 }
 
 fn retire_cache(dir: &Path) -> std::io::Result<()> {
@@ -138,10 +266,37 @@ fn retire_cache(dir: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
-// Only slot transitions run under this lock. A failed worker must not
-// propagate mutex poisoning into the AppKit callback.
-fn lock_slot(slot: &Mutex<Slot>) -> MutexGuard<'_, Slot> {
-    slot.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+// No model requests, dictionary reads or callbacks run with the lock held.
+fn lock(queue: &Mutex<Queue>) -> MutexGuard<'_, Queue> {
+    queue.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+fn next_job(queue: &Mutex<Queue>, id: usize, prepare: &Prepare) -> Option<Lookup> {
+    loop {
+        let (batch, (r, i)) = {
+            let mut q = lock(queue);
+            if let Some(job) = q.start_card(id) {
+                return Some(job);
+            }
+            let position = q.pending.pop_front()?;
+            (q.batch.clone()?, position)
+        };
+        let Some(key) = prepare(&batch.rows[r], i, &batch.target) else { continue };
+        let mut q = lock(queue);
+        if !q.batch.as_ref().is_some_and(|current| Arc::ptr_eq(current, &batch)) {
+            continue;
+        }
+        // A click may have arrived while resolving grammar or articles.
+        if let Some(job) = q.start_card(id) {
+            q.pending.push_front((r, i));
+            return Some(job);
+        }
+        if !q.seen.insert((r, key.word.clone(), key.noun.clone())) || q.running(&key) || q.cached(&key).is_some() {
+            continue;
+        }
+        q.active[id] = Some(key.clone());
+        return Some(key);
+    }
 }
 
 impl Meanings {
@@ -149,42 +304,99 @@ impl Meanings {
         if retire_cache(dir).is_err() {
             log("warn", "could not remove the old word-card cache");
         }
+        let dict = engine.clone();
         let article = Arc::new(move |lang: &str, noun: &str| {
-            let c = engine.word_card(lang.into(), noun.into(), String::new())?;
+            let c = dict.word_card(lang.into(), noun.into(), String::new())?;
             (!c.article.is_empty() && c.pos.iter().any(|p| p == "noun")).then_some((c.article, c.word))
         });
-        Self { cache: RefCell::default(), slot: Arc::default(), worker: RefCell::default(), wake, log, article }
+        let prepare = Arc::new(move |row: &Row, i, target: &str| {
+            let clicked = crate::grammar::click(&engine, &row.lang, &row.toks, i)?;
+            Some(Lookup::for_word(row, &clicked, target))
+        });
+        Self { queue: Arc::default(), workers: RefCell::default(), wake, log, article, prepare }
     }
 
-    fn spawn(&self) -> std::io::Result<Worker> {
+    fn spawn(&self, id: usize) -> std::io::Result<Worker> {
         let (tx, rx) = mpsc::sync_channel(1);
-        let slot = self.slot.clone();
+        let queue = self.queue.clone();
         let wake = self.wake.clone();
         let log = self.log;
         let article = self.article.clone();
-        let thread = std::thread::Builder::new().name("word-cards".into()).spawn(move || {
+        let prepare = self.prepare.clone();
+        let thread = std::thread::Builder::new().name(format!("word-cards-{id}")).spawn(move || {
             let mut helper = crate::apple::Helper::default();
             let mut last_failure = None;
             while rx.recv().is_ok() {
-                let Some(job) = lock_slot(&slot).start() else { continue };
-                let result = helper.meaning(&job, &|| lock_slot(&slot).running).map(|s| job.with_article(s, &*article));
-                // A failure category is safe to log. Neither the request nor
-                // the model's response belongs in diagnostics.
-                let failure = result.as_ref().err().cloned();
-                if lock_slot(&slot).finish(job, result) {
-                    wake();
-                    if failure != last_failure && let Some(cause) = &failure {
-                        log("warn", &format!("word-card meaning: {cause:?}"));
+                while let Some(job) = next_job(&queue, id, &*prepare) {
+                    // Only this worker can claim slot id. A reset clears it
+                    // even if the next preview contains an identical word.
+                    let result = helper.meaning(&job, &|| lock(&queue).active[id].is_some()).map(|s| job.with_article(s, &*article));
+                    let failure = result.as_ref().err().cloned();
+                    if lock(&queue).finish(id, job, result) {
+                        wake();
+                        if failure != last_failure && let Some(cause) = &failure {
+                            log("warn", &format!("word-card meaning: {cause:?}"));
+                        }
+                        last_failure = failure;
                     }
-                    last_failure = failure;
                 }
             }
         })?;
         Ok(Worker { tx, thread })
     }
 
+    fn notify(&self) -> bool {
+        let mut workers = self.workers.borrow_mut();
+        let mut sent = false;
+        for (id, worker) in workers.iter_mut().enumerate() {
+            if worker.as_ref().is_none_or(|w| w.thread.is_finished()) {
+                lock(&self.queue).active[id] = None;
+                *worker = self.spawn(id).ok();
+            }
+            if let Some(w) = worker {
+                match w.tx.try_send(()) {
+                    Ok(()) | Err(mpsc::TrySendError::Full(())) => sent = true,
+                    Err(mpsc::TrySendError::Disconnected(())) => {
+                        lock(&self.queue).active[id] = None;
+                        *worker = None;
+                    }
+                }
+            }
+        }
+        sent
+    }
+
+    pub fn preview(&self, rows: &[Row], target: &str) {
+        let mut q = lock(&self.queue);
+        if rows.is_empty() {
+            if q.batch.is_some() {
+                q.reset(None);
+            }
+            return;
+        }
+        if q.batch.as_ref().is_some_and(|b| b.rows == rows && b.target == target) {
+            return;
+        }
+        q.reset(Some(Arc::new(Batch { rows: rows.to_vec(), target: target.into() })));
+        let work = !q.pending.is_empty();
+        drop(q);
+        if work && !self.notify() {
+            (self.log)("warn", "could not start word-card workers");
+        }
+    }
+
+    /// Use the system double-click interval to move a likely word click
+    /// ahead in the queue. This never opens a card or plays audio.
+    pub fn prioritize(&self, pos: Position) {
+        let mut q = lock(&self.queue);
+        if let Some(i) = q.pending.iter().position(|p| *p == pos) {
+            q.pending.remove(i);
+            q.pending.push_front(pos);
+        }
+    }
+
     pub fn cancel(&self) {
-        *lock_slot(&self.slot) = Slot::default();
+        lock(&self.queue).close_card();
     }
 
     pub fn update(&self, card: Option<&mut Lookup>, target: &str) -> Option<String> {
@@ -196,63 +408,48 @@ impl Meanings {
             job.target = target.into();
             return Some(self.lookup(job));
         }
-        // The open card's UI timer also polls here if a worker exited before
-        // publishing a reply. Consume this failure once, without a retry loop.
-        let stopped = self.worker.borrow().as_ref().is_some_and(|w| w.thread.is_finished());
-        let mut slot = lock_slot(&self.slot);
-        if stopped && (slot.pending.is_some() || slot.running) {
-            *slot = Slot::default();
-            drop(slot);
-            self.worker.take();
+        let mut workers = self.workers.borrow_mut();
+        let mut q = lock(&self.queue);
+        let mut lost = false;
+        for (id, worker) in workers.iter_mut().enumerate() {
+            if worker.as_ref().is_some_and(|w| w.thread.is_finished()) {
+                *worker = None;
+                lost |= q.active[id].take().as_ref() == Some(job);
+            }
+        }
+        if q.wanted.as_ref() == Some(job) && (lost || workers.iter().all(Option::is_none)) {
+            q.close_card();
+            drop(q);
             (self.log)("warn", "word-card worker stopped during lookup");
             return Some(UNAVAILABLE.into());
         }
-        let (key, result) = slot.ready.take()?;
-        drop(slot);
+        let (key, result) = q.ready.take()?;
         if key != *job {
             return None;
         }
         match result {
-            Ok(text) => {
-                let mut cache = self.cache.borrow_mut();
-                if cache.len() == 128 {
-                    cache.remove(0);
-                }
-                cache.push((key, text.clone()));
-                Some(text)
-            }
+            Ok(text) => Some(text),
             Err(Error::Cancelled) => None,
             Err(cause) => Some(failure_message(cause).into()),
         }
     }
 
     pub fn lookup(&self, job: &Lookup) -> String {
-        self.cancel();
-        if let Some((_, value)) = self.cache.borrow().iter().find(|(k, _)| *k == *job) {
-            return value.clone();
+        if let Some(text) = lock(&self.queue).request(job) {
+            return text;
         }
-        if let Err(message) = self.submit(job.clone()) {
+        if !self.notify() {
             self.cancel();
-            self.worker.take();
-            (self.log)("warn", message);
+            (self.log)("warn", "word-card worker unavailable");
             return UNAVAILABLE.into();
         }
         "…".into()
     }
+}
 
-    fn submit(&self, job: Lookup) -> Result<(), &'static str> {
-        let mut worker = self.worker.borrow_mut();
-        let active = match worker.as_ref() {
-            Some(w) if !w.thread.is_finished() => w,
-            _ => worker.insert(self.spawn().map_err(|_| "could not start the word-card worker")?),
-        };
-        lock_slot(&self.slot).pending = Some(job);
-        // Only wakeups go through the channel. A full channel means the
-        // worker is already due to read the most recent lookup.
-        match active.tx.try_send(()) {
-            Ok(()) | Err(mpsc::TrySendError::Full(())) => Ok(()),
-            Err(mpsc::TrySendError::Disconnected(())) => Err("word-card worker disconnected"),
-        }
+impl Drop for Meanings {
+    fn drop(&mut self) {
+        lock(&self.queue).reset(None);
     }
 }
 
@@ -289,20 +486,198 @@ mod tests {
     fn channel() -> (Meanings, mpsc::Receiver<()>, mpsc::Sender<()>) {
         let (tx, rx) = mpsc::sync_channel(1);
         let (hold, stop) = mpsc::channel();
-        let thread = std::thread::spawn(move || { let _ = stop.recv(); });
+        let stop = Arc::new(Mutex::new(stop));
+        let workers = std::array::from_fn(|_| {
+            let stop = stop.clone();
+            let thread = std::thread::spawn(move || { let _ = stop.lock().unwrap().recv(); });
+            Some(Worker { tx: tx.clone(), thread })
+        });
         let service = Meanings {
-            cache: RefCell::default(),
-            slot: Arc::default(),
-            worker: RefCell::new(Some(Worker { tx, thread })),
+            queue: Arc::default(),
+            workers: RefCell::new(workers),
             wake: Arc::new(|| {}),
             log: |_, _| {},
             article: Arc::new(|_, _| None),
+            prepare: Arc::new(|row, i, target| {
+                let word = row.toks[i].key.clone();
+                Some(Lookup {
+                    word, lang: row.lang.clone(), noun: None, target: target.into(),
+                    sentence: row.toks.iter().map(|t| t.text.as_str()).collect(),
+                })
+            }),
         };
         (service, rx, hold)
     }
 
     fn gare(target: &str) -> Lookup {
         Lookup { lang: "fr".into(), word: "gare".into(), noun: Some("la gare".into()), sentence: "Où est la gare ?".into(), target: target.into() }
+    }
+
+    fn row(lang: &str, words: &[(&str, u8)]) -> Row {
+        let toks = words.iter().map(|&(text, status)| crate::model::Tok {
+            text: text.into(), key: text.into(), word: text.chars().any(char::is_alphanumeric), reading: String::new(), status,
+        }).collect();
+        Row { lang: lang.into(), toks, flag: String::new() }
+    }
+
+    fn next(service: &Meanings, id: usize) -> Option<Lookup> {
+        next_job(&service.queue, id, &*service.prepare)
+    }
+
+    #[test]
+    fn completed_translation_queues_unfamiliar_words_first_once_each() {
+        let (service, rx, _hold) = channel();
+        let rows = [row("fr", &[("Le", 2), (" ", 2), ("train", 1), (" ", 2), ("part", 0), ("…", 2), ("train", 1)])];
+        service.preview(&rows, "de");
+        rx.try_recv().unwrap();
+        let train = next(&service, 0).unwrap();
+        let part = next(&service, 1).unwrap();
+        assert_eq!((&*train.word, &*part.word), ("train", "part"));
+        assert_eq!(train.sentence, "Le train part…train");
+        service.preview(&rows, "de");
+        assert!(rx.try_recv().is_err());
+        assert!(!lock(&service.queue).finish(1, part, Ok("fährt ab".into())));
+        let article = next(&service, 1).unwrap();
+        assert_eq!(article.word, "Le");
+        assert!(!lock(&service.queue).finish(0, train.clone(), Ok("der Zug".into())));
+        assert!(next(&service, 0).is_none());
+        assert_eq!(service.lookup(&train), "der Zug");
+        assert!(rx.try_recv().is_err());
+    }
+
+    #[test]
+    fn split_characters_share_the_running_lookup_and_only_the_clicked_card_wakes() {
+        let (service, _rx, _hold) = channel();
+        let mut line = row("zh-Hans", &[("火", 0), ("车", 0), ("站", 0), ("。", 2)]);
+        for piece in &mut line.toks[..3] {
+            piece.key = "火车站".into();
+        }
+        service.preview(&[line], "fr");
+        let mut job = next(&service, 0).unwrap();
+        assert_eq!(job.word, "火车站");
+        assert_eq!(service.lookup(&job), "…");
+        assert!(next(&service, 1).is_none());
+        assert!(lock(&service.queue).finish(0, job.clone(), Ok("la gare".into())));
+        assert_eq!(service.update(Some(&mut job), "fr").as_deref(), Some("la gare"));
+        assert_eq!(service.lookup(&job), "la gare");
+    }
+
+    #[test]
+    fn a_click_jumps_the_queue_and_closing_the_card_keeps_the_preview_warm() {
+        let (service, _rx, _hold) = channel();
+        let line = row("fr", &[("Où", 0), ("est", 0), ("la", 2), ("gare", 2), ("?", 2)]);
+        service.preview(std::slice::from_ref(&line), "ja");
+        service.prioritize((0, 2));
+        let first = next(&service, 0).unwrap();
+        assert_eq!(first.word, "la");
+        let clicked = (service.prepare)(&line, 3, "ja").unwrap();
+        assert_eq!(service.lookup(&clicked), "…");
+        let urgent = next(&service, 1).unwrap();
+        assert!(urgent == clicked);
+        service.update(None, "ja");
+        assert!(!lock(&service.queue).finish(1, urgent, Ok("駅".into())));
+        assert_eq!(service.lookup(&clicked), "駅");
+        assert_eq!(next(&service, 1).unwrap().word, "Où");
+    }
+
+    #[test]
+    fn changing_text_language_keyboard_or_focus_discards_both_jobs_and_pending_words() {
+        let (service, _rx, _hold) = channel();
+        let rows = [row("fr", &[("Où", 0), ("est", 0), ("la", 2), ("gare", 1)])];
+        for (new_rows, target) in [
+            (vec![row("fr", &[("Quand", 1)])], "de"),
+            (vec![row("ja", &[("駅", 0)])], "de"),
+            (rows.to_vec(), "ja"),
+            (vec![], "de"),
+        ] {
+            service.preview(&rows, "de");
+            let a = next(&service, 0).unwrap();
+            let b = next(&service, 1).unwrap();
+            service.preview(&new_rows, target);
+            let mut q = lock(&service.queue);
+            assert!(q.active.iter().all(Option::is_none));
+            assert!(!q.finish(0, a, Ok("wo".into())));
+            assert!(!q.finish(1, b, Ok("ist".into())));
+            assert!(q.cache.is_empty());
+            assert_eq!(q.pending.len(), new_rows.first().map_or(0, |r| r.toks.len()));
+        }
+    }
+
+    #[test]
+    fn a_card_opened_on_a_partial_preview_survives_completion() {
+        let rows = [row("fr", &[("gare", 0)]), row("ja", &[("駅", 0)])];
+        for reply_first in [true, false] {
+            let (service, _rx, _hold) = channel();
+            let mut job = (service.prepare)(&rows[0], 0, "de").unwrap();
+            assert_eq!(service.lookup(&job), "…");
+            let active = next(&service, 0).unwrap();
+            if !reply_first {
+                service.preview(&rows, "de");
+            }
+            assert!(lock(&service.queue).finish(0, active, Ok("Bahnhof".into())));
+            if reply_first {
+                service.preview(&rows, "de");
+            }
+            assert_eq!(service.update(Some(&mut job), "de").as_deref(), Some("Bahnhof"));
+            assert_eq!(next(&service, 1).unwrap().word, "駅");
+        }
+    }
+
+    #[test]
+    fn a_failed_priority_click_is_not_automatically_queued_again() {
+        let (service, _rx, _hold) = channel();
+        let rows = [row("fr", &[("la", 2), ("gare", 0)])];
+        service.preview(&rows, "de");
+        let mut job = (service.prepare)(&rows[0], 0, "de").unwrap();
+        assert_eq!(service.lookup(&job), "…");
+        let active = next(&service, 0).unwrap();
+        assert!(lock(&service.queue).finish(0, active, Err(Error::NoDefinition)));
+        assert_eq!(service.update(Some(&mut job), "de").as_deref(), Some(UNAVAILABLE));
+        assert_eq!(next(&service, 0).unwrap().word, "gare");
+        assert!(next(&service, 1).is_none());
+        assert_eq!(service.lookup(&job), "…");
+        assert!(next(&service, 1).unwrap() == job);
+    }
+
+    #[test]
+    fn failure_does_not_retry_the_entire_batch_or_poison_the_cache() {
+        let (service, _rx, _hold) = channel();
+        let rows = [row("fr", &[("le", 2), ("train", 0)])];
+        service.preview(&rows, "de");
+        let job = next(&service, 0).unwrap();
+        assert!(!lock(&service.queue).finish(0, job.clone(), Err(Error::Unavailable)));
+        service.preview(&rows, "de");
+        assert!(next(&service, 1).is_none());
+        assert_eq!(service.lookup(&job), "…");
+        assert!(next(&service, 0).unwrap() == job);
+        assert!(lock(&service.queue).finish(0, job.clone(), Ok("der Zug".into())));
+        assert_eq!(service.lookup(&job), "der Zug");
+    }
+
+    #[test]
+    fn old_batch_cannot_restart_after_grammar_preparation() {
+        let (service, _rx, _hold) = channel();
+        service.preview(&[row("fr", &[("gare", 0)])], "de");
+        let queue = service.queue.clone();
+        let prepare = move |_: &Row, _: usize, _: &str| {
+            lock(&queue).reset(None);
+            Some(gare("de"))
+        };
+        assert!(next_job(&service.queue, 0, &prepare).is_none());
+        assert!(lock(&service.queue).active[0].is_none());
+    }
+
+    #[test]
+    fn memory_cache_is_bounded_even_across_previews() {
+        let mut q = Queue::default();
+        for n in 0..=CACHE_SIZE {
+            let mut job = gare("de");
+            job.sentence = format!("Train {n}");
+            q.active[0] = Some(job.clone());
+            assert!(!q.finish(0, job, Ok("der Bahnhof".into())));
+        }
+        assert_eq!(q.cache.len(), CACHE_SIZE);
+        assert_eq!(q.cache.front().unwrap().0.sentence, "Train 1");
     }
 
     #[test]
@@ -339,23 +714,23 @@ mod tests {
         let mut job = gare("en");
         assert_eq!(service.lookup(&job), "…");
         rx.try_recv().unwrap();
-        service.cache.borrow_mut().push((gare("ja"), "駅".into()));
+        lock(&service.queue).cache.push_back((gare("ja"), "駅".into()));
         assert_eq!(service.update(Some(&mut job), "ja").as_deref(), Some("駅"));
         assert_eq!(service.update(Some(&mut job), "ko").as_deref(), Some("…"));
         rx.try_recv().unwrap();
-        assert_eq!(lock_slot(&service.slot).start().unwrap().target, "ko");
+        assert_eq!(lock(&service.queue).start_card(0).unwrap().target, "ko");
         assert_eq!(service.update(Some(&mut job), "ja").as_deref(), Some("駅"));
         job.sentence = "Je pars de la gare.".into();
         assert_eq!(service.lookup(&job), "…");
         rx.try_recv().unwrap();
-        assert_eq!(lock_slot(&service.slot).start().unwrap().sentence, job.sentence);
+        assert_eq!(lock(&service.queue).start_card(0).unwrap().sentence, job.sentence);
     }
 
     #[test]
     fn late_results_cannot_change_a_new_or_closed_card() {
         let (service, _rx, _hold) = channel();
         let mut job = gare("ja");
-        let answer = || lock_slot(&service.slot).ready = Some((gare("ko"), Ok("기차역".into())));
+        let answer = || lock(&service.queue).ready = Some((gare("ko"), Ok("기차역".into())));
         answer();
         assert!(service.update(Some(&mut job), "ja").is_none());
         answer();
@@ -372,17 +747,17 @@ mod tests {
         let mut job = gare("fr");
         service.lookup(&job);
         rx.try_recv().unwrap();
-        let old = lock_slot(&service.slot).start().unwrap();
+        let old = lock(&service.queue).start_card(0).unwrap();
         for lang in ["ja", "ko", "fr", "zh-Hans"] {
             assert_eq!(service.update(Some(&mut job), lang).as_deref(), Some("…"));
         }
-        assert!(!lock_slot(&service.slot).finish(old, Ok("lieu de départ".into())));
+        assert!(!lock(&service.queue).finish(0, old, Ok("lieu de départ".into())));
         assert_eq!(rx.try_iter().count(), 1);
-        let newest = lock_slot(&service.slot).start().unwrap();
+        let newest = lock(&service.queue).start_card(0).unwrap();
         assert_eq!(newest.target, "zh-Hans");
         service.update(None, "zh-Hans");
-        assert!(!lock_slot(&service.slot).finish(newest, Ok("火车站".into())));
-        assert!(service.cache.borrow().is_empty());
+        assert!(!lock(&service.queue).finish(0, newest, Ok("火车站".into())));
+        assert!(lock(&service.queue).cache.is_empty());
     }
 
     #[test]
@@ -396,9 +771,9 @@ mod tests {
         for expected in ["On-device model unavailable", "駅"] {
             assert_eq!(service.lookup(&job), "…");
             rx.try_recv().unwrap();
-            let request = lock_slot(&service.slot).start().unwrap();
+            let request = lock(&service.queue).start_card(0).unwrap();
             let result = helper.meaning(&request, &|| true);
-            assert!(lock_slot(&service.slot).finish(request, result));
+            assert!(lock(&service.queue).finish(0, request, result));
             assert_eq!(service.update(Some(&mut job), "ja").as_deref(), Some(expected));
             assert!(service.update(Some(&mut job), "ja").is_none());
         }
@@ -426,27 +801,27 @@ mod tests {
         let mut job = gare("ja");
         assert_eq!(service.lookup(&job), "…");
         rx.try_recv().unwrap();
-        let _started = lock_slot(&service.slot).start().unwrap();
+        let _started = lock(&service.queue).start_card(0).unwrap();
         drop(hold);
         let start = std::time::Instant::now();
-        while !service.worker.borrow().as_ref().unwrap().thread.is_finished() {
+        while !service.workers.borrow().iter().flatten().all(|w| w.thread.is_finished()) {
             assert!(start.elapsed().as_secs() < 2);
             std::thread::yield_now();
         }
         assert_eq!(service.update(Some(&mut job), "ja").as_deref(), Some(UNAVAILABLE));
         assert!(service.update(Some(&mut job), "ja").is_none());
-        assert!(service.worker.borrow().is_none());
+        assert!(service.workers.borrow().iter().all(Option::is_none));
         assert_eq!(service.lookup(&job), "…");
-        assert!(service.worker.borrow().as_ref().is_some_and(|w| !w.thread.is_finished()));
+        assert!(service.workers.borrow().iter().flatten().any(|w| !w.thread.is_finished()));
         service.cancel();
     }
 
     #[test]
     fn a_poisoned_slot_does_not_panic_on_the_ui_thread() {
         let (service, _rx, _hold) = channel();
-        let slot = service.slot.clone();
+        let slot = service.queue.clone();
         let failed = std::thread::spawn(move || {
-            let _guard = lock_slot(&slot);
+            let _guard = lock(&slot);
             panic!("simulated worker failure");
         });
         assert!(failed.join().is_err());
@@ -467,6 +842,6 @@ mod tests {
         assert_eq!(service.lookup(&job), "…");
         drop(rx);
         assert_eq!(service.lookup(&job), UNAVAILABLE);
-        assert!(service.worker.borrow().is_none());
+        assert!(service.workers.borrow().iter().all(Option::is_none));
     }
 }

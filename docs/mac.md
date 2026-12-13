@@ -87,8 +87,8 @@ https://claude.ai/artifact/BMPuXSqMHX8s5msaQwv6NV
   A check followed by a past chevron marks the pluperfect (ich hatte gegessen).
   The 153 entries in the icon set cover 17 groups. One additional icon
   indicates a shared singular/plural form. Coverage varies by dictionary.
-  Only clicking a word runs the extra grammar checks. They use the local
-  dictionary and nearby tokens, with no additional model request.
+  Preloading and clicking a word use the same grammar checks. These use
+  the local dictionary and nearby tokens, with no additional model request.
   - French checks agreement after an adjacent form of être for a small
     set of common participles. In “elles sont allées”, the card uses aller.
     In “les allées”, it keeps the dictionary's noun allée.
@@ -120,9 +120,12 @@ https://claude.ai/artifact/BMPuXSqMHX8s5msaQwv6NV
 - Definitions follow the primary language of the active Mac keyboard, even
   on an open card. Switching input sources leaves the ranked sentence preview,
   pronunciation, Copy and vocabulary status alone.
-- A click asks Apple’s on-device language model for one meaning in the
-  context of the translated sentence. If the keyboard language matches the
-  word, it asks for a short paraphrase. The card shows “…” while waiting.
+- Once the completed translation appears, Keys asks Apple’s on-device
+  language model for one meaning per distinct word in that sentence.
+  Two background workers start with new and learning words, then known
+  words. No hover is needed. Clicking a word puts it first in line or
+  joins a lookup already running. If the keyboard language matches the
+  word, Keys asks for a short paraphrase. The card shows “…” while waiting.
   For a noun, the model includes the target article where applicable.
   The worker checks a single translated noun against local article data
   in German, French, Spanish, Italian, Portuguese and Dutch. For example,
@@ -131,13 +134,14 @@ https://claude.ai/artifact/BMPuXSqMHX8s5msaQwv6NV
   Dictionary shows up to three entries from the local English dictionary
   even if the model is unavailable. Back restores the contextual meaning.
   Neither a model reply nor a keyboard change interrupts Dictionary.
-- The model has a ten-second timeout. Only the newest card is queued.
-  Closing it or switching words or keyboards cancels an outstanding helper
-  request on the card worker. A failure shows a short message. The next
-  click retries. Consecutive identical warnings are suppressed. They
-  record the failure category only. Cancellation is silent.
-  Sentence previews have their own helper. Up to 128 successful definitions stay in memory by
-  word, sentence and language pair.
+- Closing a card keeps lookups running for the visible translation.
+  Editing, leaving the field or switching languages cancels obsolete
+  work. Each lookup has a ten-second timeout. Model or connection
+  failures stop the remaining queue for that preview. Only a clicked
+  card shows an error. The next click retries. Warnings record only
+  the failure category. Cancellation is silent.
+  Sentence previews have their own helper. Up to 128 successful meanings
+  stay in memory by word, sentence and language pair.
   Startup removes the old meanings.json and meanings.tmp cache files.
 - Words show their status as on the phone (a Learning word underlined in coral, a known one dimmed; owner, 2026-11-13: language colours are for the screen words); clicking one opens a card
   (meaning, Learning / Known) without taking focus. Statuses sync with
