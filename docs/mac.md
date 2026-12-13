@@ -68,9 +68,12 @@ https://claude.ai/artifact/BMPuXSqMHX8s5msaQwv6NV
   and translations identical to the original. Manual cycling allows both.
 - Keyboard abbreviations such as “cmd” carried over from the source are
   dimmed and left out of vocabulary study. They stay in the translation.
-- Word cards open above the clicked word when space permits. Below the
-  definition, 🌱 Learning and 🧠 Known set the word’s status. A coral line
-  marks the current status. 📖 opens Dictionary and ↩️ restores the meaning.
+- Word cards open above the clicked word when space permits. The heading
+  widens for long words and wraps at the card's maximum width. Readings
+  and tense stay below the heading. A single row of four icons sits below
+  the meaning. 🌱 Learning and 🧠 Known set the word’s status. A short coral
+  line marks the current status. 📖 opens Dictionary, which includes the
+  base form for inflected words, and ↩️ restores the meaning.
   📋 copies the word and briefly shows ✅ on success or ⚠️ on failure.
   Hover over any button for its name. Clicking outside the card or pressing
   Escape closes it immediately. Escape goes through to
@@ -78,7 +81,7 @@ https://claude.ai/artifact/BMPuXSqMHX8s5msaQwv6NV
   During a Shot selection (⇧⌘4 or ⇧⌘5), the preview and card stay in place.
   Escape cancels selection first. Drag an area for the card in context or
   press Space and click the card for just that window.
-  One blue figure marks singular and two mint figures mark plural.
+  In the upper right, one blue figure marks singular and two mint figures mark plural.
   A lavender badge with an outlined second figure says “Singular or plural”
   when the dictionary allows both. Forms without a number tag have no badge.
 - Definitions follow the primary language of the active Mac keyboard, even

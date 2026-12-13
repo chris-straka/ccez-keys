@@ -71,6 +71,7 @@ impl CardAction {
     const COPY: Self = Self { tag: COPY_TAG, icon: "📋", name: "Copy word" };
     const COPIED: Self = Self { icon: "✅", name: "Copied", ..Self::COPY };
     const FAILED: Self = Self { icon: "⚠️", name: "Copy failed", ..Self::COPY };
+    const ROW: [Self; 4] = [Self::LEARNING, Self::KNOWN, Self::DICTIONARY, Self::COPY];
 
     fn apply(self, button: &NSButton) {
         use objc2_app_kit::NSAccessibility;
@@ -101,6 +102,7 @@ objc2::define_class!(
         // The foreground app can reset the cursor between moves over a floating panel.
         #[unsafe(method(mouseEntered:))]
         fn mouse_entered(&self, _event: &objc2_app_kit::NSEvent) {
+            self.card_hover(true);
             objc2_app_kit::NSCursor::pointingHandCursor().set();
         }
 
@@ -111,6 +113,7 @@ objc2::define_class!(
 
         #[unsafe(method(mouseExited:))]
         fn mouse_exited(&self, _event: &objc2_app_kit::NSEvent) {
+            self.card_hover(false);
             objc2_app_kit::NSCursor::arrowCursor().set();
         }
 
@@ -122,6 +125,18 @@ objc2::define_class!(
         }
     }
 );
+
+impl LineButton {
+    fn card_hover(&self, on: bool) {
+        let tag = self.tag();
+        if CardAction::ROW.iter().any(|a| a.tag == tag)
+            && let Some(layer) = self.layer()
+        {
+            let tint = NSColor::colorWithSRGBRed_green_blue_alpha(1.0, 1.0, 1.0, 0.07);
+            layer.setBackgroundColor(on.then(|| tint.CGColor()).as_deref());
+        }
+    }
+}
 
 /// Fades a panel in (from wherever it is) or out (then takes it off screen,
 /// unless `on` says it was asked back meanwhile).
@@ -214,10 +229,9 @@ impl Number {
         Some(icon)
     }
 
-    // Keep readings, person, tense and lemma. Spell out a shared form even
+    // Keep readings, person and tense. Spell out a shared form even
     // with the badge, since the optional second figure can be unfamiliar.
-    fn detail(self, head: &str, sub: &str, has_badge: bool) -> String {
-        let Some((grammar, lemma)) = sub.split_once(" · ") else { return sub.to_owned() };
+    fn detail(self, grammar: &str, has_badge: bool) -> String {
         let mut parts = Vec::new();
         if self == Self::Either || !has_badge {
             parts.push(self.name());
@@ -234,14 +248,16 @@ impl Number {
                 parts.push(tag);
             }
         }
-        if head == lemma {
-            parts.join(" ")
-        } else if parts.is_empty() {
-            lemma.to_owned()
-        } else {
-            format!("{} · {lemma}", parts.join(" "))
-        }
+        parts.join(" ")
     }
+}
+
+/// card_face appends " · lemma" to inflection tags. Keep the reading and
+/// remaining tags on the face, and reserve the base form for Dictionary.
+fn card_details<'a>(head: &str, sub: &'a str, has_badge: bool) -> (String, Option<&'a str>) {
+    let Some((grammar, base)) = sub.rsplit_once(" · ") else { return (sub.to_owned(), None) };
+    let detail = Number::from_sub(sub).map_or_else(|| grammar.to_owned(), |n| n.detail(grammar, has_badge));
+    (detail, (!base.is_empty() && base != head).then_some(base))
 }
 
 /// A dictionary may append the number of the base form to an inherited
@@ -268,7 +284,7 @@ pub struct View {
     card: Retained<NSPanel>,
     card_bg: Retained<NSBox>,
     pub card_open: std::sync::Arc<std::sync::atomic::AtomicBool>,
-    card_meaning: std::cell::RefCell<Option<Retained<NSTextField>>>,
+    card_labels: std::cell::RefCell<Option<CardLabels>>,
     card_size: std::cell::Cell<(f64, f64)>,
     card_word: std::cell::Cell<isize>,
     copy_until: std::cell::Cell<Option<std::time::Instant>>,
@@ -547,6 +563,103 @@ fn card_spot(preview: Rect, word_x: f64, (w, h): (f64, f64), vis: Rect, prefer_a
     (x, other.clamp(bottom, top))
 }
 
+const CARD_PAD: f64 = 14.0;
+const ACTION_W: f64 = 36.0;
+const ACTION_H: f64 = 28.0;
+const ACTION_Y: f64 = 6.0;
+const BADGE_W: f64 = 21.0;
+const BADGE_H: f64 = 18.0;
+
+struct CardLabels {
+    width: f64,
+    word: Retained<NSTextField>,
+    badge: Option<Retained<objc2_app_kit::NSImageView>>,
+    detail: Option<Retained<NSTextField>>,
+    base: Option<Retained<NSTextField>>,
+    meaning: Retained<NSTextField>,
+}
+
+impl CardLabels {
+    fn new(mtm: MainThreadMarker, content: &objc2_app_kit::NSView, head: &str, sub: &str) -> Self {
+        let badge = Number::from_sub(sub).and_then(|n| n.badge(mtm));
+        let (detail, base) = card_details(head, sub, badge.is_some());
+        let word = label(mtm, head, 18.0, false);
+        word.setFont(Some(&NSFont::systemFontOfSize_weight(18.0, unsafe { objc2_app_kit::NSFontWeightSemibold })));
+        word.sizeToFit();
+        let natural = word.frame().size.width.ceil() + 2.0 * CARD_PAD + Self::badge_space(badge.is_some());
+        let width = natural.clamp(4.0 * ACTION_W + 16.0, 248.0);
+        if natural > width {
+            word.setUsesSingleLineMode(false);
+            word.setLineBreakMode(objc2_app_kit::NSLineBreakMode::ByCharWrapping);
+            word.setMaximumNumberOfLines(3);
+            word.setAllowsExpansionToolTips(true);
+            word.setToolTip(Some(&word.stringValue()));
+        }
+        content.addSubview(&word);
+        if let Some(icon) = &badge {
+            content.addSubview(icon);
+        }
+        let wrapped = |text: &str, size, grey, lines| {
+            let l = NSTextField::wrappingLabelWithString(&NSString::from_str(text), mtm);
+            l.setFont(Some(&NSFont::systemFontOfSize(size)));
+            let color = if grey { rgb(0.70, 0.70, 0.73) } else { rgb(0.91, 0.91, 0.93) };
+            l.setTextColor(Some(&color));
+            l.setMaximumNumberOfLines(lines);
+            l.setAllowsExpansionToolTips(true);
+            l.setPreferredMaxLayoutWidth(width - 2.0 * CARD_PAD);
+            content.addSubview(&l);
+            l
+        };
+        let detail = (!detail.is_empty()).then(|| wrapped(&detail, 12.0, true, 2));
+        let base = base.map(|lemma| {
+            let l = wrapped(&format!("Base form · {lemma}"), 12.0, true, 2);
+            l.setHidden(true);
+            l
+        });
+        let meaning = wrapped("", 14.0, false, 5);
+        Self { width, word, badge, detail, base, meaning }
+    }
+
+    fn badge_space(visible: bool) -> f64 {
+        if visible { BADGE_W + 8.0 } else { 0.0 }
+    }
+
+    /// Grow up from the fixed action row. Updating the meaning or toggling
+    /// Dictionary leaves the buttons, their tracking areas and feedback intact.
+    fn layout(&self, meaning: &str) -> (f64, f64) {
+        let width = self.width - 2.0 * CARD_PAD;
+        let measure = |l: &NSTextField, w| l.sizeThatFits(NSSize::new(w, 200.0)).height.ceil();
+        let text = NSString::from_str(meaning);
+        self.meaning.setStringValue(&text);
+        self.meaning.setMaximumNumberOfLines(0);
+        let full = self.meaning.sizeThatFits(NSSize::new(width, f64::MAX)).height.ceil();
+        self.meaning.setMaximumNumberOfLines(5);
+        let height = measure(&self.meaning, width).max(18.0);
+        self.meaning.setToolTip((full > height).then_some(&text));
+        let mut y = ACTION_Y + ACTION_H + 6.0;
+        self.meaning.setFrame(rect(CARD_PAD, y, width, height));
+        y += height;
+        let mut lines = [&self.base, &self.detail].into_iter().flatten().filter(|l| !l.isHidden()).peekable();
+        if lines.peek().is_some() {
+            y += 6.0;
+        } else {
+            y += 4.0;
+        }
+        for line in lines {
+            let h = measure(line, width);
+            line.setFrame(rect(CARD_PAD, y, width, h));
+            y += h + 3.0;
+        }
+        let title_w = width - Self::badge_space(self.badge.is_some());
+        let title_h = measure(&self.word, title_w).max(23.0);
+        self.word.setFrame(rect(CARD_PAD, y, title_w, title_h));
+        if let Some(icon) = &self.badge {
+            icon.setFrame(rect(self.width - CARD_PAD - BADGE_W, y + title_h - BADGE_H - 2.0, BADGE_W, BADGE_H));
+        }
+        (self.width, y + title_h + 10.0)
+    }
+}
+
 impl View {
     pub fn new(mtm: MainThreadMarker) -> View {
         let (panel, bg) = new_panel(mtm);
@@ -565,7 +678,7 @@ impl View {
             card,
             card_bg,
             card_open: Default::default(),
-            card_meaning: Default::default(),
+            card_labels: Default::default(),
             card_size: std::cell::Cell::new((0.0, 0.0)),
             card_word: std::cell::Cell::new(-1),
             copy_until: Default::default(),
@@ -930,108 +1043,42 @@ impl View {
     fn build_card(&self, mtm: MainThreadMarker, head: &str, sub: &str, meaning: &str, status: u8) {
         use objc2_app_kit::NSAccessibility;
         self.copy_until.set(None);
-        const PAD: f64 = 14.0;
-        const EDGE: f64 = 8.0;
-        const COL: f64 = 56.0;
-        const FOOTER: f64 = 32.0;
-        const TOP: f64 = 10.0;
-        const TITLE: f64 = 23.0;
-        const BODY_Y: f64 = EDGE + FOOTER + 11.0;
-        let groups = [
-            [(CardAction::LEARNING, status == 1), (CardAction::KNOWN, status == 2)],
-            [(CardAction::DICTIONARY, false), (CardAction::COPY, false)],
-        ];
-        let w = 4.0 * COL + 3.0 * EDGE;
-        const BADGE_W: f64 = 24.0;
-        const BADGE_H: f64 = 20.0;
         let Some(content) = self.card_bg.contentView() else { return };
         for v in content.subviews().iter() {
             v.removeFromSuperview();
         }
-        let width = w - 2.0 * PAD;
-        let word = label(mtm, head, 18.0, false);
-        word.setFont(Some(&NSFont::systemFontOfSize_weight(18.0, unsafe { objc2_app_kit::NSFontWeightSemibold })));
-        word.setLineBreakMode(objc2_app_kit::NSLineBreakMode::ByTruncatingTail);
-        word.setAllowsExpansionToolTips(true);
-        let wrapped = |text: &str, size, grey, lines, max_width| {
-            let l = NSTextField::wrappingLabelWithString(&NSString::from_str(text), mtm);
-            l.setFont(Some(&NSFont::systemFontOfSize(size)));
-            let color = if grey { rgb(0.70, 0.70, 0.73) } else { rgb(0.91, 0.91, 0.93) };
-            l.setTextColor(Some(&color));
-            l.setMaximumNumberOfLines(lines);
-            l.setAllowsExpansionToolTips(true);
-            l.setPreferredMaxLayoutWidth(max_width);
-            l
-        };
-        let number = Number::from_sub(sub);
-        let badge = number.and_then(|n| n.badge(mtm));
-        let detail = number.map_or_else(|| sub.to_owned(), |n| n.detail(head, sub, badge.is_some()));
-        let inset = if badge.is_some() { BADGE_W + 6.0 } else { 0.0 };
-        let detail_w = width - inset;
-        let small = (!detail.is_empty()).then(|| wrapped(&detail, 12.0, true, 2, detail_w));
-        let measure = |l: &NSTextField, w| l.sizeThatFits(NSSize::new(w, 200.0)).height.ceil();
-        let text_h = small.as_ref().map_or(0.0, |l| measure(l, detail_w));
-        let (row_h, gap) = match (&badge, &small) {
-            (Some(_), _) => (text_h.max(BADGE_H), 5.0),
-            (None, Some(_)) => (text_h, 2.0),
-            (None, None) => (0.0, 0.0),
-        };
-        let mean = wrapped(meaning, 14.0, false, 5, width);
-        let mh = measure(&mean, width).max(18.0);
-        let h = TOP + TITLE + gap + row_h + if row_h > 0.0 { 6.0 } else { 4.0 } + mh + BODY_Y;
+        let labels = CardLabels::new(mtm, &content, head, sub);
+        let (w, h) = labels.layout(meaning);
+        self.card_labels.replace(Some(labels));
         self.card_size.set((w, h));
         self.card_bg.setFrame(rect(0.0, 0.0, w, h));
-        let y = h - TOP - TITLE;
-        word.setFrame(rect(PAD, y, width, TITLE));
-        content.addSubview(&word);
-        let middle = y - gap - row_h / 2.0;
-        if let Some(icon) = badge {
-            icon.setFrame(rect(PAD, middle - BADGE_H / 2.0, BADGE_W, BADGE_H));
-            content.addSubview(&icon);
-        }
-        if let Some(l) = small {
-            l.setFrame(rect(PAD + inset, middle - text_h / 2.0, detail_w, text_h));
-            content.addSubview(&l);
-        }
-        mean.setFrame(rect(PAD, BODY_Y, width, mh));
-        content.addSubview(&mean);
-        self.card_meaning.replace(Some(mean));
 
-        // Group vocabulary status separately from the two word actions.
-        let fill = |x, width, height, radius, color: &NSColor| {
-            let b = NSBox::new(mtm);
-            b.setBoxType(NSBoxType::Custom);
-            b.setTitlePosition(NSTitlePosition::NoTitle);
-            b.setBorderWidth(0.0);
-            b.setCornerRadius(radius);
-            b.setFillColor(color);
-            b.setFrame(rect(x, EDGE, width, height));
-            content.addSubview(&b);
-        };
-        let mut x = EDGE;
-        for pair in groups {
-            fill(x, 2.0 * COL, FOOTER, 6.0, &rgb(0.196, 0.196, 0.208));
-            let divider = x + COL;
-            for (action, on) in pair {
-                if on {
-                    let tint = rgb(0.408, 0.255, 0.224);
-                    fill(x, COL, FOOTER, 6.0, &tint);
-                    fill(divider - if x < divider { 6.0 } else { 0.0 }, 6.0, FOOTER, 0.0, &tint);
-                    fill(x + 5.0, COL - 10.0, 2.0, 1.0, &rgb(0.98, 0.55, 0.45));
-                }
-                let b = line_button(mtm, "", &self.clicker);
-                b.setBordered(false);
-                b.setTag(action.tag);
-                b.setFont(Some(&NSFont::systemFontOfSize(17.0)));
-                b.setFrame(rect(x, EDGE, COL, FOOTER));
-                action.apply(&b);
-                b.setAccessibilitySelected(on);
-                pointer(&b);
-                content.addSubview(&b);
-                x += COL;
+        for (i, action) in CardAction::ROW.into_iter().enumerate() {
+            let x = 8.0 + i as f64 * ACTION_W;
+            let selected = (action.tag == CardAction::LEARNING.tag && status == 1) || (action.tag == CardAction::KNOWN.tag && status == 2);
+            if selected {
+                let mark = NSBox::new(mtm);
+                mark.setBoxType(NSBoxType::Custom);
+                mark.setTitlePosition(NSTitlePosition::NoTitle);
+                mark.setBorderWidth(0.0);
+                mark.setCornerRadius(1.0);
+                mark.setFillColor(&rgb(0.98, 0.55, 0.45));
+                mark.setFrame(rect(x + (ACTION_W - 14.0) / 2.0, ACTION_Y, 14.0, 2.0));
+                content.addSubview(&mark);
             }
-            fill(divider, 0.5, FOOTER, 0.0, &rgb(0.28, 0.28, 0.29));
-            x += EDGE;
+            let b = line_button(mtm, "", &self.clicker);
+            b.setBordered(false);
+            b.setTag(action.tag);
+            b.setFont(Some(&NSFont::systemFontOfSize(14.0)));
+            b.setFrame(rect(x, ACTION_Y, ACTION_W, ACTION_H));
+            b.setWantsLayer(true);
+            if let Some(layer) = b.layer() {
+                layer.setCornerRadius(6.0);
+            }
+            action.apply(&b);
+            b.setAccessibilitySelected(selected);
+            pointer(&b);
+            content.addSubview(&b);
         }
     }
 
@@ -1049,46 +1096,24 @@ impl View {
     }
 
     pub fn show_dictionary(&self, mtm: MainThreadMarker, open: bool, text: &str) {
+        if let Some(base) = self.card_labels.borrow().as_ref().and_then(|labels| labels.base.as_ref()) {
+            base.setHidden(!open);
+        }
         self.update_action(if open { CardAction::BACK } else { CardAction::DICTIONARY });
         self.update_meaning(mtm, text);
     }
 
-    /// Expand away from the translation. Keep existing buttons and their
-    /// feedback intact when the new text needs a different number of lines.
     pub fn update_meaning(&self, mtm: MainThreadMarker, meaning: &str) {
         if !self.card_open() {
             return;
         }
-        let label = self.card_meaning.borrow();
-        let Some(l) = label.as_ref() else { return };
-        let text = NSString::from_str(meaning);
-        l.setStringValue(&text);
-        let mut frame = l.frame();
-        let width = frame.size.width;
-        l.setMaximumNumberOfLines(0);
-        let full = l.sizeThatFits(NSSize::new(width, f64::MAX)).height.ceil();
-        l.setMaximumNumberOfLines(5);
-        let height = l.sizeThatFits(NSSize::new(width, 200.0)).height.ceil().max(18.0);
-        l.setToolTip((full > height).then_some(&text));
-        let delta = height - frame.size.height;
-        if delta == 0.0 {
-            return;
+        let labels = self.card_labels.borrow();
+        let Some(labels) = labels.as_ref() else { return };
+        let (w, h) = labels.layout(meaning);
+        if self.card_size.replace((w, h)) != (w, h) {
+            self.card_bg.setFrame(rect(0.0, 0.0, w, h));
+            self.place_card(mtm);
         }
-        frame.size.height = height;
-        l.setFrame(frame);
-        let (w, h) = self.card_size.get();
-        self.card_size.set((w, h + delta));
-        self.card_bg.setFrame(rect(0.0, 0.0, w, h + delta));
-        if let Some(content) = self.card_bg.contentView() {
-            for view in content.subviews().iter() {
-                let mut f = view.frame();
-                if f.origin.y > frame.origin.y {
-                    f.origin.y += delta;
-                    view.setFrame(f);
-                }
-            }
-        }
-        self.place_card(mtm);
     }
 
     pub fn close_card(&self) {
@@ -1096,7 +1121,7 @@ impl View {
         if self.card.isVisible() {
             self.card.orderOut(None);
         }
-        self.card_meaning.take();
+        self.card_labels.take();
         self.copy_until.set(None);
     }
 }
@@ -1112,20 +1137,26 @@ mod tests {
 
     #[test]
     fn badges_preserve_the_other_tags_and_explain_shared_forms() {
-        for (sub, number, detail) in [
-            ("👨‍👨‍👧‍👦 · quelque", Number::Plural, "quelque"),
-            ("3rd 👤 ▶ · aller", Number::Singular, "3rd ▶ · aller"),
-            ("1st/3rd 👤 ▶ · parler", Number::Singular, "1st/3rd ▶ · parler"),
-            ("👤/👨‍👨‍👧‍👦 · souris", Number::Either, "Singular or plural · souris"),
-            ("👨‍👨‍👧‍👦 or 👤 · souris", Number::Either, "Singular or plural · souris"),
+        for (head, sub, number, detail, base) in [
+            ("quelques", "👨‍👨‍👧‍👦 · quelque", Number::Plural, "", "quelque"),
+            ("va", "3rd 👤 ▶ · aller", Number::Singular, "3rd ▶", "aller"),
+            ("parle", "1st/3rd 👤 ▶ · parler", Number::Singular, "1st/3rd ▶", "parler"),
+            ("souris", "👤/👨‍👨‍👧‍👦 · souris", Number::Either, "Singular or plural", "souris"),
+            ("souris", "👨‍👨‍👧‍👦 or 👤 · souris", Number::Either, "Singular or plural", "souris"),
         ] {
             assert_eq!(Number::from_sub(sub), Some(number));
-            assert_eq!(number.detail("", sub, true), detail);
+            assert_eq!(card_details(head, sub, true), (detail.into(), (head != base).then_some(base)));
         }
-        assert_eq!(Number::Either.detail("souris", "👤/👨‍👨‍👧‍👦 · souris", true), "Singular or plural");
-        assert_eq!(Number::Plural.detail("quelques", "👨‍👨‍👧‍👦 · quelque", false), "Plural · quelque");
-        for sub in ["", "えき", "⏪ participle · aller"] {
+        assert_eq!(card_details("quelques", "👨‍👨‍👧‍👦 · quelque", false), ("Plural".into(), Some("quelque")));
+    }
+
+    #[test]
+    fn dictionary_gets_the_base_form_without_hiding_readings_or_other_grammar() {
+        assert_eq!(card_details("gegangen", "⏪ participle · gehen", false), ("⏪ participle".into(), Some("gehen")));
+        assert_eq!(card_details("食べた", "たべた   ⏪ · 食べる", false), ("たべた   ⏪".into(), Some("食べる")));
+        for (head, sub) in [("駅", "えき"), ("火车", "huǒ chē"), ("le vol", "")] {
             assert_eq!(Number::from_sub(sub), None);
+            assert_eq!(card_details(head, sub, false), (sub.into(), None));
         }
     }
 
