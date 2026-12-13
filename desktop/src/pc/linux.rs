@@ -59,7 +59,7 @@ impl Access {
                 let mut events = a11y.event_stream();
                 while let Some(ev) = events.next().await {
                     if debug {
-                        eprintln!("event {ev:?}");
+                        eprintln!("accessibility event received={}", ev.is_ok());
                     }
                     let item = match ev {
                         Ok(Event::Object(ObjectEvents::StateChanged(e))) if e.state == State::Focused && e.enabled => e.item,

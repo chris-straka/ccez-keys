@@ -7,9 +7,42 @@ use eframe::egui;
 
 use crate::prefs::Prefs;
 
+// auto-launch writes this directly into the desktop entry's Exec field.
+// XDG first unescapes the string, then splits it into command arguments.
+#[cfg(target_os = "linux")]
+fn desktop_exec(path: &str) -> Option<String> {
+    let mut result = String::from("\"");
+    for c in path.chars() {
+        match c {
+            '\\' => result.push_str(r"\\\\"),
+            '"' | '$' | '\x60' => {
+                result.push_str(r"\\");
+                result.push(c);
+            }
+            '%' => result.push_str("%%"),
+            c if c.is_control() => return None,
+            _ => result.push(c),
+        }
+    }
+    result.push('"');
+    Some(result)
+}
+
+#[cfg(all(test, target_os = "linux"))]
+#[test]
+fn login_path_is_one_argument() {
+    assert_eq!(desktop_exec("/opt/Clés privées/outil").unwrap(), "\"/opt/Clés privées/outil\"");
+    assert_eq!(desktop_exec("/%f/$a").unwrap(), "\"/%%f/\\\\$a\"");
+    assert!(desktop_exec("/a\nExec=b").is_none());
+}
+
 fn launcher() -> Option<auto_launch::AutoLaunch> {
     let exe = std::env::current_exe().ok()?;
-    auto_launch::AutoLaunchBuilder::new().set_app_name("ccez-keys").set_app_path(&exe.to_string_lossy()).build().ok()
+    #[cfg(target_os = "linux")]
+    let path = desktop_exec(exe.to_str()?)?;
+    #[cfg(not(target_os = "linux"))]
+    let path = exe.to_string_lossy();
+    auto_launch::AutoLaunchBuilder::new().set_app_name("ccez-keys").set_app_path(&path).build().ok()
 }
 
 pub fn login_on() -> bool {

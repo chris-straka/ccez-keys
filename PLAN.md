@@ -148,8 +148,6 @@ To fix:
   (`core/src/settings.rs:88-93`): a fresh or restored phone never updates.
 - The language grid is fixed rows of five with "+" last
   (`ui/KeyboardUi.kt:889-915`): twenty languages leave "+" alone.
-- Linux prints the field's text to stderr under `CCEZ_DEBUG`
-  (`desktop/src/pc/app.rs:168-171`).
 - Asked and unbuilt: hover reads a preview word aloud, pinyin tone
   numbers, searching the Add list, Arabic digits.
 

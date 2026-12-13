@@ -167,11 +167,11 @@ impl App {
         let inputs = Inputs { now: Instant::now(), off, field, held: false, shown: self.prefs.shown, langs: &self.langs };
         let debug = std::env::var_os("CCEZ_DEBUG").is_some();
         if debug {
-            eprintln!("tick front={front:?} off={off} field={:?} answer={}", inputs.field.as_ref().map(|f| (f.secure, f.before.clone(), f.caret, f.frame)), answer.is_some());
+            eprintln!("tick off={off} field={} answer={}", inputs.field.is_some(), answer.is_some());
         }
         let out = self.preview.tick(inputs, answer, &rows_for);
         if debug {
-            eprintln!("  -> show={} ask={:?} line={}", out.show, out.ask.as_ref().map(|a| &a.text), self.preview.line.len());
+            eprintln!("  -> show={} ask={}", out.show, out.ask.is_some());
         }
         if out.close_card {
             self.card = None;
