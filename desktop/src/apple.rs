@@ -88,7 +88,10 @@ impl Helper {
 
     pub fn meaning(&mut self, word: &crate::meaning::Lookup, current: &dyn Fn() -> bool) -> Result<String, Error> {
         let ask = json!({"meaning":{"lang":word.lang,"word":word.word,"sentence":word.sentence,"target":word.target,"noun":word.noun}});
-        self.request(ask, MEANING, Some(current))?["text"].as_str().map(str::to_owned).ok_or(Error::BadReply)
+        let response = self.request(ask, MEANING, Some(current))?;
+        let text = response["text"].as_str().ok_or(Error::BadReply)?;
+        let same = word.lang.split('-').next() == word.target.split('-').next();
+        keys_presentation::definition(text, &word.word, same).map(str::to_owned).ok_or(Error::NoDefinition)
     }
 }
 

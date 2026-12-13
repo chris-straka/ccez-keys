@@ -33,7 +33,7 @@ mod learn;
 #[cfg(target_os = "macos")]
 mod meaning;
 #[cfg(target_os = "macos")]
-mod menu;
+use keys_presentation::menu;
 mod model;
 mod paths;
 #[cfg(not(target_os = "macos"))]
@@ -1661,7 +1661,7 @@ mod app {
             return;
         }
         if id == "input_language" {
-            let target = crate::meaning::keyboard_language(arg.unwrap_or_default());
+            let target = keys_presentation::keyboard_language(arg.unwrap_or_default());
             if *app.keyboard_language.borrow() != target {
                 app.keyboard_language.replace(target);
                 wake_main();

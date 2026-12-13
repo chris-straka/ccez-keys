@@ -680,6 +680,7 @@ dependencies = [
  "eframe",
  "futures-lite",
  "fxtranslate",
+ "keys-presentation",
  "objc2 0.6.5",
  "objc2-app-kit 0.3.2",
  "objc2-avf-audio",
@@ -2469,6 +2470,15 @@ checksum = "0fbe853b403ae61a04233030ae8a79d94975281ed9770a1f9e246732b534b28d"
 dependencies = [
  "bitflags 2.13.2",
  "serde",
+]
+
+[[package]]
+name = "keys-presentation"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+ "unicode-normalization",
+ "unicode-segmentation",
 ]
 
 [[package]]

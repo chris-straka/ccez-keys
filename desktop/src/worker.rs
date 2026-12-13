@@ -63,17 +63,37 @@ fn show_translation(explicit: bool, source: &str, translated: &str, toks: &[crat
 /// `ruby`: (text, reading, the word it's part of when a word is split up).
 fn toks(engine: &ccez_keys_core::Engine, lang: &str, text: &str, ruby: &[(String, String, String)]) -> Vec<crate::model::Tok> {
     use crate::model::Tok;
-    if !ruby.is_empty() {
-        return ruby
-            .iter()
-            .map(|(t, r, whole)| {
-                let word = t.chars().any(char::is_alphanumeric);
-                // A piece of a word (a kanji, a hanzi) stands for the whole word.
-                let key = if whole.is_empty() { t.clone() } else { whole.clone() };
-                let s = if word { status(engine.word_status(lang.into(), key.clone())) } else { 0 };
-                Tok { text: t.clone(), reading: r.clone(), word, key, status: s }
-            })
-            .collect();
+    // A partial transcription must never erase words from a preview or
+    // a replacement. Use the dictionary fallback for the entire sentence.
+    if !ruby.is_empty() && ruby.iter().flat_map(|(t, _, _)| t.chars()).eq(text.chars()) {
+        let mut out = Vec::with_capacity(ruby.len());
+        for (t, r, whole) in ruby {
+            let word = t.chars().any(char::is_alphanumeric);
+            // Keep whole-word vocabulary status and the card target on every piece.
+            let key = if whole.is_empty() { t } else { whole };
+            let st = if word { status(engine.word_status(lang.into(), key.clone())) } else { 0 };
+            // Only split individual Japanese words. Do not re-split input
+            // from older helpers or run the alignment search on long phrases.
+            if lang.starts_with("ja") && whole.is_empty() && !r.is_empty() && t.chars().nth(16).is_none() && r.chars().nth(24).is_none() {
+                let mut parts = ccez_keys_core::ruby_split(t.clone(), r.clone());
+                // The shared splitter distinguishes hiragana and katakana.
+                // Adjacent unannotated runs share a single layout box.
+                parts.dedup_by(|later, earlier| {
+                    if later.rt.is_empty() && earlier.rt.is_empty() {
+                        earlier.text.push_str(&later.text);
+                        true
+                    } else {
+                        false
+                    }
+                });
+                for part in parts {
+                    out.push(Tok { text: part.text, reading: part.rt, word, key: key.clone(), status: st });
+                }
+            } else {
+                out.push(Tok { text: t.clone(), reading: r.clone(), word, key: key.clone(), status: st });
+            }
+        }
+        return out;
     }
     let mut toks = Vec::new();
     for w in engine.strip_words(lang.into(), text.into()) {
@@ -263,6 +283,30 @@ impl Worker {
 mod tests {
     use super::*;
     use crate::model::Tok;
+
+    #[test]
+    fn readings_keep_whole_word_clicks_and_status() {
+        let dir = std::env::temp_dir().join(format!("keys-readings-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let engine = ccez_keys_core::Engine::new(dir.to_string_lossy().into_owned());
+        let word = "間に合わせ";
+        engine.set_word_status("ja".into(), word.into(), ccez_keys_core::WordStatus::Known);
+        let parts = toks(&engine, "ja", word, &[(word.into(), "まにあわせ".into(), String::new())]);
+        assert_eq!(parts.iter().map(|p| (p.text.as_str(), p.reading.as_str())).collect::<Vec<_>>(), [("間", "ま"), ("に", ""), ("合", "あ"), ("わせ", "")]);
+        assert!(parts.iter().all(|p| p.key == word && p.word && p.status == 2));
+        for (lang, text, reading, whole) in [("ja", "物の怪", "もののけ", ""), ("ja", "合", "あ", word), ("zh-Hans", "学", "xué", "学生")] {
+            let parts = toks(&engine, lang, text, &[(text.into(), reading.into(), whole.into())]);
+            assert_eq!(parts.len(), 1);
+            assert_eq!(parts[0].reading, reading);
+            assert_eq!(parts[0].key, if whole.is_empty() { text } else { whole });
+        }
+        let parts = toks(&engine, "ja", "消しゴム", &[("消しゴム".into(), "けしごむ".into(), String::new())]);
+        assert_eq!(parts.iter().map(|p| (p.text.as_str(), p.reading.as_str())).collect::<Vec<_>>(), [("消", "け"), ("しゴム", "")]);
+        let missing = toks(&engine, "fr", "la gare", &[("gare".into(), String::new(), String::new())]);
+        assert_eq!(missing.iter().map(|p| p.text.as_str()).collect::<String>(), "la gare");
+        drop(engine);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 
     #[test]
     fn automatic_skips_known_french_and_manual_recovers_it_from_cache() {

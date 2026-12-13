@@ -7,26 +7,6 @@ use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard, mpsc};
 use crate::worker::TranslateError as Error;
 
-/// The input source reports a language tag, not a country or the badge text.
-pub fn keyboard_language(code: &str) -> String {
-    let tag = code.trim().replace('_', "-");
-    let base = tag.split('-').next().unwrap_or_default().to_ascii_lowercase();
-    if !matches!(base.len(), 2 | 3) || !base.bytes().all(|b| b.is_ascii_alphabetic()) || matches!(base.as_str(), "en" | "und" | "zxx" | "mul") {
-        return "en".into();
-    }
-    if base == "zh" {
-        for part in tag.split('-').skip(1) {
-            match part.to_ascii_lowercase().as_str() {
-                "hant" | "tw" | "hk" | "mo" => return "zh-Hant".into(),
-                "hans" | "cn" | "sg" => return "zh-Hans".into(),
-                _ => {}
-            }
-        }
-        return "zh-Hans".into();
-    }
-    tag
-}
-
 #[derive(Clone, PartialEq, Eq)]
 pub struct Lookup {
     pub lang: String,
@@ -490,17 +470,6 @@ fn retires_only_the_old_card_cache() {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn keyboard_tags_preserve_chinese_script_and_default_to_english() {
-        for (tag, want) in [
-            ("en-US", "en"), ("fr", "fr"), ("fr_CA", "fr-CA"), ("ja", "ja"), ("ko", "ko"),
-            ("zh-Hans", "zh-Hans"), ("zh_Hant_TW", "zh-Hant"), ("zh-HK", "zh-Hant"),
-            ("zh-Hans-TW", "zh-Hans"), ("und", "en"), ("", "en"), ("?", "en"),
-        ] {
-            assert_eq!(keyboard_language(tag), want, "{tag}");
-        }
-    }
 
     // Keep the worker alive while tests drive its mailbox deterministically.
     fn channel() -> (Meanings, mpsc::Receiver<()>, mpsc::Sender<()>) {

@@ -12,36 +12,6 @@ struct Meaning: Decodable { let lang: String; let word: String; let sentence: St
 struct Ask: Decodable { let id: Int; let from: String?; let to: String?; let text: String?; let readings: Bool?; let meaning: Meaning? }
 struct Answer: Encodable { let id: Int; let text: String?; let error: String?; var ruby: [[String]]? = nil }
 
-/// A Japanese word's reading shared out over its kanji runs, the kana in it
-/// matched against the reading ("間に合わせ", "まにあわせ" → 間:ま に 合:あ わせ),
-/// each part with the whole word. Nil when it's all kanji or doesn't line up.
-func okurigana(_ word: String, _ reading: String, _ han: (String) -> Bool) -> [[String]]? {
-    var runs: [(String, Bool)] = []
-    for ch in word {
-        let k = han(String(ch))
-        if let last = runs.last, last.1 == k { runs[runs.count - 1].0 += String(ch) } else { runs.append((String(ch), k)) }
-    }
-    guard runs.count > 1, !reading.isEmpty else { return nil }
-    let hira = { (s: String) in s.applyingTransform(.hiraganaToKatakana, reverse: true) ?? s }
-    var pattern = "^"
-    for (text, kanji) in runs { pattern += kanji ? "(.+?)" : NSRegularExpression.escapedPattern(for: hira(text)) }
-    pattern += "$"
-    guard let re = try? NSRegularExpression(pattern: pattern),
-          let m = re.firstMatch(in: reading, range: NSRange(reading.startIndex..., in: reading)) else { return nil }
-    var out: [[String]] = []
-    var group = 1
-    for (text, kanji) in runs {
-        if kanji {
-            let r = Range(m.range(at: group), in: reading).map { String(reading[$0]) } ?? ""
-            out.append([text, r, word])
-            group += 1
-        } else {
-            out.append([text, "", word])
-        }
-    }
-    return out
-}
-
 /// Japanese and Chinese: each word with its reading (hiragana over kanji, pinyin
 /// over hanzi), from macOS's own transcription; pieces without Han get none.
 func ruby(_ text: String, _ lang: String) -> [[String]] {
@@ -68,8 +38,8 @@ func ruby(_ text: String, _ lang: String) -> [[String]] {
             if han(piece), let latin = CFStringTokenizerCopyCurrentTokenAttribute(tok, kCFStringTokenizerAttributeLatinTranscription) as? String {
                 reading = latin.applyingTransform(.latinToHiragana, reverse: false) ?? latin
             }
-            // Furigana over the kanji only: 間に合わせ → 間(ま) に 合(あ) わせ.
-            if let parts = okurigana(piece, reading, han) { out += parts } else { out.append([piece, reading]) }
+            // Rust aligns each Japanese reading with the kanji runs.
+            out.append([piece, reading])
         }
         at = r.location + r.length
     }
@@ -125,21 +95,11 @@ func meaning(_ id: Int, _ m: Meaning) async -> Answer {
     do {
         let session = LanguageModelSession(instructions: instructions)
         let r = try await session.respond(to: prompt, options: GenerationOptions(samplingMode: .greedy, maximumResponseTokens: 48))
-        let trim = CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: "\"“”«».。"))
-        var text = r.content.trimmingCharacters(in: trim)
-        // Some languages return a labelled entry, e.g. « gare » : lieu…
-        // Remove only a repeated headword, leaving the definition intact.
-        if let separator = text.firstIndex(where: { "→:：=＝".contains($0) }),
-           text[..<separator].trimmingCharacters(in: trim).caseInsensitiveCompare(m.word) == .orderedSame {
-            text = text[text.index(after: separator)...].trimmingCharacters(in: trim)
-        }
-        let first = text.prefix { !$0.isWhitespace && !"→:：=＝".contains($0) }
-        guard !text.isEmpty, text.count <= 80, !text.contains(where: \.isNewline),
-              text.split(whereSeparator: \.isWhitespace).count <= 8,
-              !sameLanguage || String(first).caseInsensitiveCompare(m.word) != .orderedSame else {
+        // Card validation lives in the shared Rust presentation library.
+        guard !r.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             return Answer(id: id, text: nil, error: "no definition")
         }
-        return Answer(id: id, text: text, error: nil)
+        return Answer(id: id, text: r.content, error: nil)
     } catch {
         return Answer(id: id, text: nil, error: "temporary")
     }

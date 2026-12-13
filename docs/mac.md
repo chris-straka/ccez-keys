@@ -58,6 +58,12 @@ https://claude.ai/artifact/BMPuXSqMHX8s5msaQwv6NV
   menu in menu bar. The system's input sources stay installed either way.
 - A small Swift helper calls Apple's on-device translator (macOS 15+).
   The worker caches answers by language and the text sent to the helper.
+  The helper supplies native token boundaries, transcriptions and model responses.
+  The Rust worker aligns Japanese readings with the same splitter as the keyboard.
+  Ambiguous readings stay over the entire word. Incomplete annotations fall back
+  to the dictionary. The keys-presentation library holds the keyboard language
+  rules, menu tree and definition checks. Its tests run without Apple frameworks
+  using `cargo test --locked -p keys-presentation`.
 - Previews and ⌥⏎ send the source text directly to Apple’s translator.
   Short fragments can have awkward translations. The on-device language
   model helps with word cards and leaves the sentence translation alone.
