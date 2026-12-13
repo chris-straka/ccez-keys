@@ -183,21 +183,22 @@ svg.i { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-widt
 .mac-sample { max-width: 980px; margin: auto; padding: 0 16px; }
 .mac-sample .mac-line { margin: 0 0 6px -12px; max-width: 100%; box-sizing: border-box; }
 .mac-word { display: flex; flex-direction: column; justify-content: end; min-height: 205px; margin-top: 26px; scroll-margin-top: 24px; }
-.mac-card { box-sizing: border-box; width: min(296px, 100%); line-height: 18px; padding: 10px 14px 8px; margin: 0 0 6px -12px; border-radius: 9px; background: #202023; color: #eee; font-size: 14px; box-shadow: 0 4px 14px #0006; }
+.mac-card { box-sizing: border-box; width: min(248px, 100%); line-height: 18px; padding: 10px 14px 8px; margin: 0 0 6px -12px; border-radius: 9px; background: #202023; color: #eee; font-size: 14px; box-shadow: 0 4px 14px #0006; }
 .mac-card strong { display: block; font-size: 18px; font-weight: 600; line-height: 23px; }
 .mac-card small { display: flex; align-items: center; gap: 6px; color: #b3b3b9; font-size: 12px; margin: 5px 0 0; }
 .mac-numbers { display: flex; flex-wrap: wrap; gap: 14px; margin: 12px 0; font-size: 13px; }
 .mac-numbers span { display: inline-flex; gap: 6px; align-items: center; }
 .mac-card .gloss { display: block; margin-top: 4px; white-space: pre-line; }
 .mac-card small + .gloss { margin-top: 6px; }
-.mac-card div { margin: 11px -6px 0; display: grid; grid-template-columns: 70fr 60fr 8fr 84fr 58fr; color: #eee; font-size: 13px; }
+.mac-card div { margin: 11px -6px 0; display: grid; grid-template-columns: 1fr 1fr 8px 1fr 1fr; font-size: 17px; }
 .mac-word button { cursor: pointer; background: none; border: 0; font: inherit; color: inherit; padding: 0; border-radius: 6px; }
-.mac-card div button { height: 28px; background: #323235; }
+.mac-card div button { height: 32px; display: grid; place-items: center; background: #323235; }
 .mac-card div button:nth-child(odd) { border-radius: 6px 0 0 6px; }
 .mac-card div button:nth-child(even) { border-radius: 0 6px 6px 0; border-left: 1px solid #454548; }
 .mac-card div button:nth-child(3) { grid-column: 4; }
 .mac-word button:hover, .mac-word button:focus-visible { background: #48484c; }
-.mac-word button[aria-pressed="true"] { color: #ff9983; background: #49322f; }
+.mac-word button[aria-pressed="true"] { position: relative; background: #684139; }
+.mac-word button[aria-pressed="true"]::after { content: ""; position: absolute; inset: auto 5px 0; height: 2px; border-radius: 1px; background: #fa8c73; }
 .mac-draft { max-width: 980px; margin: auto; padding: 16px; background: #303030; border-radius: 26px; }
 .mac-draft div { margin-top: 18px; display: flex; justify-content: space-between; }
 .mac-draft b { background: white; color: black; border-radius: 50%; width: 28px; text-align: center; line-height: 28px; }
@@ -596,7 +597,12 @@ svg.i { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-widt
         <div class="mac-card" id="demo-card">
           <strong lang="fr">le vol</strong>
           <span class="gloss" lang="en" aria-live="polite">the flight</span>
-          <div><button aria-pressed="false">Learning</button><button aria-pressed="true">Known</button><button id="demo-dict">Dictionary</button><button id="demo-copy">Copy</button></div>
+          <div>
+            <button aria-pressed="false" aria-label="Learning" title="Learning">🌱</button>
+            <button aria-pressed="true" aria-label="Known" title="Known">🧠</button>
+            <button id="demo-dict" aria-expanded="false" aria-label="Dictionary" title="Dictionary">📖</button>
+            <button id="demo-copy" aria-label="Copy word" title="Copy word" aria-live="polite">📋</button>
+          </div>
         </div>
         <div class="mac-line" lang="fr"><span>Le <button id="demo-word" aria-expanded="true" aria-controls="demo-card">vol</button> pour Paris décolle à midi.</span></div>
       </div>
@@ -668,8 +674,13 @@ const sampleCard = document.querySelector('#demo-card');
 const copyWord = document.querySelector('#demo-copy');
 const dictionary = document.querySelector('#demo-dict');
 const gloss = sampleCard.querySelector('.gloss');
+function setAction(button, icon, label) {
+  button.textContent = icon;
+  button.title = label;
+  button.setAttribute('aria-label', label);
+}
 function showDictionary(open) {
-  dictionary.textContent = open ? 'Back' : 'Dictionary';
+  setAction(dictionary, open ? '↩️' : '📖', open ? 'Back to meaning' : 'Dictionary');
   dictionary.setAttribute('aria-expanded', String(open));
   gloss.textContent = open ? 'flight\nstealing, theft, robbery' : 'the flight';
 }
@@ -678,7 +689,7 @@ let copyReset;
 function showSample(open) {
   showDictionary(false);
   clearTimeout(copyReset);
-  copyWord.textContent = 'Copy';
+  setAction(copyWord, '📋', 'Copy word');
   sampleCard.hidden = !open;
   sampleWord.setAttribute('aria-expanded', String(open));
 }
@@ -696,10 +707,10 @@ states.forEach(button => button.onclick = () => {
   showSample(false);
 });
 copyWord.onclick = async () => {
-  try { await navigator.clipboard.writeText(sampleWord.textContent); copyWord.textContent = 'Copied'; }
-  catch { copyWord.textContent = 'Failed'; }
+  try { await navigator.clipboard.writeText(sampleWord.textContent); setAction(copyWord, '✅', 'Copied'); }
+  catch { setAction(copyWord, '⚠️', 'Copy failed'); }
   clearTimeout(copyReset);
-  copyReset = setTimeout(() => { copyWord.textContent = 'Copy'; }, 1200);
+  copyReset = setTimeout(() => setAction(copyWord, '📋', 'Copy word'), 1200);
 };
 
 function bottom(space, auto, abc) {

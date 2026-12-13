@@ -68,9 +68,12 @@ https://claude.ai/artifact/BMPuXSqMHX8s5msaQwv6NV
   and translations identical to the original. Manual cycling allows both.
 - Keyboard abbreviations such as “cmd” carried over from the source are
   dimmed and left out of vocabulary study. They stay in the translation.
-- Word cards open above the clicked word when space permits. The definition
-  appears above two pairs of buttons, Learning and Known, Dictionary and Copy. Clicking outside
-  the card or pressing Escape closes it immediately. Escape goes through to
+- Word cards open above the clicked word when space permits. Below the
+  definition, 🌱 Learning and 🧠 Known set the word’s status. A coral line
+  marks the current status. 📖 opens Dictionary and ↩️ restores the meaning.
+  📋 copies the word and briefly shows ✅ on success or ⚠️ on failure.
+  Hover over any button for its name. Clicking outside the card or pressing
+  Escape closes it immediately. Escape goes through to
   the editor when no card is open. Clicking another word opens its card.
   During a Shot selection (⇧⌘4 or ⇧⌘5), the preview and card stay in place.
   Escape cancels selection first. Drag an area for the card in context or

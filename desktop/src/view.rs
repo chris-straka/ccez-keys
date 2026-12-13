@@ -55,6 +55,32 @@ pub const UNDO_TAG: isize = -9;
 pub const COPY_TAG: isize = -4;
 pub const DICTIONARY_TAG: isize = -5;
 
+/// A transient icon keeps its button's click target and an explicit spoken name.
+#[derive(Clone, Copy)]
+struct CardAction {
+    tag: isize,
+    icon: &'static str,
+    name: &'static str,
+}
+
+impl CardAction {
+    const LEARNING: Self = Self { tag: -2, icon: "🌱", name: "Learning" };
+    const KNOWN: Self = Self { tag: -3, icon: "🧠", name: "Known" };
+    const DICTIONARY: Self = Self { tag: DICTIONARY_TAG, icon: "📖", name: "Dictionary" };
+    const BACK: Self = Self { icon: "↩️", name: "Back to meaning", ..Self::DICTIONARY };
+    const COPY: Self = Self { tag: COPY_TAG, icon: "📋", name: "Copy word" };
+    const COPIED: Self = Self { icon: "✅", name: "Copied", ..Self::COPY };
+    const FAILED: Self = Self { icon: "⚠️", name: "Copy failed", ..Self::COPY };
+
+    fn apply(self, button: &NSButton) {
+        use objc2_app_kit::NSAccessibility;
+        let name = NSString::from_str(self.name);
+        button.setTitle(&NSString::from_str(self.icon));
+        button.setToolTip(Some(&name));
+        button.setAccessibilityLabel(Some(&name));
+    }
+}
+
 /// A word's click tag: row * WORDS + its index in the row.
 pub const WORDS: isize = 100_000;
 
@@ -354,8 +380,7 @@ fn wrap(toks: &[Tok], widths: &[f64], limit: f64, dots: f64, lines: usize, offse
 
 /// A word as a borderless button: a Learning word underlined in coral, as
 /// on the phone's strip (owner, 2026-11-13: "the underline had its own
-/// colour"), a known one dimmed; a click opens its card. Buttons that aren't
-/// words (Undo, the card's Learning) keep the coral text when on.
+/// colour"), a known one dimmed. A click opens its card.
 fn word_button(mtm: MainThreadMarker, clicker: &Clicker, t: &Tok, size: f64, tag: isize) -> Retained<NSButton> {
     use objc2_foundation::{NSAttributedString, NSDictionary};
     let b = line_button(mtm, &t.text, clicker);
@@ -758,7 +783,7 @@ impl View {
     pub fn tick_feedback(&self, now: std::time::Instant) {
         if self.copy_until.get().is_some_and(|t| now >= t) {
             self.copy_until.set(None);
-            self.button_title(COPY_TAG, "Copy");
+            self.update_action(CardAction::COPY);
         }
         if self.toast_until.get().is_some_and(|t| now >= t) {
             self.toast_until.set(None);
@@ -903,18 +928,20 @@ impl View {
     }
 
     fn build_card(&self, mtm: MainThreadMarker, head: &str, sub: &str, meaning: &str, status: u8) {
+        use objc2_app_kit::NSAccessibility;
         self.copy_until.set(None);
         const PAD: f64 = 14.0;
         const EDGE: f64 = 8.0;
-        const FOOTER: f64 = 28.0;
+        const COL: f64 = 56.0;
+        const FOOTER: f64 = 32.0;
         const TOP: f64 = 10.0;
         const TITLE: f64 = 23.0;
         const BODY_Y: f64 = EDGE + FOOTER + 11.0;
         let groups = [
-            [("Learning", -2, status == 1, 70.0), ("Known", -3, status == 2, 60.0)],
-            [("Dictionary", DICTIONARY_TAG, false, 84.0), ("Copy", COPY_TAG, false, 58.0)],
+            [(CardAction::LEARNING, status == 1), (CardAction::KNOWN, status == 2)],
+            [(CardAction::DICTIONARY, false), (CardAction::COPY, false)],
         ];
-        let w = groups.iter().flatten().map(|a| a.3).sum::<f64>() + 3.0 * EDGE;
+        let w = 4.0 * COL + 3.0 * EDGE;
         const BADGE_W: f64 = 24.0;
         const BADGE_H: f64 = 20.0;
         let Some(content) = self.card_bg.contentView() else { return };
@@ -971,58 +998,58 @@ impl View {
         self.card_meaning.replace(Some(mean));
 
         // Group vocabulary status separately from the two word actions.
-        let fill = |x, width, radius, color: &NSColor| {
+        let fill = |x, width, height, radius, color: &NSColor| {
             let b = NSBox::new(mtm);
             b.setBoxType(NSBoxType::Custom);
             b.setTitlePosition(NSTitlePosition::NoTitle);
             b.setBorderWidth(0.0);
             b.setCornerRadius(radius);
             b.setFillColor(color);
-            b.setFrame(rect(x, EDGE, width, FOOTER));
+            b.setFrame(rect(x, EDGE, width, height));
             content.addSubview(&b);
         };
         let mut x = EDGE;
         for pair in groups {
-            fill(x, pair[0].3 + pair[1].3, 6.0, &rgb(0.196, 0.196, 0.208));
-            let divider = x + pair[0].3;
-            for (name, tag, on, col) in pair {
+            fill(x, 2.0 * COL, FOOTER, 6.0, &rgb(0.196, 0.196, 0.208));
+            let divider = x + COL;
+            for (action, on) in pair {
                 if on {
-                    let tint = rgb(0.286, 0.196, 0.184);
-                    fill(x, col, 6.0, &tint);
-                    fill(divider - if x < divider { 6.0 } else { 0.0 }, 6.0, 0.0, &tint);
+                    let tint = rgb(0.408, 0.255, 0.224);
+                    fill(x, COL, FOOTER, 6.0, &tint);
+                    fill(divider - if x < divider { 6.0 } else { 0.0 }, 6.0, FOOTER, 0.0, &tint);
+                    fill(x + 5.0, COL - 10.0, 2.0, 1.0, &rgb(0.98, 0.55, 0.45));
                 }
-                let t = Tok { text: name.into(), reading: String::new(), word: false, key: String::new(), status: u8::from(on) };
-                let b = word_button(mtm, &self.clicker, &t, 13.0, tag);
-                b.setFrame(rect(x, EDGE, col, FOOTER));
-                if tag == COPY_TAG {
-                    b.setToolTip(Some(&NSString::from_str("Copy word")));
-                }
+                let b = line_button(mtm, "", &self.clicker);
+                b.setBordered(false);
+                b.setTag(action.tag);
+                b.setFont(Some(&NSFont::systemFontOfSize(17.0)));
+                b.setFrame(rect(x, EDGE, COL, FOOTER));
+                action.apply(&b);
+                b.setAccessibilitySelected(on);
+                pointer(&b);
                 content.addSubview(&b);
-                x += col;
+                x += COL;
             }
-            fill(divider, 0.5, 0.0, &rgb(0.28, 0.28, 0.29));
+            fill(divider, 0.5, FOOTER, 0.0, &rgb(0.28, 0.28, 0.29));
             x += EDGE;
         }
     }
 
-    fn button_title(&self, tag: isize, title: &str) {
-        use objc2_foundation::{NSMutableCopying, NSRange};
-        if let Some(view) = self.card_bg.viewWithTag(tag)
+    fn update_action(&self, action: CardAction) {
+        if let Some(view) = self.card_bg.viewWithTag(action.tag)
             && let Some(button) = view.downcast_ref::<NSButton>()
         {
-            let label = button.attributedTitle().mutableCopy();
-            label.replaceCharactersInRange_withString(NSRange::new(0, label.length()), &NSString::from_str(title));
-            button.setAttributedTitle(&label);
+            action.apply(button);
         }
     }
 
     pub fn copy_result(&self, copied: bool) {
-        self.button_title(COPY_TAG, if copied { "Copied" } else { "Failed" });
+        self.update_action(if copied { CardAction::COPIED } else { CardAction::FAILED });
         self.copy_until.set(Some(std::time::Instant::now() + std::time::Duration::from_millis(1200)));
     }
 
     pub fn show_dictionary(&self, mtm: MainThreadMarker, open: bool, text: &str) {
-        self.button_title(DICTIONARY_TAG, if open { "Back" } else { "Dictionary" });
+        self.update_action(if open { CardAction::BACK } else { CardAction::DICTIONARY });
         self.update_meaning(mtm, text);
     }
 
