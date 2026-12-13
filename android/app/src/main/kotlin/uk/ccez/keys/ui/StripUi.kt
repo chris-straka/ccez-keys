@@ -478,7 +478,7 @@ fun AskPanel(a: uk.ccez.keys.learn.AskState, typist: Typist) {
                     }
                 }),
                 contentAlignment = Alignment.Center,
-            ) { Icon(Icons.book, "ccez-llm", tint = Colors.muted, modifier = Modifier.size(18.dp)) }
+            ) { Icon(Icons.book, "LLM", tint = Colors.muted, modifier = Modifier.size(18.dp)) }
             Box(
                 Modifier.size(30.dp).clip(RoundedCornerShape(15.dp)).combinedClickable(onClick = { typist.closeAsk() }),
                 contentAlignment = Alignment.Center,

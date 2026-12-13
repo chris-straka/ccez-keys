@@ -637,7 +637,7 @@ private fun VoicePanel(ui: UiState, typist: Typist) {
             when (v.problem) {
                 "mic" -> "Allow the microphone"
                 "none" -> "Didn't catch that"
-                "whisper" -> "ccez-whisper isn't ready"
+                "whisper" -> "Whisper isn't ready"
                 "download" -> "Downloading"
                 "error" -> "Couldn't listen"
                 else -> v.heard
@@ -1199,7 +1199,7 @@ private fun BackRow(title: String, back: () -> Unit) {
 private fun Licences(back: () -> Unit) {
     BackRow("Licences", back)
     listOf(
-        Triple("ccez-keys", "The keyboard", "MIT"),
+        Triple("Keys", "The keyboard", "MIT"),
         Triple("wordfreq", "Word lists · Robyn Speer", "CC BY-SA 4.0"),
         Triple("Wiktionary", "German capitals · via kaikki.org", "CC BY-SA 4.0"),
         Triple("Tatoeba", "Next words, joined words · tatoeba.org", "CC BY 2.0 FR"),
