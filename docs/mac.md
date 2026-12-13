@@ -117,9 +117,10 @@ https://claude.ai/artifact/BMPuXSqMHX8s5msaQwv6NV
   In the upper right, one blue figure marks singular and two mint figures mark plural.
   A lavender badge with an outlined second figure says “Singular or plural”
   when the dictionary allows both. Forms without a number tag have no badge.
-- Definitions follow the primary language of the active Mac keyboard, even
-  on an open card. Switching input sources leaves the ranked sentence preview,
-  pronunciation, Copy and vocabulary status alone.
+- Definitions follow the primary language of the active Mac keyboard.
+  If you switch languages, the open card gets the first lookup in the new
+  language. The sentence preview, pronunciation, Copy and vocabulary
+  status stay the same.
 - Once the completed translation appears, Keys asks Apple’s on-device
   language model for one meaning per distinct word in that sentence.
   Two background workers start with new and learning words, then known

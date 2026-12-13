@@ -331,6 +331,17 @@ pub fn row_tag(row: usize) -> isize {
     -1000 - row as isize
 }
 
+fn click_row(tag: isize) -> usize {
+    if tag >= 0 { (tag / WORDS) as usize } else { (row_tag(0) - tag) as usize }
+}
+
+// While Option is held, other languages can arrive between the first
+// mouse-up and the double-click deadline. The clicked row must still match.
+fn same_click_target(tag: isize, displayed: &[Row], next: &[Row]) -> bool {
+    let i = click_row(tag);
+    displayed.get(i).is_some_and(|r| !pending(r) && next.get(i) == Some(r))
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Click {
     Control(isize),
@@ -355,10 +366,7 @@ pub fn resolve_click(tag: isize, press: Press, pending: &mut Option<isize>) -> O
     match press {
         Press::Right => (tag >= 0).then_some(Click::Word { tag, speak: false }),
         Press::Activate => Some(Click::single(tag)),
-        Press::Left(2) if previous == Some(tag) => {
-            let row = if tag >= 0 { tag / WORDS } else { row_tag(0) - tag };
-            Some(Click::Replace(row as usize))
-        }
+        Press::Left(2) if previous == Some(tag) => Some(Click::Replace(click_row(tag))),
         Press::Left(2) if previous.is_none() => None,
         Press::Left(1 | 2) => {
             *pending = Some(tag);
@@ -1206,6 +1214,10 @@ impl View {
         self.card_open.load(std::sync::atomic::Ordering::Acquire)
     }
 
+    pub fn keeps_click(&self, tag: isize, next: &[Row]) -> bool {
+        same_click_target(tag, &self.rows.borrow(), next)
+    }
+
     pub fn is_preview_window(&self, window: isize) -> bool {
         self.panel.windowNumber() == window
     }
@@ -1326,6 +1338,21 @@ mod tests {
         assert_eq!(resolve_click(row_tag(1), Press::Right, &mut pending), None);
         assert_eq!(pending, None);
         assert_eq!(resolve_click(row_tag(1), Press::Activate, &mut pending), Some(Click::Read(1)));
+    }
+
+    #[test]
+    fn pending_click_survives_only_when_its_translated_row_is_unchanged() {
+        let row = |lang: &str, text| Row { lang: lang.into(), flag: String::new(), toks: toks(text) };
+        let shown = [row("ja", "駅"), row("fr", "la gare")];
+        let mut more = shown.to_vec();
+        more.push(row("de", "der Bahnhof"));
+        for tag in [WORDS + 2, row_tag(1)] {
+            assert!(same_click_target(tag, &shown, &shown));
+            assert!(same_click_target(tag, &shown, &more));
+            assert!(!same_click_target(tag, &shown, &shown[..1]));
+            assert!(!same_click_target(tag, &shown, &[shown[0].clone(), row("fr", "une gare")]));
+            assert!(!same_click_target(tag, &shown, &[shown[0].clone(), row("it", "la gare")]));
+        }
     }
 
     #[test]

@@ -809,7 +809,8 @@ mod app {
         {
             let mut g = app.ax_signal.0.lock().unwrap();
             g.watch_preview(watch);
-            if !out.show || out.close_card || received {
+            let changed = received && g.pending_click.is_some_and(|tag| !app.view.keeps_click(tag, &app.preview.borrow().line));
+            if !out.show || out.close_card || changed {
                 g.pending_click = None;
             }
         }
@@ -821,15 +822,13 @@ mod app {
         // Only a completed, visible translation can start background word lookups.
         // Preview::tick has already excluded protected fields and stale answers.
         {
-            let p = app.preview.borrow();
-            let rows = if out.show && p.complete && p.line_for == p.sentence { p.line.as_slice() } else { &[] };
-            app.meanings.preview(rows, &app.keyboard_language.borrow());
-        }
-        // A keyboard switch can change an open card without changing the sentence.
-        {
             let mut open = app.card.borrow_mut();
             let mut card = open.as_mut().filter(|_| app.view.card_open());
-            let result = app.meanings.update(card.as_deref_mut().map(|c| &mut c.lookup), &app.keyboard_language.borrow());
+            let result = {
+                let p = app.preview.borrow();
+                let rows = if out.show && p.complete && p.line_for == p.sentence { p.line.as_slice() } else { &[] };
+                app.meanings.update(rows, card.as_deref_mut().map(|c| &mut c.lookup), &app.keyboard_language.borrow())
+            };
             if let (Some(card), Some(text)) = (card, result)
                 && let Some(visible) = card.receive(text)
             {
