@@ -1321,7 +1321,11 @@ mod app {
             *c.borrow_mut() = Some(Box::new(move |id: isize, kind: u8| {
                 let Some(mtm) = MainThreadMarker::new() else { return };
                 let spoken = app.floaters.spoken(id);
-                let Some((answer, known)) = app.floaters.clicked(mtm, id, kind) else { return };
+                let Some(result) = app.floaters.clicked(mtm, id, kind) else { return };
+                let Ok((answer, known)) = result else {
+                    app.view.toast(mtm, "Review not saved. Check storage");
+                    return;
+                };
                 // A left click says it too (owner, 2026-11-12), in its
                 // language's voice, as a click on a preview word does; a
                 // right click (Again) most of all (owner, 2026-11-13: "the
@@ -1354,7 +1358,11 @@ mod app {
                 };
                 match tag {
                     crate::view::UNDO_TAG => {
-                        if let Some((lang, word, known)) = app.floaters.undo(mtm) {
+                        if let Some(result) = app.floaters.undo(mtm) {
+                            let Ok((lang, word, known)) = result else {
+                                app.view.toast(mtm, "Couldn’t undo review. Check storage");
+                                return;
+                            };
                             if known {
                                 // Back on the learning list everywhere.
                                 app.engine.set_word_status(lang, word.clone(), ccez_keys_core::WordStatus::Learning);

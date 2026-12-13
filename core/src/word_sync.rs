@@ -71,8 +71,8 @@ mod tests {
     #[test]
     fn later_reviews_win_and_a_lost_ack_does_not_grade_again() {
         let mut local = Review::default();
-        local.grade("fr", "maison", Grade::Again, 80);
-        local.grade("fr", "soleil", Grade::Easy, 200);
+        local.grade("fr", "maison", Grade::Again, 80).unwrap();
+        local.grade("fr", "soleil", Grade::Easy, 200).unwrap();
         let remote = json!({"cards": {
             "fr\tmaison": {"at":100, "due":300, "step":2},
             "fr\tsoleil": {"at":100, "due":400, "step":2}
@@ -95,7 +95,7 @@ mod tests {
     #[test]
     fn a_bad_response_is_not_an_empty_schedule() {
         let mut local = Review::default();
-        local.grade("ja", "山", Grade::Good, 50);
+        local.grade("ja", "山", Grade::Good, 50).unwrap();
         let before = local.export();
         for input in [
             "",
@@ -127,7 +127,7 @@ mod tests {
     fn a_large_schedule_uploads_in_bounded_batches() {
         let mut local = Review::default();
         for n in 0..513 {
-            local.grade("fr", &format!("mot{n}"), Grade::Good, 50);
+            local.grade("fr", &format!("mot{n}"), Grade::Good, 50).unwrap();
         }
         let (_, up) = local.merge_for_sync(r#"{"cards":{}}"#).unwrap();
         let sizes: Vec<_> = up

@@ -285,9 +285,27 @@ class Typist(private val service: KeysService, private val ui: UiState) : Keyboa
     /** The word to review: its card. */
     fun reviewOpen() = ui.review?.let { strip.openWord(it.lang, it.word) }
     /** Known (everywhere), then the next word. */
-    fun reviewKnown() = ui.review?.let { f -> ui.review = null; ui.card = null; uk.ccez.keys.learn.Review.known(service, f.lang, f.word); buzz(HapticFeedbackConstants.CONFIRM); review(f.lang to f.word) }
-    /** Easy, medium or hard, then the next word. (The word goes at once: a second tap can't count twice.) */
-    fun reviewGrade(g: uk.ccez.keys.core.Grade) = ui.review?.let { f -> ui.review = null; ui.card = null; uk.ccez.keys.learn.Review.grade(service, f.lang, f.word, g); buzz(HapticFeedbackConstants.CONFIRM); review(f.lang to f.word) }
+    fun reviewKnown() = ui.review?.takeUnless { grading?.isActive == true }?.let { f -> ui.review = null; ui.card = null; uk.ccez.keys.learn.Review.known(service, f.lang, f.word); buzz(HapticFeedbackConstants.CONFIRM); review(f.lang to f.word) }
+    /** Keep the card until its grade is on disk. Ignore repeat taps while saving. */
+    private var grading: kotlinx.coroutines.Job? = null
+    fun reviewGrade(g: uk.ccez.keys.core.Grade) {
+        val face = ui.review ?: return
+        if (grading?.isActive == true) return
+        val seq = ++reviewSeq
+        grading = app.scope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            val saved = uk.ccez.keys.learn.Review.grade(service, face.lang, face.word, g)
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                if (!saved) {
+                    toast("Review not saved. Check storage")
+                } else if (seq == reviewSeq && ui.review === face) {
+                    ui.review = null
+                    ui.card = null
+                    buzz(HapticFeedbackConstants.CONFIRM)
+                    review(face.lang to face.word)
+                }
+            }
+        }
+    }
     /** Another word (a swipe). */
     fun reviewNext() = ui.review?.let { f -> ui.review = null; ui.card = null; review(f.lang to f.word) }
 

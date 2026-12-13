@@ -76,10 +76,11 @@ object Review {
     }
 
     /** Easy, medium or hard: FSRS's Easy, Good and Again (hard comes back in minutes). Synced with the statuses. */
-    fun grade(ctx: Context, lang: String, word: String, g: uk.ccez.keys.core.Grade) {
-        App.instance.engine.gradeScreenWord(lang, word, g)
+    fun grade(ctx: Context, lang: String, word: String, g: uk.ccez.keys.core.Grade): Boolean {
+        if (!App.instance.engine.gradeScreenWord(lang, word, g)) return false
         later(ctx).edit().remove("$lang|$word").apply()
         WordSync.soon()
+        return true
     }
 
     /** Articles a saved word may already start with ("l'ardoise", "la gare"): no second one goes before it. */

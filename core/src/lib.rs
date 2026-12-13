@@ -682,10 +682,15 @@ impl Engine {
     /// word), Easy two steps, Again after the `learning.comeback` minutes
     /// (1-5; the phone grades through here too, so it honours the same
     /// setting). Syncs with the word statuses (`sync_words`).
-    pub fn grade_screen_word(&self, lang: String, word: String, grade: Grade) {
+    pub fn grade_screen_word(&self, lang: String, word: String, grade: Grade) -> bool {
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
         let mins = self.lock().settings.get("learning.comeback").and_then(|v| v.as_u64()).unwrap_or(2);
-        self.review.lock().unwrap_or_else(|e| e.into_inner()).grade_with_come_back(&lang, &word, grade, now, mins * 60);
+        let saved = self.review.lock().unwrap_or_else(|e| e.into_inner()).grade_with_come_back(&lang, &word, grade, now, mins * 60);
+        if let Err(e) = saved {
+            self.log.write("error", "review-save", &serde_json::json!({"kind": format!("{:?}", e.kind())}).to_string());
+            return false;
+        }
+        true
     }
 
     /// A word's meaning as its card says it (word_face): the phone's review

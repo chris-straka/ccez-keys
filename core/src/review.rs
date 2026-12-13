@@ -49,6 +49,7 @@ pub struct Snapshot(Option<Card>);
 pub struct Review {
     cards: HashMap<String, Card>,
     path: Option<PathBuf>,
+    unreadable: bool,
 }
 
 fn key(lang: &str, word: &str) -> String {
@@ -66,19 +67,43 @@ fn json_of(cards: &HashMap<String, Card>) -> serde_json::Value {
 impl Review {
     pub fn load(dir: &Path) -> Review {
         let path = dir.join("screen-words.json");
-        let cards = std::fs::read_to_string(&path)
-            .ok()
-            .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
-            .map(|v| cards_of(&v))
-            .unwrap_or_default();
-        Review { cards, path: Some(path) }
+        let loaded = Self::read(&path);
+        Review { path: Some(path), unreadable: loaded.is_err(), cards: loaded.unwrap_or_default() }
+    }
+
+    fn read(path: &Path) -> std::io::Result<HashMap<String, Card>> {
+        let data = match std::fs::read(path) {
+            Ok(bytes) => bytes,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(HashMap::new()),
+            Err(e) => return Err(e),
+        };
+        let v: serde_json::Value = serde_json::from_slice(&data)?;
+        // Old ladder cards predate the answer timestamp but have a due date.
+        if !v.as_object().is_some_and(|rows| rows.iter().all(|(k, c)| {
+            k.contains('\t') && c["due"].is_u64() && c.get("at").is_none_or(|at| at.is_u64())
+        })) {
+            return Err(std::io::ErrorKind::InvalidData.into());
+        }
+        Ok(cards_of(&v))
     }
 
     fn save(&self, cards: &HashMap<String, Card>) -> std::io::Result<()> {
+        use std::io::Write;
+        if self.unreadable {
+            return Err(std::io::ErrorKind::InvalidData.into());
+        }
         let Some(path) = &self.path else { return Ok(()) };
         let tmp = path.with_extension("tmp");
-        std::fs::write(&tmp, json_of(cards).to_string())?;
+        let mut file = std::fs::File::create(&tmp)?;
+        file.write_all(json_of(cards).to_string().as_bytes())?;
+        file.sync_all()?;
         std::fs::rename(tmp, path)
+    }
+
+    fn commit(&mut self, cards: HashMap<String, Card>) -> std::io::Result<()> {
+        self.save(&cards)?;
+        self.cards = cards;
+        Ok(())
     }
 
     /// The whole schedule as kept on disk (and as sent to ccez-words).
@@ -88,16 +113,23 @@ impl Review {
 
     /// Takes in another device's schedule: a word graded there later than
     /// here keeps its later card. Returns how many cards changed.
-    pub fn merge(&mut self, json: &str) -> usize {
-        let Ok(v) = serde_json::from_str::<serde_json::Value>(json) else { return 0 };
+    pub fn merge(&mut self, json: &str) -> Result<usize, String> {
+        let v = serde_json::from_str::<serde_json::Value>(json).map_err(|_| "invalid review data")?;
         // The server wraps it as {"cards": …}; a bare map is taken too.
-        let incoming = cards_of(v.get("cards").unwrap_or(&v));
-        self.merge_cards(incoming).unwrap_or(0)
+        let incoming = v.get("cards").unwrap_or(&v);
+        let rows = incoming.as_object().ok_or("missing review cards")?;
+        if rows.iter().any(|(k, c)| !k.contains('\t') || !c["due"].is_u64()) {
+            return Err("invalid review cards".into());
+        }
+        self.merge_cards(cards_of(incoming))
     }
 
     /// Pull first and only send grades newer than the remote copy. A lost
     /// acknowledgement is harmless because the next pull contains that card.
     pub(crate) fn merge_for_sync(&mut self, json: &str) -> Result<(usize, Vec<String>), String> {
+        if self.unreadable {
+            return Err("local review schedule unreadable".into());
+        }
         let bad = || "invalid review response".to_string();
         let v: serde_json::Value = serde_json::from_str(json).map_err(|_| bad())?;
         let rows = v["cards"].as_object().ok_or_else(bad)?;
@@ -130,35 +162,35 @@ impl Review {
             // Keep the previous schedule on failure so a retry still sees the changes.
             let mut next = self.cards.clone();
             next.extend(incoming);
-            self.save(&next).map_err(|e| format!("saving reviews: {e}"))?;
-            self.cards = next;
+            self.commit(next).map_err(|e| format!("saving reviews: {e}"))?;
         }
         Ok(took)
     }
 
     /// FSRS's own short steps: Again in 2 min, a new word's first Good in
     /// 10 min.
-    pub fn grade(&mut self, lang: &str, word: &str, g: Grade, now: u64) {
-        self.answer(lang, word, g, now, None);
+    pub fn grade(&mut self, lang: &str, word: &str, g: Grade, now: u64) -> std::io::Result<()> {
+        self.answer(lang, word, g, now, None)
     }
 
     /// As [Review::grade], but Again comes back after `come_back` (the
     /// `learning.comeback` setting, 1-5 min) instead of FSRS's 2 min. A new
     /// word's first Good stays at 10 min (Anki's `1m 10m`), and graduating
     /// and every later interval are FSRS's, unchanged.
-    pub fn grade_with_come_back(&mut self, lang: &str, word: &str, g: Grade, now: u64, come_back: u64) {
-        self.answer(lang, word, g, now, Some(come_back.clamp(60, 300)));
+    pub fn grade_with_come_back(&mut self, lang: &str, word: &str, g: Grade, now: u64, come_back: u64) -> std::io::Result<()> {
+        self.answer(lang, word, g, now, Some(come_back.clamp(60, 300)))
     }
 
-    fn answer(&mut self, lang: &str, word: &str, g: Grade, now: u64, come_back: Option<u64>) {
-        let card = self.cards.entry(key(lang, word)).or_default();
+    fn answer(&mut self, lang: &str, word: &str, g: Grade, now: u64, come_back: Option<u64>) -> std::io::Result<()> {
+        let mut next = self.cards.clone();
+        let card = next.entry(key(lang, word)).or_default();
         card.answer(g.into(), now);
         if let Some(secs) = come_back
             && g == Grade::Again
         {
             card.due = now + secs;
         }
-        let _ = self.save(&self.cards);
+        self.commit(next)
     }
 
     /// A word's schedule as it is now, to put back after a mistaken answer.
@@ -168,16 +200,17 @@ impl Review {
 
     /// Puts a word's schedule back as [Review::snapshot] took it (Undo).
     /// Stamped now, so the putting back wins the next sync.
-    pub fn restore(&mut self, lang: &str, word: &str, snap: Snapshot, now: u64) {
+    pub fn restore(&mut self, lang: &str, word: &str, snap: Snapshot, now: u64) -> std::io::Result<()> {
+        let mut next = self.cards.clone();
         match snap.0 {
             Some(c) => {
-                self.cards.insert(key(lang, word), Card { at: now, ..c });
+                next.insert(key(lang, word), Card { at: now, ..c });
             }
             None => {
-                self.cards.remove(&key(lang, word));
+                next.remove(&key(lang, word));
             }
         }
-        let _ = self.save(&self.cards);
+        self.commit(next)
     }
 
     /// When it may show again (Unix seconds), once graded.
@@ -286,6 +319,44 @@ pub fn mixed(words: Vec<(String, String)>) -> Vec<(String, String)> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn failed_grades_and_undo_never_change_the_schedule() {
+        let dir = std::env::temp_dir().join(format!("keys-review-write-{}", std::process::id()));
+        std::fs::create_dir(&dir).unwrap();
+        let block = dir.join("screen-words.tmp");
+        let mut r = Review::load(&dir);
+        let before = r.snapshot("fr", "lune");
+        r.grade("fr", "lune", Grade::Good, 1000).unwrap();
+        let saved = r.export();
+        std::fs::create_dir(&block).unwrap();
+        assert!(r.grade_with_come_back("fr", "lune", Grade::Again, 1200, 120).is_err());
+        assert!(r.restore("fr", "lune", before, 1300).is_err());
+        assert_eq!(r.export(), saved);
+        assert_eq!(Review::load(&dir).export(), saved);
+        std::fs::remove_dir(block).unwrap();
+        r.restore("fr", "lune", before, 1400).unwrap();
+        assert_eq!(Review::load(&dir).snapshot("fr", "lune"), before);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn broken_schedules_are_preserved_and_never_synced_as_empty() {
+        let dir = std::env::temp_dir().join(format!("keys-review-read-{}", std::process::id()));
+        std::fs::create_dir(&dir).unwrap();
+        let path = dir.join("screen-words.json");
+        for bad in ["{", "[]", r#"{"de\tMond":{}}"#] {
+            std::fs::write(&path, bad).unwrap();
+            let mut r = Review::load(&dir);
+            assert!(r.grade("de", "Mond", Grade::Easy, 1000).is_err());
+            assert!(r.merge_for_sync(r#"{"cards":{}}"#).is_err());
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), bad);
+        }
+        std::fs::write(&path, r#"{"de\tMond":{"due":1300,"step":2}}"#).unwrap();
+        let r = Review::load(&dir);
+        assert!(!r.due("de", "Mond", 1200));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
 
     #[test]
     fn the_screen_mixes_languages_even_when_one_has_all_the_due_cards() {
@@ -294,7 +365,7 @@ mod tests {
         let words = vec![w("zh", "过去"), w("zh", "谈话"), w("zh", "关于"), w("fr", "balayer"), w("de", "Urteil")];
         // The Chinese seen before and due again; the others never seen.
         for (_, x) in &words[..3] {
-            r.grade("zh", x, Grade::Again, 0);
+            r.grade("zh", x, Grade::Again, 0).unwrap();
         }
         let now = 10_000_000;
         let first = r.next(&words, &[], 3, now, 0);
@@ -309,14 +380,14 @@ mod tests {
     fn undo_puts_the_schedule_back() {
         let mut r = Review::default();
         let before = r.snapshot("fr", "cap");
-        r.grade("fr", "cap", Grade::Good, 1000);
+        r.grade("fr", "cap", Grade::Good, 1000).unwrap();
         assert!(!r.due("fr", "cap", 1100));
-        r.restore("fr", "cap", before, 1200);
+        r.restore("fr", "cap", before, 1200).unwrap();
         assert!(r.due("fr", "cap", 1200), "never graded again");
-        r.grade("fr", "cap", Grade::Good, 2000);
+        r.grade("fr", "cap", Grade::Good, 2000).unwrap();
         let graded = r.snapshot("fr", "cap");
-        r.grade("fr", "cap", Grade::Again, 2100);
-        r.restore("fr", "cap", graded, 2200);
+        r.grade("fr", "cap", Grade::Again, 2100).unwrap();
+        r.restore("fr", "cap", graded, 2200).unwrap();
         assert_eq!(r.due_at("fr", "cap"), Some(2000 + 600));
     }
 
@@ -330,15 +401,15 @@ mod tests {
     fn fsrs_a_new_word_learns_graduates_then_waits_longer_each_time() {
         let mut r = Review::default();
         // New, Good: one learning step (10 min).
-        r.grade("fr", "lugubre", Grade::Good, 0);
+        r.grade("fr", "lugubre", Grade::Good, 0).unwrap();
         assert_eq!(r.due_at("fr", "lugubre"), Some(600));
         // Good again: it graduates, a day or more off.
-        r.grade("fr", "lugubre", Grade::Good, 600);
+        r.grade("fr", "lugubre", Grade::Good, 600).unwrap();
         let first = r.due_at("fr", "lugubre").unwrap() - 600;
         assert!(first >= DAY, "{first}");
         // Good when due: put off longer than the time before.
         let at = 600 + first;
-        r.grade("fr", "lugubre", Grade::Good, at);
+        r.grade("fr", "lugubre", Grade::Good, at).unwrap();
         let second = r.due_at("fr", "lugubre").unwrap() - at;
         assert!(second > first, "{second} <= {first}");
     }
@@ -348,14 +419,14 @@ mod tests {
         let mut steady = Review::default();
         let mut slipped = Review::default();
         for r in [&mut steady, &mut slipped] {
-            r.grade("fr", "x", Grade::Good, 0);
-            r.grade("fr", "x", Grade::Good, 600);
+            r.grade("fr", "x", Grade::Good, 0).unwrap();
+            r.grade("fr", "x", Grade::Good, 600).unwrap();
         }
         let due = steady.due_at("fr", "x").unwrap();
-        slipped.grade("fr", "x", Grade::Again, due);
+        slipped.grade("fr", "x", Grade::Again, due).unwrap();
         assert_eq!(slipped.due_at("fr", "x"), Some(due + 120));
-        slipped.grade("fr", "x", Grade::Good, due + 120);
-        steady.grade("fr", "x", Grade::Good, due + 120);
+        slipped.grade("fr", "x", Grade::Good, due + 120).unwrap();
+        steady.grade("fr", "x", Grade::Good, due + 120).unwrap();
         let after_slip = slipped.due_at("fr", "x").unwrap();
         let after_good = steady.due_at("fr", "x").unwrap();
         assert!(after_slip < after_good, "a lapse shortens the next wait");
@@ -365,41 +436,41 @@ mod tests {
     fn a_chosen_come_back_covers_again_only_and_keeps_first_good_at_ten_minutes() {
         // New word, Good: keeps Anki/FSRS's 10 min step (600 s), not come_back.
         let mut r = Review::default();
-        r.grade_with_come_back("fr", "lugubre", Grade::Good, 1000, 180);
+        r.grade_with_come_back("fr", "lugubre", Grade::Good, 1000, 180).unwrap();
         assert_eq!(r.due_at("fr", "lugubre"), Some(1600));
         // Good again at its time: it graduates, a day or more off (FSRS).
-        r.grade_with_come_back("fr", "lugubre", Grade::Good, 1600, 180);
+        r.grade_with_come_back("fr", "lugubre", Grade::Good, 1600, 180).unwrap();
         let graduated = r.due_at("fr", "lugubre").unwrap();
         assert!(graduated >= 1600 + DAY, "{graduated}");
         // Again on a word well into FSRS: back in the chosen 3 min...
-        r.grade_with_come_back("fr", "lugubre", Grade::Again, graduated, 180);
+        r.grade_with_come_back("fr", "lugubre", Grade::Again, graduated, 180).unwrap();
         assert_eq!(r.due_at("fr", "lugubre"), Some(graduated + 180));
         // ...and its later FSRS wait is still shorter than a steady word's.
         let mut slipped = Review::default();
         let mut steady = Review::default();
         for x in [&mut slipped, &mut steady] {
-            x.grade_with_come_back("fr", "x", Grade::Good, 0, 60);
-            x.grade_with_come_back("fr", "x", Grade::Good, 600, 60);
+            x.grade_with_come_back("fr", "x", Grade::Good, 0, 60).unwrap();
+            x.grade_with_come_back("fr", "x", Grade::Good, 600, 60).unwrap();
         }
         let due = steady.due_at("fr", "x").unwrap();
-        slipped.grade_with_come_back("fr", "x", Grade::Again, due, 60);
+        slipped.grade_with_come_back("fr", "x", Grade::Again, due, 60).unwrap();
         assert_eq!(slipped.due_at("fr", "x"), Some(due + 60));
-        slipped.grade_with_come_back("fr", "x", Grade::Good, due + 60, 60);
-        steady.grade_with_come_back("fr", "x", Grade::Good, due + 60, 60);
+        slipped.grade_with_come_back("fr", "x", Grade::Good, due + 60, 60).unwrap();
+        steady.grade_with_come_back("fr", "x", Grade::Good, due + 60, 60).unwrap();
         assert!(slipped.due_at("fr", "x") < steady.due_at("fr", "x"));
         // The ends of the menu's range on Again (new words), and Easy untouched.
         let mut r = Review::default();
-        r.grade_with_come_back("fr", "a", Grade::Again, 0, 60);
-        r.grade_with_come_back("fr", "b", Grade::Again, 0, 300);
+        r.grade_with_come_back("fr", "a", Grade::Again, 0, 60).unwrap();
+        r.grade_with_come_back("fr", "b", Grade::Again, 0, 300).unwrap();
         assert_eq!((r.due_at("fr", "a"), r.due_at("fr", "b")), (Some(60), Some(300)));
-        r.grade_with_come_back("fr", "c", Grade::Easy, 0, 60);
+        r.grade_with_come_back("fr", "c", Grade::Easy, 0, 60).unwrap();
         assert!(r.due_at("fr", "c").unwrap() >= 7 * DAY);
     }
 
     #[test]
     fn fsrs_easy_on_a_new_word_skips_ahead_and_languages_take_turns() {
         let mut r = Review::default();
-        r.grade("fr", "x", Grade::Easy, 0);
+        r.grade("fr", "x", Grade::Easy, 0).unwrap();
         assert!(r.due_at("fr", "x").unwrap() >= 7 * DAY);
         let m = mixed(vec![w("a"), w("b"), ("de".into(), "c".into()), ("de".into(), "d".into())]);
         assert_eq!(m.iter().map(|x| x.1.as_str()).collect::<Vec<_>>(), ["a", "c", "b", "d"]);
@@ -408,10 +479,10 @@ mod tests {
     #[test]
     fn a_card_round_trips_through_its_json() {
         let mut r = Review::default();
-        r.grade("fr", "x", Grade::Good, 0);
-        r.grade("fr", "x", Grade::Good, 600);
+        r.grade("fr", "x", Grade::Good, 0).unwrap();
+        r.grade("fr", "x", Grade::Good, 600).unwrap();
         let mut other = Review::default();
-        other.merge(&r.export());
+        other.merge(&r.export()).unwrap();
         assert_eq!(other.cards.get("fr\tx"), r.cards.get("fr\tx"));
     }
 
@@ -419,8 +490,8 @@ mod tests {
     fn next_skips_words_up_and_not_yet_due_overdue_first() {
         let mut r = Review::default();
         let words = vec![w("a"), w("b"), w("c"), w("d")];
-        r.grade("fr", "b", Grade::Good, 0); // due at 600
-        r.grade("fr", "c", Grade::Again, 0); // due at 120
+        r.grade("fr", "b", Grade::Good, 0).unwrap(); // due at 600
+        r.grade("fr", "c", Grade::Again, 0).unwrap(); // due at 120
         assert_eq!(r.next(&words, &[w("a")], 3, 300, 0), vec![w("c"), w("d")]);
         assert_eq!(r.next(&words, &[], 2, 700, 0), vec![w("c"), w("b")]);
     }
@@ -428,16 +499,16 @@ mod tests {
     #[test]
     fn a_grade_elsewhere_puts_the_word_off_here_too() {
         let mut mac = Review::default();
-        mac.grade("fr", "lugubre", Grade::Good, 1000);
+        mac.grade("fr", "lugubre", Grade::Good, 1000).unwrap();
         let mut phone = Review::default();
         assert!(phone.due("fr", "lugubre", 1100));
-        assert_eq!(phone.merge(&format!("{{\"cards\": {}}}", mac.export())), 1);
+        assert_eq!(phone.merge(&format!("{{\"cards\": {}}}", mac.export())).unwrap(), 1);
         assert!(!phone.due("fr", "lugubre", 1100));
         // An older grade coming back down doesn't undo a newer one.
-        phone.grade("fr", "lugubre", Grade::Again, 2000);
-        assert_eq!(phone.merge(&mac.export()), 0);
+        phone.grade("fr", "lugubre", Grade::Again, 2000).unwrap();
+        assert_eq!(phone.merge(&mac.export()).unwrap(), 0);
         assert!(phone.due("fr", "lugubre", 2200));
         // The old file shape (no "at") still reads.
-        assert_eq!(phone.merge(r#"{"fr\tvieux": {"due": 5, "step": 2}}"#), 1);
+        assert_eq!(phone.merge(r#"{"fr\tvieux": {"due": 5, "step": 2}}"#).unwrap(), 1);
     }
 }

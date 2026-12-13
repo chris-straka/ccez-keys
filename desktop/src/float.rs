@@ -653,9 +653,12 @@ impl Floaters {
     /// Undo of the last answer, within [UNDO_FOR]: its schedule as it was
     /// and the word back on screen. The word (lang, word) when the answer
     /// was Known, which the caller puts back to Learning.
-    pub fn undo(&self, mtm: MainThreadMarker) -> Option<(String, String, bool)> {
+    pub fn undo(&self, mtm: MainThreadMarker) -> Option<Result<(String, String, bool), std::io::Error>> {
         let a = self.last_answer.borrow_mut().take().filter(|a| a.at.elapsed() < UNDO_FOR + Duration::from_secs(1))?;
-        self.engine.with_review(|r| r.restore(&a.lang, &a.word, a.before, Self::now()));
+        if !a.known && let Err(e) = self.engine.with_review(|r| r.restore(&a.lang, &a.word, a.before, Self::now())) {
+            *self.last_answer.borrow_mut() = Some(a);
+            return Some(Err(e));
+        }
         // Its round goes on: one fewer answered, no break.
         if a.recalled {
             self.answered.set(self.answered.get().saturating_sub(1));
@@ -680,7 +683,7 @@ impl Floaters {
             }
             self.words.borrow_mut().push(w);
         }
-        Some((a.lang, a.word, a.known))
+        Some(Ok((a.lang, a.word, a.known)))
     }
 
     /// The word `id`'s language and the word as it shows, article and all
@@ -694,13 +697,23 @@ impl Floaters {
     /// A click on word `id`: 0 Good, 1 Again, 2 Easy, 3 Known. The answer
     /// (for a toast), and the word (lang, word) when Known, which the caller
     /// marks known everywhere.
-    pub fn clicked(&self, mtm: MainThreadMarker, id: isize, kind: u8) -> Option<(String, Option<(String, String)>)> {
+    pub fn clicked(&self, mtm: MainThreadMarker, id: isize, kind: u8) -> Option<Result<(String, Option<(String, String)>), ()>> {
         let _ = mtm;
         let i = self.words.borrow().iter().position(|w| w.id == id)?;
         let (lang, word) = {
             let ws = self.words.borrow();
             (ws[i].lang.clone(), ws[i].word.clone())
         };
+        let before = self.engine.with_review(|r| r.snapshot(&lang, &word));
+        let grade = match kind {
+            1 => Some(Grade::Again),
+            2 => Some(Grade::Easy),
+            3 => None,
+            _ => Some(Grade::Good),
+        };
+        if let Some(g) = grade && !self.engine.grade_screen_word(lang.clone(), word.clone(), g) {
+            return Some(Err(()));
+        }
         self.rested.borrow_mut().push((self.words.borrow()[i].cell, Instant::now()));
         // Kept for Undo (owner, 2026-11-11: "just in case I misclicked").
         {
@@ -713,7 +726,7 @@ impl Floaters {
                 meaning: w.meaning.clone(),
                 tags: w.tags.clone(),
                 cell: w.cell,
-                before: self.engine.with_review(|r| r.snapshot(&lang, &word)),
+                before,
                 known: kind == 3,
                 recalled: kind != 1,
                 at: Instant::now(),
@@ -725,23 +738,21 @@ impl Floaters {
                 // come-back time (owner, 2026-11-11: "I expect it to fade
                 // out when I right click it"; staying, then leaving after
                 // 2.5 s, both felt off).
-                self.engine.grade_screen_word(lang.clone(), word.clone(), Grade::Again);
                 let w = self.words.borrow_mut().remove(i);
                 self.leave(w, false);
-                Some(("Again".to_string(), None))
+                Some(Ok(("Again".to_string(), None)))
             }
             3 => {
                 let w = self.words.borrow_mut().remove(i);
                 self.leave(w, false);
                 self.recalled();
-                Some(("Known".to_string(), Some((lang, word))))
+                Some(Ok(("Known".to_string(), Some((lang, word)))))
             }
             k => {
-                self.engine.grade_screen_word(lang.clone(), word.clone(), if k == 2 { Grade::Easy } else { Grade::Good });
                 let w = self.words.borrow_mut().remove(i);
                 self.leave(w, false);
                 self.recalled();
-                Some(((if k == 2 { "Easy" } else { "Good" }).to_string(), None))
+                Some(Ok(((if k == 2 { "Easy" } else { "Good" }).to_string(), None)))
             }
         }
     }
