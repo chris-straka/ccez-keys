@@ -43,13 +43,13 @@ catalog! {
     }
     Gender {
         ("masculine", "Masculine", "Masculine agreement"),
-        ("feminine", "Feminine", "Feminine agreement"),
-        ("neuter", "Neuter", "Neuter agreement"),
+        ("feminine", "Feminine", "Feminine agreement, as in die Stadt, eine kleine Stadt"),
+        ("neuter", "Neuter", "Neuter agreement, as in das Kind, ein kleines Kind"),
         ("common-gender", "Common gender", "One gender shared by masculine and feminine nouns"),
         ("animate", "Animate", "Grammatically treated as living"),
         ("inanimate", "Inanimate", "Grammatically treated as nonliving"),
         ("masculine-personal", "Masculine personal", "Polish plural agreement for groups including a male person"),
-        ("non-masculine-personal", "Non-masculine personal", "The other Polish plural agreement class"),
+        ("non-masculine-personal", "Non-masculine personal", "Polish plural agreement for groups such as women, dogs or books"),
     }
     Tense {
         ("present", "Present", "Current time or a general statement"),
@@ -58,8 +58,8 @@ catalog! {
         ("future", "Future", "Later time"),
         ("preterite", "Preterite", "Simple past, as in German ich ging"),
         ("imperfect", "Imperfect", "A past form often used for background or habit"),
-        ("perfect", "Perfect", "An earlier event related to a reference time"),
-        ("pluperfect", "Pluperfect", "An event before another past reference time"),
+        ("perfect", "Perfect", "An earlier event related to a reference time, as in Ich habe gegessen."),
+        ("pluperfect", "Pluperfect", "Before another past event, as in Ich hatte schon gegessen, als sie kam."),
         ("aorist", "Aorist", "A form that often presents an event as a whole"),
     }
     Aspect {
@@ -86,7 +86,7 @@ catalog! {
         ("ta-form", "Ta-form", "Japanese plain past, as in 食べた or 読んだ"),
     }
     Mood {
-        ("indicative", "Indicative", "Ordinary assertion"),
+        ("indicative", "Indicative", "A statement, as in Il vient."),
         ("subjunctive", "Subjunctive", "Used in certain dependent clauses, wishes or possibilities"),
         ("conditional", "Conditional", "An action contingent on a condition"),
         ("imperative", "Imperative", "A direct command or request"),
@@ -106,7 +106,7 @@ catalog! {
         ("middle", "Middle", "The subject participates in or is affected by the event"),
         ("causative", "Causative", "Causing or letting someone act"),
         ("reflexive", "Reflexive", "An action directed back at the subject"),
-        ("reciprocal", "Reciprocal", "An action directed at each other"),
+        ("reciprocal", "Reciprocal", "An action directed at each other, as in Ils se regardent."),
         ("transitive", "Transitive", "Can take a direct object"),
         ("intransitive", "Intransitive", "Used without a direct object"),
     }
@@ -207,6 +207,6 @@ catalog! {
         ("contrastive", "Contrastive", "Marks a contrast"),
         ("subordinate", "Subordinate", "A dependent clause"),
         ("sequential", "Sequential", "One event follows another"),
-        ("simultaneous", "Simultaneous", "Events overlap in time"),
+        ("simultaneous", "Simultaneous", "Two events overlap in time"),
     }
 }

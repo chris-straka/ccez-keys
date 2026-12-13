@@ -81,6 +81,8 @@ https://claude.ai/artifact/BMPuXSqMHX8s5msaQwv6NV
   Hover over either for its meaning and the remaining grammar, including
   alternatives. Hovering over the word or verb line also shows the analysis.
   A single chevron marks the preterite (ging), two a past participle (gegangen).
+  A check followed by a bar marks the perfect (ich habe gegessen).
+  A check followed by a past chevron marks the pluperfect (ich hatte gegessen).
   The 153 entries in the icon set cover 17 groups. One additional icon
   indicates a shared singular/plural form. Coverage varies by dictionary.
   Only clicking a word runs the extra grammar checks. They use the local
