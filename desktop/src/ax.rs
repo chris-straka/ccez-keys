@@ -9,6 +9,12 @@ use objc2_foundation::NSString;
 
 type Ref = *const c_void;
 
+// HIServices/AXError.h
+const AX_FAILURE: i32 = -25200;
+const AX_ILLEGAL_ARGUMENT: i32 = -25201;
+const AX_UNSUPPORTED: i32 = -25205;
+const AX_NOT_IMPLEMENTED: i32 = -25208;
+
 pub use crate::model::{Field, Place, Rect};
 
 #[repr(C)]
@@ -50,11 +56,9 @@ unsafe extern "C" {
 /// ChatGPT's Chromium build lacks the manual switch. Keep the alternative
 /// scoped to that app and this session (it caused flicker in other apps).
 fn request_accessibility(bundle: &str, mut enable: impl FnMut(&str) -> i32) -> bool {
-    const UNSUPPORTED: i32 = -25205;
-    if enable("AXManualAccessibility") == UNSUPPORTED && bundle == "com.openai.codex" {
+    if enable("AXManualAccessibility") == AX_UNSUPPORTED && bundle == "com.openai.codex" {
         // Chromium can apply the request and still return not-implemented.
-        const NOT_IMPLEMENTED: i32 = -25208;
-        return matches!(enable("AXEnhancedUserInterface"), 0 | NOT_IMPLEMENTED);
+        return matches!(enable("AXEnhancedUserInterface"), 0 | AX_NOT_IMPLEMENTED);
     }
     false
 }
@@ -608,7 +612,7 @@ pub enum Put {
     Done,
     /// The range is selected (the app wouldn't take the text): typing replaces it.
     Selected,
-    /// Neither: the field is left as it was.
+    /// The edit was cancelled or its result is uncertain. Never retry it.
     Nothing,
 }
 
@@ -744,24 +748,25 @@ impl SwapTarget {
     pub fn replace(&self, out: &str) -> bool {
         let el = self.el.0;
         if out.trim().is_empty() || out == self.text || !same_focus(el, self.pid)
-            || selection_in(el) != Some(self.selection)
             || !FocusReader::default().read_element(&self.el).is_some_and(|f| !f.secure)
-            || attr(el, "AXValue").and_then(|r| string(&r)).as_ref() != Some(&self.value)
         {
             return false;
         }
         let len = self.text.encode_utf16().count();
-        match replace_in(el, self.start, len, out, || same_focus(el, self.pid)
-            && attr(el, "AXValue").and_then(|r| string(&r)).as_ref() == Some(&self.value)) {
+        let target = (self.start, len);
+        match replace_in(el, self.selection, target, &self.value, out, || same_focus(el, self.pid)) {
             Put::Done => true,
-            Put::Selected if self.allow_typing && same_focus(el, self.pid)
-                && selection_in(el) == Some((self.start, len))
-                && attr(el, "AXValue").and_then(|r| string(&r)).as_ref() == Some(&self.value) => {
-                crate::keys::type_text(self.pid, out, || same_focus(el, self.pid))
-            }
-            // A field can advertise writing support but reject the actual edit.
+            // An editor can advertise writing support but reject the actual edit.
             Put::Selected => {
-                if same_focus(el, self.pid) && selection_in(el) == Some((self.start, len)) {
+                if !same_focus(el, self.pid) || attr(el, "AXValue").and_then(|r| string(&r)).as_ref() != Some(&self.value)
+                    || selection_in(el) != Some(target)
+                {
+                    return false;
+                }
+                if self.allow_typing {
+                    return crate::keys::type_text(self.pid, out, || same_focus(el, self.pid));
+                }
+                if self.selection != target {
                     select_in(el, self.selection.0, self.selection.1);
                 }
                 false
@@ -785,34 +790,150 @@ fn select_in(el: Ref, start: usize, len: usize) {
     unsafe { AXUIElementSetAttributeValue(el, Retained::as_ptr(&name) as Ref, value.0) };
 }
 
-fn replace_in(el: Ref, start: usize, len: usize, text: &str, valid: impl Fn() -> bool) -> Put {
-    if !valid() {
+/// AX setters are synchronous in many editors. Only wait while the editor
+/// still reports the old state. Poll on the edit worker, never the UI thread.
+fn wait_while_unchanged<T: PartialEq>(limit_ms: u64, old: T, mut read: impl FnMut() -> T) -> T {
+    use std::time::{Duration, Instant};
+    let deadline = Instant::now() + Duration::from_millis(limit_ms);
+    let mut delay = Duration::from_millis(4);
+    loop {
+        let current = read();
+        let left = deadline.saturating_duration_since(Instant::now());
+        if current != old || left.is_zero() {
+            return current;
+        }
+        std::thread::sleep(delay.min(left));
+        delay = (delay * 2).min(Duration::from_millis(32));
+    }
+}
+
+/// A third range, missing field or changed draft cancels the edit. Only
+/// the original range can mean that the editor hasn't applied selection yet.
+fn select_for_edit(
+    original: (usize, usize),
+    target: (usize, usize),
+    mut read: impl FnMut() -> Option<(usize, usize)>,
+    select: impl FnOnce(),
+) -> bool {
+    if read() != Some(original) {
+        return false;
+    }
+    if original == target {
+        return true;
+    }
+    select();
+    wait_while_unchanged(120, Some(original), read) == Some(target)
+}
+
+fn check_write(err: i32, read: impl FnMut() -> Put) -> Put {
+    // An explicitly unsupported attribute can fall back immediately.
+    // Chromium may apply a write asynchronously even with "not implemented".
+    let grace_ms = match err {
+        0 | AX_FAILURE | AX_NOT_IMPLEMENTED => 150,
+        AX_ILLEGAL_ARGUMENT | AX_UNSUPPORTED => 0,
+        // On a messaging timeout the edit may still be in flight.
+        _ => return Put::Nothing,
+    };
+    wait_while_unchanged(grace_ms, Put::Selected, read)
+}
+
+fn replace_in(
+    el: Ref,
+    original: (usize, usize),
+    target: (usize, usize),
+    before: &str,
+    text: &str,
+    focused: impl Fn() -> bool,
+) -> Put {
+    let value = || attr(el, "AXValue").and_then(|r| string(&r));
+    // AXSelectedText operates on the editor's real selection. Check focus
+    // and the full draft on each read, including just before writing.
+    let read = || {
+        if !focused() || value().as_deref() != Some(before) {
+            return None;
+        }
+        selection_in(el)
+    };
+    if !select_for_edit(original, target, read, || select_in(el, target.0, target.1)) {
         return Put::Nothing;
     }
-    select_in(el, start, len);
-    std::thread::sleep(std::time::Duration::from_millis(120));
-    if selection_in(el) != Some((start, len)) || !valid() {
-        return Put::Nothing;
-    }
-    let before = attr(el, "AXValue").and_then(|r| string(&r)).unwrap_or_default();
     let new = s(text);
     let name = s("AXSelectedText");
     let err = unsafe { AXUIElementSetAttributeValue(el, Retained::as_ptr(&name) as Ref, Retained::as_ptr(&new) as Ref) };
-    std::thread::sleep(std::time::Duration::from_millis(150));
-    let after = attr(el, "AXValue").and_then(|r| string(&r)).unwrap_or_default();
-    if err == 0 && after != before {
-        // Taken (web fields may store its spaces as no-break ones: any change counts).
-        Put::Done
-    } else if after == before && selection_in(el) == Some((start, len)) && valid() {
-        Put::Selected
-    } else {
-        Put::Nothing
-    }
+
+    check_write(err, || {
+        if !focused() {
+            return Put::Nothing;
+        }
+        match value() {
+            // Web editors may normalize spaces. Never retry after a change.
+            Some(after) if after != before && err == 0 => Put::Done,
+            Some(after) if after == before && selection_in(el) == Some(target) => Put::Selected,
+            _ => Put::Nothing,
+        }
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reuse_a_matching_selection_without_selecting_again() {
+        let range = (3, 7);
+        let mut reads = 0;
+        assert!(select_for_edit(range, range, || {
+            reads += 1;
+            Some(range)
+        }, || panic!("already selected")));
+        assert_eq!(reads, 1);
+        assert!(!select_for_edit(range, range, || None, || panic!("lost focus")));
+    }
+
+    #[test]
+    fn selection_can_arrive_late_but_is_requested_only_once() {
+        let (caret, target) = ((10, 0), (3, 7));
+        for delayed in [false, true] {
+            let mut reads = vec![Some(caret)];
+            if delayed {
+                reads.push(Some(caret));
+            }
+            reads.push(Some(target));
+            let mut samples = reads.into_iter();
+            let mut requested = false;
+            assert!(select_for_edit(caret, target, || samples.next().unwrap(), || requested = true));
+            assert!(requested && samples.next().is_none());
+        }
+    }
+
+    #[test]
+    fn a_stale_or_moved_selection_never_authorizes_a_write() {
+        let (caret, target) = ((10, 0), (3, 7));
+        assert!(!select_for_edit(caret, target, || Some(target), || panic!("selection already changed")));
+        for changed in [None, Some((5, 0)), Some((3, 6))] {
+            let mut samples = [Some(caret), changed, Some(target)].into_iter();
+            assert!(!select_for_edit(caret, target, || samples.next().unwrap(), || {}));
+            assert_eq!(samples.next(), Some(Some(target)));
+        }
+    }
+
+    #[test]
+    fn confirmed_writes_and_explicit_rejections_need_only_one_check() {
+        let mut states = [Put::Done].into_iter();
+        assert_eq!(check_write(0, || states.next().unwrap()), Put::Done);
+        let mut states = [Put::Selected].into_iter();
+        assert_eq!(check_write(AX_UNSUPPORTED, || states.next().unwrap()), Put::Selected);
+        assert_eq!(check_write(AX_UNSUPPORTED, || Put::Nothing), Put::Nothing);
+    }
+
+    #[test]
+    fn never_type_again_after_a_late_change_or_messaging_timeout() {
+        let mut states = [Put::Selected, Put::Done].into_iter();
+        assert_eq!(check_write(0, || states.next().unwrap()), Put::Done);
+        let mut states = [Put::Selected, Put::Nothing].into_iter();
+        assert_eq!(check_write(AX_NOT_IMPLEMENTED, || states.next().unwrap()), Put::Nothing);
+        assert_eq!(check_write(-25204, || Put::Selected), Put::Nothing);
+    }
 
     #[test]
     fn double_click_matches_the_whole_sentence_or_selection_at_a_utf16_offset() {

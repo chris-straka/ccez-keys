@@ -160,8 +160,11 @@ https://claude.ai/artifact/BMPuXSqMHX8s5msaQwv6NV
   300 ms. A new edit cancels that retry.
 - Double-click requests go to the reader holding the original field.
   The app checks focus, selection and text again before replacing anything.
-  If direct editing fails, it can type over a verified selection. It never
-  issues a series of Delete keys.
+  Double-click and ⌥⏎ reuse a matching selection. Otherwise the editor
+  may briefly highlight the range. Keys checks immediately and waits only
+  while the editor still reports the original selection or text. A rejected
+  write can fall back to typing over the verified range. Keys never writes
+  the whole field to replace one sentence or uses the clipboard for edits.
 - Run `cargo test --release -p ccez-keys-desktop typing_latency -- --nocapture`
   to measure the key handler with the field reader active and busy. The test
   posts no events and does not capture system-wide input latency.
