@@ -41,7 +41,7 @@ https://claude.ai/artifact/BMPuXSqMHX8s5msaQwv6NV
   wakes the idle reader. While a preview is visible or translating, a
   keystroke also triggers a check and up to three follow-ups 25 ms apart
   to catch editors that apply a change after the key press. The shortcut
-  listener sends only a wake signal. Text comes from the focused field.
+  listener can also dismiss the draft directly. Text comes from the focused field.
 - The native menu in `desktop/mac/KeyboardMenu.m` follows the active macOS
   input source. Carbon Text Input Sources supplies the enabled keyboards,
   switches them and opens Emoji & Symbols. The badge follows external
@@ -169,7 +169,12 @@ With one language selected, the app checks languages in learning order
 and shows the first translation with an unfamiliar word. A new edit
 dismisses the old translation and word card without a fade. This includes
 deleting the last character and sending a message that clears the field.
-Return keeps the preview if the editor leaves the text unchanged.
+
+⌘Delete, Return and keypad Enter (including ⌘Return) dismiss the preview
+and card on key-down. The editor still handles the key. While the editor
+reports the old draft, the preview stays hidden, even if a translation
+finishes. Editing or clicking back into the field enables previews again.
+
 Clicking outside the field dismisses both immediately, even if the editor
 keeps its insertion point. Click back into the same sentence to restore
 the last translation and language without waiting for the typing pause.

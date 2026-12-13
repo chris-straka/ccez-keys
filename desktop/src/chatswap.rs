@@ -14,9 +14,18 @@ pub const APPS: [&str; 3] = ["com.openai.chat", "com.openai.codex", "com.anthrop
 
 /// ⌥ alone held, on Return or the keypad's Enter.
 pub fn is_swap_key(keycode: i64, flags: u64) -> bool {
-    const ALT: u64 = 0x0008_0000;
-    const OTHERS: u64 = 0x0002_0000 | 0x0004_0000 | 0x0010_0000; // shift, control, command
-    matches!(keycode, 36 | 76) && flags & ALT != 0 && flags & OTHERS == 0
+    matches!(keycode, 36 | 76) && flags & MODIFIERS == OPTION
+}
+
+/// ⌘⌫, ⌘⌦, Return and keypad Enter. Some editors send with ⌘⏎.
+/// Ignore Caps Lock, Fn, the keypad flag and device-specific bits.
+fn ends_draft(keycode: i64, flags: u64) -> bool {
+    let mods = flags & MODIFIERS;
+    match keycode {
+        51 | 117 => mods == COMMAND,
+        36 | 76 => matches!(mods, 0 | COMMAND),
+        _ => false,
+    }
 }
 
 type Ref = *const c_void;
@@ -57,6 +66,7 @@ struct Tap {
 pub enum Gesture {
     Toggle,
     CloseCard,
+    EndDraft,
     Cycle(Direction),
 }
 
@@ -69,8 +79,10 @@ struct ModifierTaps {
 }
 
 const COMMAND: u64 = 0x0010_0000;
+const OPTION: u64 = 0x0008_0000;
 const CONTROL: u64 = 0x0004_0000;
 const SHIFT: u64 = 0x0002_0000;
+const MODIFIERS: u64 = COMMAND | CONTROL | SHIFT | OPTION;
 
 impl ModifierTaps {
     const PRESS_MS: u64 = 300;
@@ -79,7 +91,7 @@ impl ModifierTaps {
     /// Commit on release so a screenshot or other shortcut can cancel the
     /// tap. Command can stay down through any number of Shift taps.
     fn flags(&mut self, flags: u64, now: u64) -> Option<Gesture> {
-        const MODS: u64 = COMMAND | CONTROL | SHIFT | 0x0008_0000 | 0x0080_0000; // also Option, Fn
+        const MODS: u64 = MODIFIERS | 0x0080_0000; // also Fn
         let mods = flags & MODS;
         let old = std::mem::replace(&mut self.mods, mods);
         let short = self.down_at.take().is_some_and(|d| now.saturating_sub(d) < Self::PRESS_MS);
@@ -128,7 +140,7 @@ fn card_escape(open: &AtomicBool, consumed: &std::cell::Cell<bool>, down: bool, 
         return consumed.replace(false);
     }
     if !repeat {
-        let plain = flags & (COMMAND | CONTROL | SHIFT | 0x0008_0000) == 0;
+        let plain = flags & MODIFIERS == 0;
         consumed.set(plain && open.swap(false, Ordering::AcqRel));
     }
     consumed.get()
@@ -183,6 +195,11 @@ extern "C" fn callback(_proxy: Ref, kind: u32, event: Ref, info: *mut c_void) ->
     }
     if kind != 10 {
         return event;
+    }
+    // The editor may keep reporting the previous draft long after key-down.
+    // Notify the UI directly, even when the field reader is busy.
+    if ends_draft(key, flags) {
+        (tap.gesture)(Gesture::EndDraft);
     }
     (tap.activity)();
     // Key down only (10); the keycode field is 9.
@@ -402,14 +419,51 @@ mod tests {
         assert!(!is_screenshot_key(21, 0x0010_0000));
     }
 
-    #[test]
-    fn screenshot_controls_pass_through_without_closing_or_cycling() {
-        // Drive the actual event tap without posting anything to the desktop.
+    // Drive the actual event tap without posting anything to the desktop.
+    fn passes_through(tap: &mut Tap, kind: u32, key: u16, flags: u64) -> bool {
         unsafe extern "C" {
             fn CGEventCreateKeyboardEvent(source: Ref, key: u16, down: bool) -> *mut c_void;
             fn CGEventSetFlags(event: *mut c_void, flags: u64);
             fn CFRelease(event: Ref);
         }
+        let event = unsafe { CGEventCreateKeyboardEvent(std::ptr::null(), key, kind != 11) };
+        assert!(!event.is_null());
+        unsafe { CGEventSetFlags(event, flags) };
+        let passed = callback(std::ptr::null(), kind, event, (tap as *mut Tap).cast()) == event;
+        unsafe { CFRelease(event) };
+        passed
+    }
+
+    #[test]
+    fn draft_end_signals_once_and_both_key_events_reach_the_editor() {
+        let (tx, rx) = mpsc::channel();
+        let mut tap = Tap {
+            port: std::ptr::null(),
+            activity: Box::new(|| {}),
+            try_swap: Box::new(|| true),
+            shot: Box::new(|_| panic!("unexpected screenshot")),
+            selecting: Arc::default(),
+            gesture: Box::new(move |g| tx.send(g).unwrap()),
+            card_open: Arc::default(),
+            escape_down: Default::default(),
+            taps: Default::default(),
+            start: std::time::Instant::now(),
+        };
+        for (key, flags) in [(51, CMD), (117, CMD | 0x0080_0000), (36, 0), (76, 0x0020_0000), (36, CMD)] {
+            assert!(passes_through(&mut tap, 10, key, flags));
+            assert_eq!(rx.try_recv(), Ok(Gesture::EndDraft));
+            assert!(passes_through(&mut tap, 11, key, flags));
+            assert!(rx.try_recv().is_err());
+        }
+        for (key, flags) in [(51, 0), (117, 0), (51, OPTION), (36, SHIFT), (36, CONTROL), (36, CMD | OPTION)] {
+            assert!(passes_through(&mut tap, 10, key, flags));
+        }
+        assert!(!passes_through(&mut tap, 10, 36, OPTION));
+        assert!(rx.try_recv().is_err());
+    }
+
+    #[test]
+    fn screenshot_controls_pass_through_without_closing_or_cycling() {
         let selecting = Arc::new(AtomicBool::new(false));
         let open = Arc::new(AtomicBool::new(true));
         let (tx, rx) = mpsc::channel();
@@ -426,14 +480,7 @@ mod tests {
             taps: Default::default(),
             start: std::time::Instant::now(),
         };
-        let mut passes = |kind, key, flags| {
-            let event = unsafe { CGEventCreateKeyboardEvent(std::ptr::null(), key, kind != 11) };
-            assert!(!event.is_null());
-            unsafe { CGEventSetFlags(event, flags) };
-            let passed = callback(std::ptr::null(), kind, event, (&mut tap as *mut Tap).cast()) == event;
-            unsafe { CFRelease(event) };
-            passed
-        };
+        let mut passes = |kind, key, flags| passes_through(&mut tap, kind, key, flags);
         for (key, mods) in [(21, COMMAND), (23, COMMAND | CONTROL)] {
             assert!(passes(12, 55, mods));
             assert!(passes(12, 56, mods | SHIFT));
@@ -442,6 +489,8 @@ mod tests {
             assert!(passes(12, 55, 0));
             assert!(selecting.load(Ordering::Acquire));
             assert!(passes(10, 49, 0)); // Space picks a window
+            assert!(passes(10, 36, 0)); // Return confirms the picker
+            assert!(passes(10, 51, COMMAND));
             assert!(passes(10, 53, 0)); // Escape cancels the selection
             selecting.store(false, Ordering::Release);
             assert!(passes(11, 53, 0));

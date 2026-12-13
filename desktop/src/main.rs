@@ -182,6 +182,12 @@ mod app {
         ui_timer: Cell<Option<objc2::rc::Retained<NSTimer>>>,
     }
 
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    enum Dismissal {
+        OutsideClick,
+        EndDraft,
+    }
+
     #[derive(Default)]
     struct AxWake {
         front_pid: Option<i32>,
@@ -195,12 +201,14 @@ mod app {
         element: u64,
         edit: Option<ax::PreviewEdit>,
         replaced: Option<ax::PreviewEdit>,
-        dismissed: bool,
+        dismissed: Option<Dismissal>,
         /// Park the reader while Shot's nonactivating shield owns focus.
         shot_until: Option<Instant>,
     }
 
     impl AxWake {
+        const EDIT_RECHECKS: u8 = 3;
+
         fn set_selection(&mut self, until: Option<Instant>, selecting: &AtomicBool) {
             self.shot_until = until;
             // Discard any AX read already in progress on either transition.
@@ -215,8 +223,8 @@ mod app {
         // The key tap fires before the editor handles the key. Recheck briefly
         // if the first read still sees the old draft, including after a send.
         fn key_activity(&mut self) -> bool {
-            if self.preview_active && !self.dismissed {
-                self.rechecks = 3;
+            if self.preview_active && self.dismissed.is_none() {
+                self.rechecks = Self::EDIT_RECHECKS;
                 return true;
             }
             self.idle
@@ -232,13 +240,32 @@ mod app {
 
         fn watch_preview(&mut self, active: bool) {
             self.preview_active = active;
-            if !active {
+            if !active && self.dismissed != Some(Dismissal::EndDraft) {
                 self.rechecks = 0;
             }
         }
 
+        // Treat the draft as empty immediately. Keep the last AX sample only
+        // to recognize stale reads until the editor actually applies the key.
+        fn end_draft(&mut self) -> bool {
+            let has_text = self.field.as_ref().is_some_and(|f| !f.secure && (!f.before.is_empty() || !f.selected.is_empty()));
+            if self.dismissed.is_some() || !(has_text || self.preview_active) {
+                return false;
+            }
+            self.dismissed = Some(Dismissal::EndDraft);
+            self.dirty = true;
+            self.rechecks = Self::EDIT_RECHECKS;
+            true
+        }
+
         fn visible(&self) -> Option<crate::model::Field> {
-            if self.dismissed { None } else { self.field.clone() }
+            match self.dismissed {
+                // An empty field invalidates the translation and pending answers.
+                // Losing focus instead keeps the translation for a click back.
+                Some(Dismissal::EndDraft) => Some(crate::model::Field::default()),
+                Some(Dismissal::OutsideClick) => None,
+                None => self.field.clone(),
+            }
         }
 
         // Some editors leave the insertion point focused when the user clicks
@@ -248,21 +275,29 @@ mod app {
                 return false;
             };
             let inside = x >= r.x - 3.0 && x <= r.x + r.w + 3.0 && y >= r.y - 3.0 && y <= r.y + r.h + 3.0;
-            if inside && self.dismissed {
+            if inside && self.dismissed.is_some() {
                 // Wait for a fresh, checked sample before bringing the panel back.
                 self.field = None;
             }
-            self.dismissed = !inside;
-            self.dismissed
+            self.dismissed = (!inside).then_some(Dismissal::OutsideClick);
+            !inside
         }
 
         fn update(&mut self, field: Option<crate::model::Field>, element: u64) -> bool {
             if self.element == element && self.field == field {
                 return false;
             }
-            self.dismissed = self.dismissed && self.element == element
+            // A temporary AX failure doesn't confirm an edit. A later read
+            // can still contain the sent text, even at a different position.
+            if self.dismissed == Some(Dismissal::EndDraft) && self.element == element && field.is_none() {
+                return false;
+            }
+            let same_draft = self.element == element
                 && matches!((&self.field, &field), (Some(old), Some(new))
                     if !new.secure && old.before == new.before && old.selected == new.selected);
+            if !same_draft {
+                self.dismissed = None;
+            }
             if field.as_ref().is_none_or(|f| f.secure || (f.before.is_empty() && f.selected.is_empty())) {
                 self.rechecks = 0;
             }
@@ -342,6 +377,54 @@ mod app {
             assert_eq!(g.poll_delay(true), Duration::from_millis(150));
             g.watch_preview(false);
             assert!(!g.key_activity());
+        }
+
+        #[test]
+        fn ending_the_draft_clears_before_the_editor_responds() {
+            let mut g = AxWake::default();
+            let mut draft = sample();
+            g.update(Some(draft.clone()), 1);
+            g.watch_preview(true);
+            g.end_draft();
+            let blank = Some(Field::default());
+            assert!(g.dirty);
+            assert_eq!(g.visible(), blank);
+            g.watch_preview(false);
+            // A slow send may outlast all of the quick polls, lose focus
+            // briefly, or move the field without updating its contents.
+            for _ in 0..3 {
+                assert_eq!(g.poll_delay(true), Duration::from_millis(25));
+                assert!(!g.update(Some(draft.clone()), 1));
+            }
+            assert_eq!(g.poll_delay(true), Duration::from_millis(150));
+            g.update(None, 1);
+            draft.frame.as_mut().unwrap().y += 12.0;
+            g.update(Some(draft.clone()), 1);
+            assert_eq!(g.visible(), blank);
+            g.update(blank.clone(), 1);
+            assert_eq!(g.visible(), blank);
+            // The very same message can be typed again after the clear.
+            g.update(Some(draft.clone()), 1);
+            assert_eq!(g.visible(), Some(draft));
+        }
+
+        #[test]
+        fn ending_the_draft_allows_an_edit_a_new_field_or_a_click_back() {
+            let mut g = AxWake::default();
+            let mut draft = Field { selected: "Bonjour".into(), before: String::new(), ..sample() };
+            g.update(Some(draft.clone()), 1);
+            g.end_draft();
+            assert_eq!(g.visible(), Some(Field::default()));
+            draft.selected = "Bonsoir".into();
+            g.update(Some(draft.clone()), 1);
+            assert_eq!(g.visible(), Some(draft.clone()));
+            g.end_draft();
+            g.update(Some(draft.clone()), 2);
+            assert_eq!(g.visible(), Some(draft.clone()));
+            g.end_draft();
+            assert!(!g.mouse_down(-450.0, 775.0) && g.visible().is_none());
+            g.update(Some(draft.clone()), 2);
+            assert_eq!(g.visible(), Some(draft));
         }
 
         #[test]
@@ -823,7 +906,7 @@ mod app {
         let (lock, wake) = &*app.ax_signal;
         let mut g = lock.lock().unwrap();
         let Some(pid) = g.front_pid else { return };
-        if g.dismissed || g.dirty || g.element == 0 || app.preview_element.get() != g.element || !g.field.as_ref().is_some_and(|f| !f.secure) {
+        if g.dismissed.is_some() || g.dirty || g.element == 0 || app.preview_element.get() != g.element || !g.field.as_ref().is_some_and(|f| !f.secure) {
             return;
         }
         g.edit = Some(ax::PreviewEdit { element: g.element, pid, source: p.sentence.clone(), translation });
@@ -1612,6 +1695,12 @@ mod app {
         for gesture in app.gestures.try_iter() {
             match gesture {
                 Gesture::Toggle => toggle_translation(mtm, app),
+                Gesture::EndDraft => {
+                    let (lock, wake) = &*app.ax_signal;
+                    if lock.lock().unwrap().end_draft() {
+                        wake.notify_one();
+                    }
+                }
                 Gesture::CloseCard => {
                     // The tap disarmed Escape. A later click may already have opened another card.
                     if !app.view.card_open() {
