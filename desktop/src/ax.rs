@@ -815,7 +815,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn right_click_matches_the_whole_sentence_or_selection_at_a_utf16_offset() {
+    fn double_click_matches_the_whole_sentence_or_selection_at_a_utf16_offset() {
         let prefix = "🚂 ".repeat(750) + "Alors. ";
         let n = prefix.encode_utf16().count();
         let value = prefix + "Ça va ?  Salut.";

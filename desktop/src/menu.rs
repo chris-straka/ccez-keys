@@ -149,7 +149,7 @@ pub fn build_menu(s: &MenuState) -> Vec<Node> {
         Node::Submenu { title: "Languages shown".into(), items: shown_items },
         Node::Check { id: "readings".into(), title: "Readings over Japanese and Chinese".into(), checked: s.readings, arg: None },
         Node::Check { id: "selection".into(), title: "Preview selected text".into(), checked: s.selection, arg: None },
-        Node::Check { id: "speak".into(), title: "Say a word when clicked".into(), checked: s.speak, arg: None },
+        Node::Check { id: "speak".into(), title: "Pronounce words on left-click".into(), checked: s.speak, arg: None },
         Node::Check { id: "chat_swap".into(), title: "⌥⏎ Translate in place".into(), checked: s.chat_swap, arg: None },
         Node::Sep,
         Node::Action { id: "languages".into(), title: langs_title, arg: None },

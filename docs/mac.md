@@ -15,15 +15,17 @@ https://claude.ai/artifact/BMPuXSqMHX8s5msaQwv6NV
    Hold ⌘ and tap Shift to cycle forward. Hold ⌘ and Control and tap Shift
    to cycle backward. Both include languages where every word is familiar.
 4. Skip password fields and the apps excluded in the menu.
-5. Click a word to see its meaning without changing the clipboard. Choose
-   Copy on the card to copy the word as it appears in the translation.
+5. Left-click a translated word to open its card and hear it. Right-click
+   or Control-click for the same card in silence. Double-click to replace
+   the source sentence or selection with the full translation.
+   Choose Copy on the card to copy the word as it appears in the translation.
    The button briefly says “Copied” on success. Learning and Known only
    change its vocabulary status.
 
 - Preview the sentence up to the cursor. A new sentence or line starts
   fresh. Show the beginning first and wrap to a second line when space
   allows. Only a clipped ending gets “…” (Shift-scroll to read on).
-  Pronunciation and right-click replacement use the full translation.
+  Sentence playback and double-click replacement use the full translation.
 - Never the AI (and no preview) for password fields or anything that looks
   like a password, API key or token (long mixed letter/digit runs, sk-…,
   ghp_…). Security, privacy and performance first.
@@ -145,7 +147,9 @@ https://claude.ai/artifact/BMPuXSqMHX8s5msaQwv6NV
   against SHA256SUMS.
 - Click punctuation or space around the words to hear the translation.
   Only the card’s Copy button writes to the clipboard.
-  Right-click the line to replace the sentence and use ⌘Z to undo.
+  The first left-click waits for the Mac’s double-click interval.
+  Double-clicking the same word or gap replaces the text without opening a
+  card or speaking. A right-click between words does nothing.
 
 ## Reliability and checks
 
@@ -154,7 +158,7 @@ https://claude.ai/artifact/BMPuXSqMHX8s5msaQwv6NV
 - Each translation request has a four-second deadline. A timeout discards
   the helper. A crash or temporary error gets one retry per preview after
   300 ms. A new edit cancels that retry.
-- Right-click requests go to the reader holding the original field.
+- Double-click requests go to the reader holding the original field.
   The app checks focus, selection and text again before replacing anything.
   If direct editing fails, it can type over a verified selection. It never
   issues a series of Delete keys.
@@ -230,7 +234,8 @@ Cycling works in either mode. Each tap must take under 0.3 s. For the
 toggle, leave less than 0.45 s between taps. A shortcut key or a change
 to the held modifiers during a tap cancels it.
 
-Right-click a translated line to replace the sentence. ⌘Z undoes it.
+Double-click a translated line to replace the sentence or selection.
+The result stays in the editor. Use ⌘Z to undo.
 “⌥⏎ Translate in place” works independently of previews in compatible
 editable fields across apps. It translates the selection into the first
 learning language using Apple's local translator. With no selection, it
@@ -373,7 +378,8 @@ panel, egui on Linux and Windows. What it does and when is shared code
 
 A screen word's sound is made when it comes up (`say -o`, one at a time,
 in ~/Library/Caches/uk.ccez.keys/speech, unused ones gone after two
-weeks), so a click plays a file and is heard at once. Anything not made
-ahead (a preview word, a line) is spoken by one AVSpeechSynthesizer and
-made for next time. "Say a word when clicked" in the menu turns it off.
+weeks), so a click plays a file and is heard at once. An AVSpeechSynthesizer
+speaks preview words and lines without saving them. “Pronounce words
+on left-click” controls speech. Right-clicks on preview words always open
+the card silently.
 `--say-made lang word…` makes sounds and says where they are.

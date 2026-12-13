@@ -68,7 +68,7 @@ mod app {
     };
     use objc2_foundation::{NSDistributedNotificationCenter, NSNotification, NSNotificationName, NSString, NSTimer};
 
-    use crate::view::{Editor, View};
+    use crate::view::{Click, Editor, Press, View};
     use crate::worker::Worker;
     use crate::{ax, worker};
 
@@ -183,6 +183,7 @@ mod app {
         ask_in_flight: Arc<AtomicBool>,
         ax_signal: Arc<(Mutex<AxWake>, Condvar)>,
         preview_element: Cell<u64>,
+        click_timer: Cell<Option<objc2::rc::Retained<NSTimer>>>,
         ui_timer: Cell<Option<objc2::rc::Retained<NSTimer>>>,
     }
 
@@ -203,6 +204,8 @@ mod app {
         rechecks: u8,
         field: Option<crate::model::Field>,
         element: u64,
+        /// A single left-click is valid only while its original draft is still current.
+        pending_click: Option<isize>,
         edit: Option<ax::PreviewEdit>,
         replaced: Option<ax::PreviewEdit>,
         dismissed: Option<Dismissal>,
@@ -214,6 +217,7 @@ mod app {
         const EDIT_RECHECKS: u8 = 3;
 
         fn set_selection(&mut self, until: Option<Instant>, selecting: &AtomicBool) {
+            self.pending_click = None;
             self.shot_until = until;
             // Discard any AX read already in progress on either transition.
             self.dirty = true;
@@ -227,6 +231,7 @@ mod app {
         // The key tap fires before the editor handles the key. Recheck briefly
         // if the first read still sees the old draft, including after a send.
         fn key_activity(&mut self) -> bool {
+            self.pending_click = None;
             if self.preview_active && self.dismissed.is_none() {
                 self.rechecks = Self::EDIT_RECHECKS;
                 return true;
@@ -256,6 +261,7 @@ mod app {
             if self.dismissed.is_some() || !(has_text || self.preview_active) {
                 return false;
             }
+            self.pending_click = None;
             self.dismissed = Some(Dismissal::EndDraft);
             self.dirty = true;
             self.rechecks = Self::EDIT_RECHECKS;
@@ -300,6 +306,7 @@ mod app {
                 && matches!((&self.field, &field), (Some(old), Some(new))
                     if !new.secure && old.before == new.before && old.selected == new.selected);
             if !same_draft {
+                self.pending_click = None;
                 self.dismissed = None;
             }
             if field.as_ref().is_none_or(|f| f.secure || (f.before.is_empty() && f.selected.is_empty())) {
@@ -323,6 +330,27 @@ mod app {
     mod focus_tests {
         use super::{AxWake, Duration};
         use crate::model::{Field, Rect};
+
+        #[test]
+        fn pending_click_belongs_to_the_original_draft_and_focus() {
+            let field = || Field { before: "Ça va ?".into(), ..Default::default() };
+            let mut g = AxWake::default();
+            g.update(Some(field()), 2);
+            g.pending_click = Some(4);
+            g.update(Some(Field { frame: Some(Rect::default()), ..field() }), 2);
+            assert_eq!(g.pending_click, Some(4));
+            g.key_activity();
+            assert_eq!(g.pending_click, None);
+            g.pending_click = Some(4);
+            g.update(Some(field()), 3);
+            assert_eq!(g.pending_click, None);
+            g.pending_click = Some(4);
+            g.update(Some(Field { selected: "Ça".into(), ..field() }), 3);
+            assert_eq!(g.pending_click, None);
+            g.pending_click = Some(4);
+            g.update(None, 0);
+            assert_eq!(g.pending_click, None);
+        }
 
         #[test]
         fn typing_latency_with_active_or_busy_field_reader() {
@@ -757,6 +785,7 @@ mod app {
             f.selected.clear();
         }
         let answer = app.worker.out.lock().unwrap().take();
+        let received = answer.is_some();
         let langs = app.langs.clone();
         let shown = app.prefs.borrow().shown;
         let editor = if app.chat_front.load(Ordering::Relaxed) {
@@ -777,7 +806,13 @@ mod app {
             close_card(app);
         }
         let watch = out.show || loading || !app.preview.borrow().complete;
-        app.ax_signal.0.lock().unwrap().watch_preview(watch);
+        {
+            let mut g = app.ax_signal.0.lock().unwrap();
+            g.watch_preview(watch);
+            if !out.show || out.close_card || received {
+                g.pending_click = None;
+            }
+        }
         if let Some(ask) = out.ask {
             app.worker.ask(ask);
         } else if was_translating && out.close_card {
@@ -899,23 +934,66 @@ mod app {
         assert_eq!(value(), "quelques");
     }
 
+    fn preview_edit(p: &crate::preview::Preview, row: usize, element: u64, g: &AxWake) -> Option<ax::PreviewEdit> {
+        if !p.complete || p.sentence.is_empty() || p.line_for != p.sentence {
+            return None;
+        }
+        let pid = g.front_pid?;
+        if g.dismissed.is_some() || g.shot_until.is_some() || g.dirty || element == 0 || element != g.element || g.field.as_ref()?.secure {
+            return None;
+        }
+        // Use every token, even if the view has scrolled or clipped the line.
+        let r = p.line.get(row).filter(|r| !r.toks.iter().any(|t| t.key == PENDING))?;
+        let translation = r.toks.iter().map(|t| t.text.as_str()).collect::<String>().trim().to_string();
+        if translation.is_empty() || translation == p.sentence {
+            return None;
+        }
+        Some(ax::PreviewEdit { element, pid, source: p.sentence.clone(), translation })
+    }
+
     /// Queue a replacement on the reader that owns the exact field.
     fn swap(app: &App, row: usize) {
-        let p = app.preview.borrow();
-        let Some(r) = p.line.get(row).filter(|r| !r.toks.iter().any(|t| t.key == PENDING)) else { return };
-        if !p.complete || p.sentence.is_empty() || p.line_for != p.sentence {
-            return;
-        }
-        let translation = r.toks.iter().map(|t| t.text.as_str()).collect::<String>().trim().to_string();
         let (lock, wake) = &*app.ax_signal;
         let mut g = lock.lock().unwrap();
-        let Some(pid) = g.front_pid else { return };
-        if g.dismissed.is_some() || g.dirty || g.element == 0 || app.preview_element.get() != g.element || !g.field.as_ref().is_some_and(|f| !f.secure) {
-            return;
-        }
-        g.edit = Some(ax::PreviewEdit { element: g.element, pid, source: p.sentence.clone(), translation });
+        let Some(edit) = preview_edit(&app.preview.borrow(), row, app.preview_element.get(), &g) else { return };
+        g.edit = Some(edit);
         g.dirty = true;
         wake.notify_one();
+    }
+
+    #[test]
+    fn double_click_requires_a_current_draft_and_uses_the_full_chosen_translation() {
+        use crate::model::{Field, Row, Tok};
+        let mut p = crate::preview::Preview::new(Instant::now());
+        p.sentence = "Où est la gare ?".into();
+        p.line_for = p.sentence.clone();
+        let row = |lang: &str, words: &[&str]| Row {
+            lang: lang.into(),
+            flag: String::new(),
+            toks: words.iter().map(|text| Tok { text: (*text).into(), reading: String::new(), word: true, key: (*text).into(), status: 0 }).collect(),
+        };
+        p.line = vec![row("ja", &["駅はどこですか？"]), row("de", &["Wo", " ", "ist", " der Bahnhof", "?"])];
+        let mut g = AxWake { front_pid: Some(17), ..Default::default() };
+        g.update(Some(Field { selected: p.sentence.clone(), ..Default::default() }), 42);
+        let edit = preview_edit(&p, 1, 42, &g).unwrap();
+        assert_eq!((edit.pid, edit.element), (17, 42));
+        assert_eq!(edit.source, "Où est la gare ?");
+        assert_eq!(edit.translation, "Wo ist der Bahnhof?");
+        assert!(preview_edit(&p, 1, 41, &g).is_none());
+        assert!(preview_edit(&p, 2, 42, &g).is_none());
+        g.dirty = true;
+        assert!(preview_edit(&p, 1, 42, &g).is_none());
+        g.dirty = false;
+        g.field.as_mut().unwrap().secure = true;
+        assert!(preview_edit(&p, 1, 42, &g).is_none());
+        g.field.as_mut().unwrap().secure = false;
+        p.complete = false;
+        assert!(preview_edit(&p, 1, 42, &g).is_none());
+        p.complete = true;
+        p.line[1].toks[0].key = PENDING.into();
+        assert!(preview_edit(&p, 1, 42, &g).is_none());
+        p.sentence.push('!');
+        assert!(preview_edit(&p, 0, 42, &g).is_none());
     }
 
     fn render(app: &App, shown: &worker::Shown) -> Vec<crate::view::Row> {
@@ -1237,6 +1315,7 @@ mod app {
             ax_signal,
             selecting: Arc::default(),
             preview_element: Cell::new(0),
+            click_timer: Cell::new(None),
             ui_timer: Cell::new(None),
         }));
         APP_REF.with(|c| c.set(Some(app)));
@@ -1312,6 +1391,7 @@ mod app {
                     let n = acc.get().trunc();
                     if n != 0.0 {
                         acc.set(acc.get() - n);
+                        app.ax_signal.0.lock().unwrap().pending_click = None;
                         app.view.scroll(mtm, n as isize);
                         app.preview.borrow_mut().touch(Instant::now());
                     }
@@ -1353,105 +1433,139 @@ mod app {
             }));
         });
 
-        // A word clicked: its card; Learning / Known on the card set its status
-        // everywhere (ccez-words), and the preview redraws with it.
         crate::view::CLICK.with(|c| {
-            *c.borrow_mut() = Some(Box::new(move |tag: isize| {
-                let Some(mtm) = MainThreadMarker::new() else {
-                    return;
-                };
-                match tag {
-                    crate::view::UNDO_TAG => {
-                        if let Some(result) = app.floaters.undo(mtm) {
-                            let Ok((lang, word, known)) = result else {
-                                app.view.toast(mtm, "Couldn’t undo review. Check storage");
-                                return;
-                            };
-                            if known {
-                                // Back on the learning list everywhere.
-                                app.engine.set_word_status(lang, word.clone(), ccez_keys_core::WordStatus::Learning);
-                                let e = app.engine.clone();
-                                std::thread::spawn(move || {
-                                    let _ = e.sync_words("ccez-keys-mac".into());
-                                });
-                            }
-                            app.view.toast(mtm, &format!("Undone: {word}"));
-                        }
-                    }
-                    crate::view::DICTIONARY_TAG => {
-                        if app.view.card_open() && let Some(card) = app.card.borrow_mut().as_mut() {
-                            let (opening, text) = card.toggle_dictionary();
-                            app.view.show_dictionary(mtm, opening, text);
-                            app.preview.borrow_mut().touch(Instant::now());
-                        }
-                    }
-                    crate::view::COPY_TAG => {
-                        if app.view.card_open() && let Some(card) = app.card.borrow().as_ref() {
-                            app.view.copy_result(card.copy_word(&objc2_app_kit::NSPasteboard::generalPasteboard()));
-                        }
-                    }
-                    -2 | -3 => {
-                        let Some(OpenCard { vocab_key: key, lookup, .. }) = app.card.take() else {
-                            return;
-                        };
-                        let lang = lookup.lang;
-                        let want = if tag == -2 { ccez_keys_core::WordStatus::Learning } else { ccez_keys_core::WordStatus::Known };
-                        let now = app.engine.word_status(lang.clone(), key.clone());
-                        let next = if now == want { ccez_keys_core::WordStatus::New } else { want };
-                        app.engine.set_word_status(lang.clone(), key.clone(), next);
-                        let e = app.engine.clone();
-                        std::thread::spawn(move || {
-                            let _ = e.sync_words("ccez-keys-mac".into());
-                        });
-                        log("info", &format!("status {lang} set"));
-                        close_card(app);
-                        // Asked again: the cached translation comes back with the new status.
-                        app.preview.borrow_mut().redo();
-                    }
-                    t if t <= -1_000_000 => swap(app, (-1_000_000 - t) as usize),
-                    t if t <= -1000 => {
-                        // Punctuation and gaps only pronounce the sentence.
-                        let rows = app.preview.borrow().line.clone();
-                        if let Some(r) = rows.get((-1000 - t) as usize).filter(|r| !r.toks.iter().any(|t| t.key == PENDING)) {
-                            let text: String = r.toks.iter().map(|t| t.text.as_str()).collect::<String>().trim().to_string();
-                            crate::speak::say(&r.lang, &text);
-                            app.preview.borrow_mut().touch(Instant::now());
-                        }
-                    }
-                    t if t >= 0 => {
-                        let rows = app.preview.borrow().line.clone();
-                        let (ri, ti) = ((t / crate::view::WORDS) as usize, (t % crate::view::WORDS) as usize);
-                        let Some(row) = rows.get(ri) else { return };
-                        let lang = row.lang.clone();
-                        let Some(crate::grammar::Clicked { word, key, head, sub, dictionary, verb, noun, hints }) = crate::grammar::click(&app.engine, &lang, &row.toks, ti) else {
-                            return;
-                        };
-                        let st = match app.engine.word_status(lang.clone(), key.clone()) {
-                            ccez_keys_core::WordStatus::Learning => 1,
-                            ccez_keys_core::WordStatus::Known => 2,
-                            _ => 0,
-                        };
-                        crate::speak::say(&lang, &word);
-                        let sentence = row.toks.iter().map(|t| t.text.as_str()).collect();
-                        let target = app.keyboard_language.borrow().clone();
-                        let lookup = crate::meaning::Lookup { lang, word, noun: noun.then(|| head.clone()), sentence, target };
-                        let dictionary = crate::view::card_gloss(&sub, &dictionary).replace("; ", "\n");
-                        let meaning = app.meanings.lookup(&lookup);
-                        app.view.anchor_card(t);
-                        let form = crate::view::CardForm { sub: &sub, verb, hints: &hints, lang: &row.lang, readings: app.prefs.borrow().readings };
-                        app.view.open_card(mtm, &head, form, &meaning, st);
-                        *app.card.borrow_mut() = Some(OpenCard { vocab_key: key, lookup, meaning, dictionary, show_dictionary: false });
-                        // The card stays as long as the preview, counted from the click.
-                        app.preview.borrow_mut().touch(Instant::now());
-                    }
-                    _ => {}
-                }
-                ensure_ui_timer(app, needs_ui_timer(app));
-            }));
+            *c.borrow_mut() = Some(Box::new(move |tag, press| handle_press(app, tag, press)));
         });
 
         drain_and_tick(mtm, app);
         nsapp.run();
+    }
+
+    fn handle_press(app: &'static App, tag: isize, press: Press) {
+        if let Some(timer) = app.click_timer.take() {
+            timer.invalidate();
+        }
+        let (action, waiting) = {
+            let mut g = app.ax_signal.0.lock().unwrap();
+            let action = crate::view::resolve_click(tag, press, &mut g.pending_click);
+            (action, g.pending_click.is_some())
+        };
+        if waiting {
+            // One main-run-loop timer, never a sleep in the UI or keyboard tap.
+            let callback = RcBlock::new(move |_: NonNull<NSTimer>| {
+                app.click_timer.take();
+                let pending = app.ax_signal.0.lock().unwrap().pending_click.take();
+                if let Some(tag) = pending {
+                    handle_click(app, Click::single(tag));
+                }
+            });
+            let timer = unsafe { NSTimer::scheduledTimerWithTimeInterval_repeats_block(NSEvent::doubleClickInterval(), false, &callback) };
+            app.click_timer.set(Some(timer));
+        }
+        if let Some(action) = action {
+            handle_click(app, action);
+        }
+    }
+
+    fn handle_click(app: &'static App, click: Click) {
+        let Some(mtm) = MainThreadMarker::new() else { return };
+        if app.selecting.load(Ordering::Acquire) {
+            return;
+        }
+        if !matches!(click, Click::Control(_))
+            && (!app.view.is_shown() || !app.view.interactive() || !listening(app) || app.front_quiet.load(Ordering::Relaxed))
+        {
+            return;
+        }
+        match click {
+            Click::Control(crate::view::UNDO_TAG) => {
+                if let Some(result) = app.floaters.undo(mtm) {
+                    let Ok((lang, word, known)) = result else {
+                        app.view.toast(mtm, "Couldn’t undo review. Check storage");
+                        return;
+                    };
+                    if known {
+                        // Back on the learning list everywhere.
+                        app.engine.set_word_status(lang, word.clone(), ccez_keys_core::WordStatus::Learning);
+                        let e = app.engine.clone();
+                        std::thread::spawn(move || {
+                            let _ = e.sync_words("ccez-keys-mac".into());
+                        });
+                    }
+                    app.view.toast(mtm, &format!("Undone: {word}"));
+                }
+            }
+            Click::Control(crate::view::DICTIONARY_TAG) => {
+                if app.view.card_open() && let Some(card) = app.card.borrow_mut().as_mut() {
+                    let (opening, text) = card.toggle_dictionary();
+                    app.view.show_dictionary(mtm, opening, text);
+                    app.preview.borrow_mut().touch(Instant::now());
+                }
+            }
+            Click::Control(crate::view::COPY_TAG) => {
+                if app.view.card_open() && let Some(card) = app.card.borrow().as_ref() {
+                    app.view.copy_result(card.copy_word(&objc2_app_kit::NSPasteboard::generalPasteboard()));
+                }
+            }
+            Click::Control(tag @ (-2 | -3)) => {
+                let Some(OpenCard { vocab_key: key, lookup, .. }) = app.card.take() else {
+                    return;
+                };
+                let lang = lookup.lang;
+                let want = if tag == -2 { ccez_keys_core::WordStatus::Learning } else { ccez_keys_core::WordStatus::Known };
+                let now = app.engine.word_status(lang.clone(), key.clone());
+                let next = if now == want { ccez_keys_core::WordStatus::New } else { want };
+                app.engine.set_word_status(lang.clone(), key.clone(), next);
+                let e = app.engine.clone();
+                std::thread::spawn(move || {
+                    let _ = e.sync_words("ccez-keys-mac".into());
+                });
+                log("info", &format!("status {lang} set"));
+                close_card(app);
+                // Asked again: the cached translation comes back with the new status.
+                app.preview.borrow_mut().redo();
+            }
+            Click::Replace(row) => swap(app, row),
+            Click::Read(row) => {
+                // Punctuation and gaps only pronounce the sentence.
+                let rows = app.preview.borrow().line.clone();
+                if let Some(r) = rows.get(row).filter(|r| !r.toks.iter().any(|t| t.key == PENDING)) {
+                    let text: String = r.toks.iter().map(|t| t.text.as_str()).collect::<String>().trim().to_string();
+                    crate::speak::say(&r.lang, &text);
+                    app.preview.borrow_mut().touch(Instant::now());
+                }
+            }
+            Click::Word { tag: t, speak } => {
+                let rows = app.preview.borrow().line.clone();
+                let (ri, ti) = ((t / crate::view::WORDS) as usize, (t % crate::view::WORDS) as usize);
+                let Some(row) = rows.get(ri) else { return };
+                let lang = row.lang.clone();
+                let Some(crate::grammar::Clicked { word, key, head, sub, dictionary, verb, noun, hints }) = crate::grammar::click(&app.engine, &lang, &row.toks, ti) else {
+                    return;
+                };
+                let st = match app.engine.word_status(lang.clone(), key.clone()) {
+                    ccez_keys_core::WordStatus::Learning => 1,
+                    ccez_keys_core::WordStatus::Known => 2,
+                    _ => 0,
+                };
+                if speak {
+                    crate::speak::say(&lang, &word);
+                }
+                let sentence = row.toks.iter().map(|t| t.text.as_str()).collect();
+                let target = app.keyboard_language.borrow().clone();
+                let lookup = crate::meaning::Lookup { lang, word, noun: noun.then(|| head.clone()), sentence, target };
+                let dictionary = crate::view::card_gloss(&sub, &dictionary).replace("; ", "\n");
+                let meaning = app.meanings.lookup(&lookup);
+                app.view.anchor_card(t);
+                let form = crate::view::CardForm { sub: &sub, verb, hints: &hints, lang: &row.lang, readings: app.prefs.borrow().readings };
+                app.view.open_card(mtm, &head, form, &meaning, st);
+                *app.card.borrow_mut() = Some(OpenCard { vocab_key: key, lookup, meaning, dictionary, show_dictionary: false });
+                // The card stays as long as the preview, counted from the click.
+                app.preview.borrow_mut().touch(Instant::now());
+            }
+            Click::Control(_) => {}
+        }
+        ensure_ui_timer(app, needs_ui_timer(app));
     }
 
     use std::ffi::{CStr, c_char, c_void};
@@ -1680,6 +1794,7 @@ mod app {
 
     fn cycle_language(app: &App, direction: Direction) {
         if listening(app) && !app.front_quiet.load(Ordering::Relaxed) {
+            app.ax_signal.0.lock().unwrap().pending_click = None;
             app.preview.borrow_mut().cycle(&app.langs, direction);
             close_card(app);
         }
@@ -1732,7 +1847,11 @@ mod app {
         // including a different word, also dismisses the old card.
         let down_mask = NSEventMask::LeftMouseDown | NSEventMask::RightMouseDown | NSEventMask::OtherMouseDown;
         let local = RcBlock::new(move |event: NonNull<NSEvent>| {
-            if !app.selecting.load(Ordering::Acquire) && app.view.clicked_outside_card(unsafe { event.as_ref() }.windowNumber()) {
+            let window = unsafe { event.as_ref() }.windowNumber();
+            if !app.view.is_preview_window(window) {
+                app.ax_signal.0.lock().unwrap().pending_click = None;
+            }
+            if !app.selecting.load(Ordering::Acquire) && app.view.clicked_outside_card(window) {
                 close_card(app);
             }
             event.as_ptr()
@@ -1748,8 +1867,11 @@ mod app {
             let Some(mtm) = MainThreadMarker::new() else { return };
             let event = unsafe { event.as_ref() };
             let down = matches!(event.r#type(), NSEventType::LeftMouseDown | NSEventType::RightMouseDown | NSEventType::OtherMouseDown);
-            if down && app.view.card_open() {
-                close_card(app);
+            if down {
+                app.ax_signal.0.lock().unwrap().pending_click = None;
+                if app.view.card_open() {
+                    close_card(app);
+                }
             }
             if !app.awake.load(Ordering::Relaxed) || app.ax_paused.load(Ordering::Relaxed) || app.front_quiet.load(Ordering::Relaxed) {
                 return;

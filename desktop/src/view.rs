@@ -30,7 +30,19 @@ impl Editor {
     }
 }
 
-type PreviewClick = Box<dyn Fn(isize)>;
+/// The system counts consecutive clicks using the user's speed and distance settings.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Press {
+    Left(isize),
+    Right,
+    Activate,
+}
+
+type PreviewClick = Box<dyn Fn(isize, Press)>;
+
+fn fire(tag: isize, press: Press) {
+    CLICK.with(|c| if let Some(f) = c.borrow().as_ref() { f(tag, press) });
+}
 
 thread_local! {
     /// What a click on a word or a card button does (set by the app).
@@ -46,8 +58,17 @@ objc2::define_class!(
     impl Clicker {
         #[unsafe(method(clicked:))]
         fn clicked(&self, sender: &NSButton) {
-            let tag = sender.tag();
-            CLICK.with(|c| if let Some(f) = c.borrow().as_ref() { f(tag) });
+            use objc2_app_kit::{NSApplication, NSEventType};
+            // Keep NSButton's normal tracking (including dragging off to cancel).
+            // Keyboard and accessibility activations aren't mouse clicks.
+            let Some(window) = sender.window() else { return };
+            let event = NSApplication::sharedApplication(self.mtm()).currentEvent();
+            let press = match event.as_deref().filter(|e| matches!(e.r#type(), NSEventType::LeftMouseDown | NSEventType::LeftMouseUp)
+                && e.windowNumber() == window.windowNumber()) {
+                Some(e) => Press::Left(e.clickCount()),
+                None => Press::Activate,
+            };
+            fire(sender.tag(), press);
         }
     }
 );
@@ -87,14 +108,8 @@ impl CardAction {
 /// A word's click tag: row * WORDS + its index in the row.
 pub const WORDS: isize = 100_000;
 
-/// A row's right-click tag (-1_000_000 - row): its line replaces the sentence typed.
-pub fn swap_tag(row: usize) -> isize {
-    -1_000_000 - row as isize
-}
-
 objc2::define_class!(
-    /// The preview's buttons: a click does what its tag says; a right-click
-    /// on any of a line's buttons asks for that line in place of the sentence.
+    /// Preview and card buttons share hover and secondary click handling.
     #[unsafe(super(NSButton, objc2_app_kit::NSControl, objc2_app_kit::NSView, objc2_app_kit::NSResponder, objc2_foundation::NSObject))]
     #[thread_kind = objc2::MainThreadOnly]
     #[name = "CcezKeysButton"]
@@ -119,11 +134,20 @@ objc2::define_class!(
             objc2_app_kit::NSCursor::arrowCursor().set();
         }
 
+        // Treat Control-click as a secondary click, even if Control is
+        // released before mouse-up. Keep normal button tracking otherwise.
+        #[unsafe(method(mouseDown:))]
+        fn mouse_down(&self, event: &objc2_app_kit::NSEvent) {
+            if event.modifierFlags().contains(objc2_app_kit::NSEventModifierFlags::Control) {
+                fire(self.tag(), Press::Right);
+            } else {
+                unsafe { let _: () = objc2::msg_send![super(self), mouseDown: event]; }
+            }
+        }
+
         #[unsafe(method(rightMouseDown:))]
         fn right_mouse_down(&self, _event: &objc2_app_kit::NSEvent) {
-            let tag = self.tag();
-            let row = if tag >= 0 { tag / WORDS } else if tag <= -1000 && tag > -1_000_000 { -1000 - tag } else { return };
-            CLICK.with(|c| if let Some(f) = c.borrow().as_ref() { f(swap_tag(row as usize)) });
+            fire(self.tag(), Press::Right);
         }
     }
 );
@@ -305,6 +329,43 @@ pub struct View {
 /// A row's click tag (-1000 - row): its punctuation and blank space read it aloud.
 pub fn row_tag(row: usize) -> isize {
     -1000 - row as isize
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Click {
+    Control(isize),
+    Word { tag: isize, speak: bool },
+    Read(usize),
+    Replace(usize),
+}
+
+impl Click {
+    pub fn single(tag: isize) -> Self {
+        if tag >= 0 { Self::Word { tag, speak: true } } else { Self::Read((row_tag(0) - tag) as usize) }
+    }
+}
+
+/// Only two primary clicks on the same live target can edit the field.
+/// A native click count alone can span adjacent words or a rebuilt preview.
+pub fn resolve_click(tag: isize, press: Press, pending: &mut Option<isize>) -> Option<Click> {
+    let previous = pending.take();
+    if tag < 0 && tag > row_tag(0) {
+        return (press != Press::Right).then_some(Click::Control(tag));
+    }
+    match press {
+        Press::Right => (tag >= 0).then_some(Click::Word { tag, speak: false }),
+        Press::Activate => Some(Click::single(tag)),
+        Press::Left(2) if previous == Some(tag) => {
+            let row = if tag >= 0 { tag / WORDS } else { row_tag(0) - tag };
+            Some(Click::Replace(row as usize))
+        }
+        Press::Left(2) if previous.is_none() => None,
+        Press::Left(1 | 2) => {
+            *pending = Some(tag);
+            None
+        }
+        Press::Left(_) => None,
+    }
 }
 
 const GAP: f64 = 4.0;
@@ -1145,6 +1206,10 @@ impl View {
         self.card_open.load(std::sync::atomic::Ordering::Acquire)
     }
 
+    pub fn is_preview_window(&self, window: isize) -> bool {
+        self.panel.windowNumber() == window
+    }
+
     pub fn clicked_outside_card(&self, window: isize) -> bool {
         self.card_open() && window != self.card.windowNumber()
     }
@@ -1250,6 +1315,46 @@ mod tests {
     const H: f64 = 1080.0;
     const VIS: Rect = Rect { x: 0.0, y: 0.0, w: 1920.0, h: 1050.0 };
     const SIZE: (f64, f64) = (400.0, 150.0);
+
+    #[test]
+    fn single_click_speaks_and_secondary_click_only_opens_the_card() {
+        let mut pending = None;
+        let tag = WORDS + 7;
+        assert_eq!(resolve_click(tag, Press::Left(1), &mut pending), None);
+        assert_eq!(Click::single(pending.take().unwrap()), Click::Word { tag, speak: true });
+        assert_eq!(resolve_click(tag, Press::Right, &mut pending), Some(Click::Word { tag, speak: false }));
+        assert_eq!(resolve_click(row_tag(1), Press::Right, &mut pending), None);
+        assert_eq!(pending, None);
+        assert_eq!(resolve_click(row_tag(1), Press::Activate, &mut pending), Some(Click::Read(1)));
+    }
+
+    #[test]
+    fn double_click_replaces_the_row_without_a_late_word_or_sentence_action() {
+        for (tag, row) in [(0, 0), (WORDS + 2, 1), (row_tag(0), 0), (row_tag(2), 2)] {
+            let mut pending = None;
+            assert_eq!(resolve_click(tag, Press::Left(1), &mut pending), None);
+            assert_eq!(resolve_click(tag, Press::Left(2), &mut pending), Some(Click::Replace(row)));
+            assert_eq!(pending, None);
+            assert_eq!(resolve_click(tag, Press::Left(3), &mut pending), None);
+            assert_eq!(pending, None);
+        }
+    }
+
+    #[test]
+    fn unrelated_clicks_cannot_edit_the_draft_or_delay_card_controls() {
+        let mut pending = Some(0);
+        assert_eq!(resolve_click(1, Press::Left(2), &mut pending), None);
+        assert_eq!(pending, Some(1));
+        assert_eq!(resolve_click(2, Press::Right, &mut pending), Some(Click::Word { tag: 2, speak: false }));
+        assert_eq!(pending, None);
+        assert_eq!(resolve_click(2, Press::Left(2), &mut pending), None);
+        assert_eq!(pending, None);
+        for tag in [UNDO_TAG, COPY_TAG, DICTIONARY_TAG, -2, -3] {
+            assert_eq!(resolve_click(tag, Press::Left(1), &mut pending), Some(Click::Control(tag)));
+            assert_eq!(resolve_click(tag, Press::Right, &mut pending), None);
+            assert_eq!(pending, None);
+        }
+    }
 
     #[test]
     fn keep_the_verb_base_on_the_card_and_other_bases_in_dictionary() {

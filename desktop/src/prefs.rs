@@ -24,7 +24,7 @@ pub struct Prefs {
     pub login_set: bool,
     /// Selected text gets a preview too.
     pub selection: bool,
-    /// A word clicked (on screen or in the preview) is said aloud.
+    /// Speech for left-clicks in the preview and grades on screen words.
     pub speak: bool,
     /// Learning words on screen at once, where no window is (0: none, the
     /// default since 2026-12-04: the owner wants them off unless asked for).
