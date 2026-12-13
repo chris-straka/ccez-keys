@@ -3,7 +3,7 @@
 //! preview reads it again when it changes. Opened from the app list on Linux
 //! (GNOME has no tray) and from the tray icon on Windows.
 
-use eframe::egui;
+use eframe::egui::{self, Align2, Color32, FontId, Rect, Sense, StrokeKind, Ui, vec2};
 
 use crate::prefs::Prefs;
 
@@ -75,39 +75,104 @@ struct Settings {
     off: String,
 }
 
+const BLUE: Color32 = Color32::from_rgb(14, 111, 224);
+const LABEL: Color32 = Color32::from_gray(244);
+const DIM: Color32 = Color32::from_gray(181);
+
+fn switch(ui: &mut Ui, label: &str, value: &mut bool) -> bool {
+    let (rect, r) = ui.allocate_exact_size(vec2(ui.available_width(), 36.), Sense::click());
+    let mut changed = false;
+    if r.clicked() {
+        *value = !*value;
+        changed = true;
+    }
+    r.widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, true, *value, label));
+    let p = ui.painter();
+    p.text(rect.left_center(), Align2::LEFT_CENTER, label, FontId::proportional(14.), LABEL);
+    let track = Rect::from_center_size(rect.right_center() - vec2(18., 0.), vec2(35., 21.));
+    p.rect_filled(track, 11, if *value { BLUE } else { Color32::from_gray(92) });
+    let fraction = ui.ctx().animate_bool(r.id, *value);
+    let center = track.center() + vec2(14. * (fraction - 0.5), 0.);
+    p.circle_filled(center, 8.7, Color32::WHITE);
+    if r.hovered() || r.has_focus() {
+        p.rect_stroke(track.expand(1.), 12, (1., DIM), StrokeKind::Outside);
+    }
+    changed
+}
+
+fn languages(ui: &mut Ui, shown: &mut usize) {
+    ui.label(egui::RichText::new("Languages shown").color(DIM).size(13.));
+    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 32.), Sense::hover());
+    ui.painter().rect_filled(rect, 8, Color32::from_gray(50));
+    let w = rect.width() / 6.;
+    for (i, n) in [1usize, 2, 4, 6, 8, 0].into_iter().enumerate() {
+        let r = Rect::from_min_size(rect.min + vec2(w * i as f32, 0.), vec2(w, rect.height()));
+        let label = if n == 0 { "All".into() } else { n.to_string() };
+        let button = ui.interact(r, ui.scope_id().with(("languages", n)), Sense::click());
+        if button.clicked() {
+            *shown = n;
+        }
+        button.widget_info(|| egui::WidgetInfo::selected(egui::Role::RadioButton, true, *shown == n, label.clone()));
+        if n == *shown || button.hovered() || button.has_focus() {
+            ui.painter().rect_filled(r.shrink(2.), 6, if n == *shown { BLUE } else { Color32::from_gray(70) });
+        }
+        ui.painter().text(r.center(), Align2::CENTER_CENTER, label, FontId::proportional(14.), LABEL);
+    }
+}
+
 impl eframe::App for Settings {
-    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
-        let before = (self.prefs.paused, self.prefs.shown, self.prefs.readings, self.off.clone());
-        egui::Frame::central_panel(ui.style()).show(ui, |ui| {
-            ui.heading("ccez-keys");
-            ui.add_space(8.0);
-            ui.checkbox(&mut self.prefs.paused, "Pause");
-            ui.add_space(6.0);
-            ui.label("Languages shown");
-            ui.horizontal(|ui| {
-                for n in [1usize, 2, 4, 6, 8, 0] {
-                    ui.radio_value(&mut self.prefs.shown, n, if n == 0 { "All".to_string() } else { n.to_string() });
-                }
-            });
-            ui.add_space(6.0);
-            ui.checkbox(&mut self.prefs.readings, "Readings over Japanese and Chinese");
-            if ui.checkbox(&mut self.login, "Open at login").changed() {
-                set_login(self.login);
+    fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
+        if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+            ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
+        }
+        let mut changed = false;
+        egui::Frame::central_panel(ui.style()).inner_margin(19).fill(Color32::from_gray(31)).show(ui, |ui| {
+            ui.set_min_size(ui.available_size());
+            ui.spacing_mut().item_spacing.y = 5.;
+            let (title, _) = ui.allocate_exact_size(vec2(ui.available_width(), 30.), Sense::hover());
+            ui.painter().text(title.left_center(), Align2::LEFT_CENTER, "Keys Translate", FontId::proportional(19.), LABEL);
+            ui.separator();
+            let mut active = !self.prefs.paused;
+            if switch(ui, "Translation previews", &mut active) {
+                self.prefs.paused = !active;
+                changed = true;
             }
-            ui.add_space(6.0);
-            ui.label("Off in these apps (one a line)");
-            ui.add(egui::TextEdit::multiline(&mut self.off).desired_rows(3).desired_width(f32::INFINITY));
+            let before = self.prefs.shown;
+            languages(ui, &mut self.prefs.shown);
+            changed |= before != self.prefs.shown;
+            ui.add_space(5.);
+            changed |= switch(ui, "Japanese and Chinese readings", &mut self.prefs.readings);
+            ui.separator();
+            if switch(ui, "Open at login", &mut self.login) {
+                set_login(self.login);
+                self.login = login_on();
+            }
+            ui.add_space(5.);
+            ui.label(egui::RichText::new("Excluded apps").color(DIM).size(13.));
+            let frame = egui::Frame::new().inner_margin(10).corner_radius(9).fill(Color32::from_gray(22)).stroke((1., Color32::from_gray(60)));
+            let edit = egui::TextEdit::multiline(&mut self.off).font(egui::FontId::proportional(14.)).hint_text("One app per line").frame(frame).desired_rows(4).desired_width(f32::INFINITY);
+            let edited = egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| ui.add(edit).changed()).inner;
+            if edited {
+                self.prefs.off = self.off.lines().map(|l| l.trim().to_lowercase()).filter(|l| !l.is_empty()).collect();
+                changed = true;
+            }
         });
-        if before != (self.prefs.paused, self.prefs.shown, self.prefs.readings, self.off.clone()) {
-            self.prefs.off = self.off.lines().map(|l| l.trim().to_lowercase()).filter(|l| !l.is_empty()).collect();
+        if changed {
             self.prefs.save(&crate::paths::data());
         }
     }
 }
-
 pub fn run() {
     let prefs = Prefs::load(&crate::paths::data());
     let off = prefs.off.join("\n");
-    let options = eframe::NativeOptions { viewport: egui::ViewportBuilder::default().with_title("ccez-keys").with_inner_size([380.0, 360.0]), ..Default::default() };
-    let _ = eframe::run_native("ccez-keys settings", options, Box::new(move |_cc| Ok(Box::new(Settings { prefs, login: login_on(), off }))));
+    let options =
+        eframe::NativeOptions { viewport: egui::ViewportBuilder::default().with_title("Keys Translate").with_inner_size([406., 395.]).with_min_inner_size([336., 390.]), ..Default::default() };
+    let _ = eframe::run_native(
+        "Keys Translate",
+        options,
+        Box::new(move |cc| {
+            cc.egui_ctx.set_visuals(egui::Visuals::dark());
+            Ok(Box::new(Settings { prefs, login: login_on(), off }))
+        }),
+    );
 }
