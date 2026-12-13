@@ -260,6 +260,37 @@ pub struct CardForm<'a> {
 }
 
 impl<'a> CardForm<'a> {
+    // Hover reveals information the compact verb row leaves out. Never
+    // infer a participle from the past marker, which several forms share.
+    fn verb_label(self) -> Option<String> {
+        if !self.verb {
+            return None;
+        }
+        let (grammar, _) = self.sub.rsplit_once(" · ")?;
+        let tags = grammar.rsplit_once("   ").map_or(grammar, |(_, tags)| tags);
+        let text = match tags {
+            "⏪ plain" => return Some("Plain past (た-form)".into()),
+            "⏪ polite" => return Some("Polite past".into()),
+            "⏪ plain negative" => return Some("Plain past · Negative".into()),
+            "⏪ polite negative" => return Some("Polite past · Negative".into()),
+            _ => tags
+                .replace("⏪", "past")
+                .replace("▶", "present")
+                .replace("⏩", "future")
+                .replace("🔁", "continuous")
+                .replace(SINGULAR, "singular")
+                .replace(PLURAL, "plural")
+                .replace("participle feminine", "participle · Feminine")
+                .replace("participle masculine", "participle · Masculine")
+                .replace("present /subjunctive", "present indicative or subjunctive")
+                .replace("preterite", "· Simple past")
+                .replace("1st/3rd", "first or third person"),
+        };
+        let text = text.trim_start_matches("· ");
+        let mut chars = text.chars();
+        Some(format!("{}{}", chars.next()?.to_uppercase(), chars.as_str()))
+    }
+
     fn details(self, head: &str, has_badge: bool) -> (String, Option<&'a str>) {
         let Some((grammar, base)) = self.sub.rsplit_once(" · ") else { return (self.sub.to_owned(), None) };
         let number = Number::from_sub(self.sub);
@@ -637,6 +668,9 @@ impl CardLabels {
             l
         };
         let detail = (!detail.is_empty()).then(|| wrapped(&detail, 12.0, true, 2));
+        if let (Some(line), Some(label)) = (&detail, form.verb_label()) {
+            line.setToolTip(Some(&NSString::from_str(&label)));
+        }
         let base = base.map(|lemma| {
             let l = wrapped(&format!("Base form · {lemma}"), 12.0, true, 2);
             l.setHidden(true);
@@ -1205,6 +1239,17 @@ mod tests {
         ] {
             assert_eq!(CardForm { sub, verb: true }.details(head, true), (expected.into(), None));
         }
+    }
+
+    #[test]
+    fn hover_distinguishes_past_forms_and_excludes_readings() {
+        let label = |sub| CardForm { sub, verb: true }.verb_label().unwrap();
+        assert_eq!(label("⏪ participle · gehen"), "Past participle");
+        assert_eq!(label("1st/3rd 👤 preterite · gehen"), "First or third person singular · Simple past");
+        assert_eq!(label("たべた   ⏪ plain · 食べる"), "Plain past (た-form)");
+        assert_eq!(label("たべました   ⏪ polite · 食べる"), "Polite past");
+        assert_eq!(label("⏪ participle feminine 👨‍👨‍👧‍👦 · aller"), "Past participle · Feminine plural");
+        assert!(CardForm { sub: "たべる", verb: true }.verb_label().is_none());
     }
 
     #[test]

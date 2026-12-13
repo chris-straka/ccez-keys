@@ -76,7 +76,19 @@ https://claude.ai/artifact/BMPuXSqMHX8s5msaQwv6NV
   widens for long words and wraps at the card's maximum width. Readings
   stay below the heading. Inflected verbs show the tense marker, when
   available, and the infinitive once in both views (gegangen → ⏪ gehen).
-  A single row of four icons sits below
+  Hover over the verb line for details such as “Past participle” or
+  “Plain past (た-form)”. The same arrow can appear on different forms.
+  Only clicking a word runs the extra grammar checks. They use the local
+  dictionary and nearby tokens, with no additional model request.
+  - French checks agreement after an adjacent form of être for a small
+    set of common participles. In “elles sont allées”, the card uses aller.
+    In “les allées”, it keeps the dictionary's noun allée.
+  - Japanese checks a verb stem and the endings た, だ, ました, なかった
+    and ませんでした against the installed analyzer and dictionary. Clicking
+    any part of 食べました opens the same card. Copy and speech use the whole
+    inflected form, while vocabulary actions use 食べる.
+  - Other forms and missing dictionary evidence keep the normal lookup.
+- A single row of four icons sits below
   the meaning. 🌱 Learning and 🧠 Known set the word’s status. A short coral
   line marks the current status. 📖 opens Dictionary, which includes the
   base form for other inflected words, and ↩️ restores the meaning.

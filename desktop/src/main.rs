@@ -21,6 +21,8 @@ mod chatswap;
 mod firefox;
 #[cfg(target_os = "macos")]
 mod float;
+#[cfg(target_os = "macos")]
+mod grammar;
 #[allow(dead_code)]
 mod idle;
 #[cfg(target_os = "macos")]
@@ -1417,43 +1419,23 @@ mod app {
                     t if t >= 0 => {
                         let rows = app.preview.borrow().line.clone();
                         let (ri, ti) = ((t / crate::view::WORDS) as usize, (t % crate::view::WORDS) as usize);
-                        let Some(tok) = rows.get(ri).and_then(|r| r.toks.get(ti).map(|tk| (r.lang.clone(), tk.clone()))) else {
+                        let Some(row) = rows.get(ri) else { return };
+                        let lang = row.lang.clone();
+                        let Some(crate::grammar::Clicked { word, key, head, sub, dictionary, verb, noun }) = crate::grammar::click(&app.engine, &lang, &row.toks, ti) else {
                             return;
                         };
-                        let (lang, mut tok) = tok;
-                        // Japanese and Chinese: a kanji or hanzi clicked is its whole word.
-                        if (lang.starts_with("ja") || lang.starts_with("zh")) && tok.key != tok.text && !tok.key.is_empty() {
-                            let word = tok.key.clone();
-                            // Its reading from its own pieces (the run around the one clicked).
-                            let toks = &rows[ri].toks;
-                            let (mut a, mut b) = (ti, ti);
-                            while a > 0 && toks[a - 1].key == word {
-                                a -= 1;
-                            }
-                            while b + 1 < toks.len() && toks[b + 1].key == word {
-                                b += 1;
-                            }
-                            let sep = if lang.starts_with("zh") { " " } else { "" };
-                            let reading = toks[a..=b].iter().map(|t| if t.reading.is_empty() { t.text.clone() } else { t.reading.clone() }).collect::<Vec<_>>().join(sep);
-                            tok = crate::view::Tok { text: word, reading, ..tok };
-                        }
-                        let card = app.engine.word_card(lang.clone(), tok.text.clone(), if tok.key != tok.text { tok.key.clone() } else { String::new() });
-                        let (head, sub, meaning) = crate::cards::card_face(&app.engine, &lang, &tok, card.as_ref());
-                        let key = card.as_ref().map(|c| if c.lemma.is_empty() { tok.text.clone() } else { c.lemma.clone() }).unwrap_or_else(|| tok.key.clone());
                         let st = match app.engine.word_status(lang.clone(), key.clone()) {
                             ccez_keys_core::WordStatus::Learning => 1,
                             ccez_keys_core::WordStatus::Known => 2,
                             _ => 0,
                         };
-                        crate::speak::say(&lang, &tok.text);
-                        let sentence = rows[ri].toks.iter().map(|t| t.text.as_str()).collect();
+                        crate::speak::say(&lang, &word);
+                        let sentence = row.toks.iter().map(|t| t.text.as_str()).collect();
                         let target = app.keyboard_language.borrow().clone();
-                        let noun = card.as_ref().filter(|c| !c.article.is_empty() || c.pos == ["noun"]).map(|_| head.clone());
-                        let lookup = crate::meaning::Lookup { lang, word: tok.text, noun, sentence, target };
-                        let dictionary = crate::view::card_gloss(&sub, &meaning).replace("; ", "\n");
+                        let lookup = crate::meaning::Lookup { lang, word, noun: noun.then(|| head.clone()), sentence, target };
+                        let dictionary = crate::view::card_gloss(&sub, &dictionary).replace("; ", "\n");
                         let meaning = app.meanings.lookup(&lookup);
                         app.view.anchor_card(t);
-                        let verb = card.as_ref().and_then(|c| c.pos.first()).is_some_and(|pos| pos == "verb");
                         app.view.open_card(mtm, &head, crate::view::CardForm { sub: &sub, verb }, &meaning, st);
                         *app.card.borrow_mut() = Some(OpenCard { vocab_key: key, lookup, meaning, dictionary, show_dictionary: false });
                         // The card stays as long as the preview, counted from the click.
