@@ -124,6 +124,7 @@ object Connect {
                 }
                 conn.readTimeout = when {
                     transfer -> 45000
+                    q.optString("op") == "apple" -> if (q.optString("action") == "ready") 3500 else 22000
                     sync -> 15000
                     q.optBoolean("wait") -> 21000
                     q.optString("op") == "next" -> 8000
@@ -181,6 +182,33 @@ object Connect {
         val counts = app.engine.syncWordsVia(from, transport)
         return JSONObject().put("via", routes.joinToString("+")).put("words", counts.words.toLong())
             .put("cards", counts.cards.toLong())
+    }
+
+    // The approved player can send chat messages to the paired Mac's
+    // fixed on-device model. Keep its slots independent of the keyboard.
+    private val appleSlots = Semaphore(2)
+
+    fun apple(ctx: Context, messages: String?): Bundle {
+        val out = Bundle().apply { putString("status", "unavailable") }
+        if (!appleSlots.tryAcquire()) return out.apply { putString("status", "busy") }
+        try {
+            val mac = link(ctx) ?: return out.apply { putString("status", "unpaired") }
+            val q = JSONObject().put("op", "apple")
+            if (messages == null) q.put("action", "ready")
+            else {
+                if (messages.toByteArray().size > 32000) return out
+                q.put("action", "ask").put("messages", org.json.JSONArray(messages))
+            }
+            val reply = mac.request(ctx, q) ?: return out
+            val status = reply.optString("status")
+            if (messages != null && status == "ok") {
+                val text = reply.getString("text")
+                if (text.isBlank() || text.length > 16000) return out
+                out.putString("text", text)
+            }
+            out.putString("status", status)
+            return out
+        } finally { appleSlots.release() }
     }
 
     fun translate(ctx: Context, from: String, to: String, text: String): Bundle {

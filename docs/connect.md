@@ -87,3 +87,13 @@ a batch, relative path and modified time in milliseconds and gets a saved
 name. A retry with the same id resumes from the acknowledged offset. Tube
 polls `status` until a result length arrives, then calls `read` by offset.
 Use `cancel` on abort and after downloading a mix to free resources.
+
+## Tube and the Mac model
+
+On an unlocked phone, an approved Tube build can call `apple` on the
+keyring provider. A call with no messages checks availability. A JSON
+array in the `messages` string requests one answer from the paired
+Mac's on-device model. Tube supplies the text. The keyboard does not
+read a typing field, the clipboard or a key for this operation.
+The encrypted exchange permits no caller-selected model or destination.
+The response includes a status and, on a successful request, plain text.

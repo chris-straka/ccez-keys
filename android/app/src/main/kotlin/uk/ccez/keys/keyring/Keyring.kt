@@ -54,6 +54,17 @@ class Provider : ContentProvider() {
             } catch (_: Exception) { Bundle() }
             finally { Binder.restoreCallingIdentity(identity) }
         }
+        if (method == "apple") {
+            if (pkg != "uk.ccez.tube" || !Keyring.allowed(ctx, pkg) ||
+                ctx.getSystemService(UserManager::class.java)?.isUserUnlocked != true) {
+                return Bundle().apply { putString("status", "denied") }
+            }
+            val identity = Binder.clearCallingIdentity()
+            return try {
+                uk.ccez.keys.Connect.apple(ctx, extras?.getString("messages"))
+            } catch (_: Exception) { Bundle() }
+            finally { Binder.restoreCallingIdentity(identity) }
+        }
         if (method == "translate") {
             if (pkg !in setOf("uk.ccez.translate", "uk.ccez.tube") || !Keyring.allowed(ctx, pkg)) {
                 return Bundle().apply { putString("status", "denied") }
