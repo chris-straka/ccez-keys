@@ -21,6 +21,7 @@ import android.widget.TextView
 import java.security.MessageDigest
 import uk.ccez.keys.App
 import uk.ccez.keys.Colors
+import uk.ccez.keys.PhoneSpeech
 import uk.ccez.keys.learn.Secrets
 
 /**
@@ -39,6 +40,18 @@ class Provider : ContentProvider() {
     override fun call(method: String, arg: String?, extras: Bundle?): Bundle {
         val ctx = context ?: throw SecurityException("no context")
         val uid = Binder.getCallingUid()
+        if (method == "voice") {
+            if (extras == null) return Bundle()
+            val pkg = if (uid == Process.myUid()) ctx.packageName else {
+                val client = Keyring.caller(ctx, uid, callingPackage) ?: return Bundle()
+                if (!PhoneSpeech.trusted(client, Keyring.digest(ctx, client))) return Bundle()
+                client
+            }
+            val identity = Binder.clearCallingIdentity()
+            return try { PhoneSpeech.call(ctx, pkg, extras) }
+            catch (_: Exception) { Bundle() }
+            finally { Binder.restoreCallingIdentity(identity) }
+        }
         val pkg = Keyring.caller(ctx, uid, callingPackage) ?: throw SecurityException("unknown caller")
         if (method == "connect") {
             val op = when (pkg) {

@@ -57,7 +57,6 @@ import uk.ccez.keys.UiState
 import uk.ccez.keys.core.StripWord
 import uk.ccez.keys.core.WordStatus
 import uk.ccez.keys.learn.CardView
-import uk.ccez.keys.learn.Speaker
 import uk.ccez.keys.learn.StripView
 
 private val RTL = setOf("ar", "fa", "he", "ur")
@@ -319,7 +318,7 @@ fun BoxScope.CardOverlay(c: CardView, ui: UiState, typist: Typist) {
                     }
                 }
                 Box(
-                    Modifier.padding(start = 8.dp, bottom = 2.dp).size(32.dp).clip(RoundedCornerShape(16.dp)).combinedClickable(onClick = { Speaker.say(ctx, head, c.lang) }),
+                    Modifier.padding(start = 8.dp, bottom = 2.dp).size(32.dp).clip(RoundedCornerShape(16.dp)).combinedClickable(onClick = { typist.strip.pronounce(head, c.lang) }),
                     contentAlignment = Alignment.Center,
                 ) { Icon(Icons.sound, "Listen", tint = Colors.muted, modifier = Modifier.size(18.dp)) }
                 // Copy the word (owner, 2026-12-10: "No way to copy the words"); a tick a moment after.

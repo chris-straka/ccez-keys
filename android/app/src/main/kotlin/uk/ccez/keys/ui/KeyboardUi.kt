@@ -926,6 +926,19 @@ private fun SettingsMain(version: Int, go: (Page) -> Unit) {
     )
     Heading("Learning")
     ComeBackRow(version)
+    if (uk.ccez.keys.Connect.paired(ctx)) {
+        var mac by remember { mutableStateOf(uk.ccez.keys.PhoneSpeech.enabled(ctx)) }
+        Row(
+            Modifier.fillMaxWidth().height(44.dp).combinedClickableCompat {
+                mac = !mac
+                uk.ccez.keys.PhoneSpeech.enable(ctx, mac)
+            },
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text("Use Mac voices", color = Colors.fg, fontSize = 13.5.sp, modifier = Modifier.weight(1f))
+            Switch(mac)
+        }
+    }
     Heading("Languages")
     FlagGrid(learning(), version, go)
     Heading("Preview")

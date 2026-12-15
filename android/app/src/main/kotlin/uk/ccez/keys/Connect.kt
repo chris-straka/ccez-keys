@@ -123,6 +123,7 @@ object Connect {
                     else -> 350
                 }
                 conn.readTimeout = when {
+                    q.optString("op") == "voice" -> 6000
                     transfer -> 45000
                     q.optString("op") == "apple" -> if (q.optString("action") == "ready") 3500 else 22000
                     sync -> 15000
@@ -144,6 +145,7 @@ object Connect {
                 require(conn.responseCode == 200)
                 val limit = when (q.getString("op")) {
                     "next" -> 17*1024*1024
+                    "voice" -> 3*1024*1024
                     "song" -> 2*1024*1024
                     "sync" -> 8*1024*1024
                     else -> 128*1024
@@ -186,6 +188,9 @@ object Connect {
 
     // The approved player can send chat messages to the paired Mac's
     // fixed on-device model. Keep its slots independent of the keyboard.
+    internal fun voice(ctx: Context, request: JSONObject): JSONObject? =
+        link(ctx)?.request(ctx, request)
+
     private val appleSlots = Semaphore(2)
 
     fun apple(ctx: Context, messages: String?): Bundle {

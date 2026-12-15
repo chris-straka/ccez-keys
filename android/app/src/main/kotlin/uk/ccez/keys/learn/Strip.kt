@@ -154,6 +154,8 @@ class Strip(private val ui: UiState) {
     })
 
     fun leaveField() {
+        Speaker.stop()
+        ai = false
         field++
         source = ""
         job?.cancel()
@@ -194,7 +196,7 @@ class Strip(private val ui: UiState) {
     }
 
     /** `ai`: the AI may reword it (never in a field that asks for no learning). */
-    private var ai = true
+    private var ai = false
     /** The last word is done (a space after it, or a word as it stands): the AI may be asked. */
     private var settled = true
     /** No space after the last word yet: the AI waits longer. */
@@ -512,11 +514,15 @@ class Strip(private val ui: UiState) {
         }
     }
 
+    fun pronounce(word: String, lang: String) {
+        Speaker.say(app, word, lang, allowMac = ai && !ui.password && !uk.ccez.keys.core.looksSecret(source))
+    }
+
     fun open(lang: String, w: StripWord) {
         // The same word again: its card closes.
         ui.card?.let { c -> if (c.lang == lang && c.word == w.text) { ui.card = null; return } }
         // Heard as it opens.
-        Speaker.say(app, w.text, lang)
+        pronounce(w.text, lang)
         val said = source
         app.scope.launch {
             val card = engine.wordCard(lang, w.text, w.lemma)?.let { c -> c.copy(meanings = inContext(c.meanings, said)) }

@@ -232,6 +232,7 @@ object Dictionaries {
  * quality, offline first), slightly slow, as ccez-tube does.
  */
 object Speaker {
+    private val mac by lazy { uk.ccez.voice.MacVoice(uk.ccez.keys.App.instance) }
     private var tts: TextToSpeech? = null
     @Volatile private var ready = false
     private var pending: Pair<String, String>? = null
@@ -251,7 +252,24 @@ object Speaker {
         waiting = null
     }.also { tts = it }
 
-    fun say(ctx: Context, text: String, lang: String) {
+    fun say(ctx: Context, text: String, lang: String, allowMac: Boolean = true) {
+        pending = null
+        if (ready) tts?.stop()
+        if (allowMac && !uk.ccez.keys.core.looksSecret(text)) {
+            mac.say(text, lang, 0.9f) { local(ctx, text, lang) }
+        } else {
+            mac.stop()
+            local(ctx, text, lang)
+        }
+    }
+
+    fun stop() {
+        mac.stop()
+        pending = null
+        if (ready) tts?.stop()
+    }
+
+    private fun local(ctx: Context, text: String, lang: String) {
         engine(ctx)
         if (!ready) { pending = text to lang; return }
         speak(text, lang)
@@ -263,6 +281,7 @@ object Speaker {
      * speaks without the first-time pause.
      */
     fun warm(ctx: Context, lang: String, sample: String) {
+        uk.ccez.voice.MacVoice.warm(ctx, lang)
         if (lang in warmed) return
         engine(ctx)
         if (!ready) { waiting = lang to sample; return }

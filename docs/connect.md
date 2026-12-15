@@ -97,3 +97,21 @@ Mac's on-device model. Tube supplies the text. The keyboard does not
 read a typing field, the clipboard or a key for this operation.
 The encrypted exchange permits no caller-selected model or destination.
 The response includes a status and, on a successful request, plain text.
+
+## Use Mac voices
+
+Keyboard settings → Learning shows **Use Mac voices** only on a paired
+phone. It starts on. Turning it off bypasses both synthesis and cached audio.
+Audio plays in the requesting app. Live speech uses the best available
+Mac voice for the requested language. If the Mac takes too long or lacks a
+voice, the app speaks locally. Late replies cannot start a second playback.
+
+The voice method authenticates a fixed set of package and signing certificate
+pairs separately from key access. Clients check the keyboard certificate
+before sending any text. Only text to pronounce, language and speed go to
+Connect. Warming sends no text. Passwords, no-learning fields and secret-like
+text are excluded from keyboard requests. Short pronunciations from Tube,
+Translate, Launcher and Calc share a 24 MiB private cache, separated by app,
+pairing, language and speed. Keys and LLM audio is never kept for replay.
+The common client lives in uk/ccez/voice/MacVoice.kt. Copy it unchanged to
+each Android project's source root when updating the protocol.
