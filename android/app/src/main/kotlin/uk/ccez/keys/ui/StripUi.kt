@@ -32,6 +32,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.runtime.mutableStateOf
@@ -49,10 +50,17 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntRect
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.window.Popup
+import androidx.compose.ui.window.PopupPositionProvider
+import androidx.compose.ui.window.PopupProperties
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import uk.ccez.keys.Colors
@@ -62,7 +70,7 @@ import uk.ccez.keys.core.StripWord
 import uk.ccez.keys.core.WordStatus
 import uk.ccez.keys.learn.CardView
 import uk.ccez.keys.learn.StripView
-import uk.ccez.keys.learn.hasReadings
+import uk.ccez.keys.learn.reading
 
 private val RTL = setOf("ar", "fa", "he", "ur")
 private val STRIP_BG = Color(0xFF181818)
@@ -77,6 +85,8 @@ private val STRIP_BG = Color(0xFF181818)
 fun StripRow(latest: StripView, typist: Typist) {
     val current by rememberUpdatedState(latest)
     var held by remember { mutableStateOf<StripView?>(null) }
+    var thumbX by remember { mutableIntStateOf(0) }
+    var bubble by remember { mutableStateOf<Reading?>(null) }
     val s = held ?: latest
     Row(
         Modifier.fillMaxSize().background(STRIP_BG)
@@ -84,13 +94,14 @@ fun StripRow(latest: StripView, typist: Typist) {
                 // Observe without consuming. Keep the hit targets steady through a
                 // download or refinement, including until the child's tap runs.
                 awaitEachGesture {
-                    awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                    thumbX = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial).position.x.toInt()
                     held = current
                     try {
                         do {
                             val event = awaitPointerEvent(PointerEventPass.Final)
                         } while (event.changes.any { it.pressed })
                     } finally {
+                        bubble = null
                         held = null
                     }
                 }
@@ -133,7 +144,17 @@ fun StripRow(latest: StripView, typist: Typist) {
             },
             modifier = Modifier.weight(1f),
             label = "strip",
-        ) { v -> Row(verticalAlignment = Alignment.CenterVertically) { StripLine(v, typist) } }
+        ) { v ->
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                StripLine(v, typist) { lang, word ->
+                    typist.strip.pronounce(word.text, lang)
+                    if (held != null && (lang == "ja" || lang == "zh")) {
+                        val reading = word.reading(lang)
+                        if (reading.isNotBlank()) bubble = Reading(word.text, reading)
+                    }
+                }
+            }
+        }
         // The AI at work (a slow violet blink) or its wording in place (✦), in a
         // slot always there: appearing, they pushed the words (owner, 2026-11-08).
         Box(Modifier.size(30.dp).clip(RoundedCornerShape(15.dp)).let { m ->
@@ -149,6 +170,42 @@ fun StripRow(latest: StripView, typist: Typist) {
             }
         }
         // No speaker here: the cards have one (owner, 2026-11-08).
+    }
+    bubble?.let { ReadingBubble(it, thumbX) }
+}
+
+private data class Reading(val word: String, val pronunciation: String)
+
+/** Anchor to the initial touch, including on a scrolled row. The IME starts
+ * at the strip, so the bubble must be allowed above the window's top edge. */
+internal class AboveThumb(private val thumbX: Int, private val margin: Int) : PopupPositionProvider {
+    override fun calculatePosition(
+        anchorBounds: IntRect,
+        windowSize: IntSize,
+        layoutDirection: LayoutDirection,
+        popupContentSize: IntSize,
+    ): IntOffset {
+        val left = anchorBounds.left + thumbX - popupContentSize.width / 2
+        val rightLimit = anchorBounds.right - popupContentSize.width - margin
+        val x = left.coerceIn(anchorBounds.left + margin, maxOf(anchorBounds.left + margin, rightLimit))
+        return IntOffset(x, anchorBounds.top - popupContentSize.height - 2 * margin)
+    }
+}
+
+@Composable
+private fun ReadingBubble(reading: Reading, thumbX: Int) {
+    val margin = with(LocalDensity.current) { 8.dp.roundToPx() }
+    Popup(
+        popupPositionProvider = remember(thumbX, margin) { AboveThumb(thumbX, margin) },
+        properties = PopupProperties(focusable = false, clippingEnabled = false, dismissOnClickOutside = false),
+    ) {
+        Column(
+            Modifier.clip(RoundedCornerShape(14.dp)).background(Colors.popup).padding(horizontal = 15.dp, vertical = 7.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Text(reading.pronunciation, fontSize = 15.sp, lineHeight = 20.sp, color = Color(0xFFFFD3CD))
+            Text(reading.word, fontSize = 21.sp, lineHeight = 27.sp, color = Colors.fg, fontWeight = FontWeight.Medium)
+        }
     }
 }
 
@@ -195,12 +252,10 @@ private fun FitRow(modifier: Modifier, text: String, content: @Composable () -> 
 /** The flag and the words: what slides when the language changes. */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun androidx.compose.foundation.layout.RowScope.StripLine(s: StripView, typist: Typist) {
+private fun androidx.compose.foundation.layout.RowScope.StripLine(
+    s: StripView, typist: Typist, onHold: (String, StripWord) -> Unit,
+) {
     val more = if (s.lang in RTL) emptyList() else s.more
-    // Room over the words for furigana or pinyin, only when a word has some;
-    // flags and bars move down the same, so all sit level.
-    val readings = s.words.hasReadings() || more.any { it.words.hasReadings() }
-    val level = Modifier.padding(top = if (readings) 12.dp else 0.dp)
     // Every language the same: a small dim flag, then its words (owner, 2026-11-08).
     // Hold the first flag: this translation in place of what was typed. No tap
     // (swipes change language).
@@ -216,7 +271,7 @@ private fun androidx.compose.foundation.layout.RowScope.StripLine(s: StripView, 
     }
     val leadFlag: @Composable () -> Unit = {
         Box(
-            level.clip(RoundedCornerShape(4.dp)).combinedClickable(onClick = {}, onLongClick = { typist.replaceSentence(s.text, of = s.source) }),
+            Modifier.clip(RoundedCornerShape(4.dp)).combinedClickable(onClick = {}, onLongClick = { typist.replaceSentence(s.text, of = s.source) }),
             contentAlignment = Alignment.Center,
         ) { MutedFlag(s.flag, 12, lit.value) }
         Spacer(Modifier.width(5.dp))
@@ -225,15 +280,15 @@ private fun androidx.compose.foundation.layout.RowScope.StripLine(s: StripView, 
         FitRow(Modifier.weight(1f), s.text) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 leadFlag()
-                s.words.forEach { w -> Word(w, s.lang, typist, readings) }
+                s.words.forEach { w -> Word(w, s.lang, typist, onHold) }
             }
             more.forEach { seg ->
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Spacer(Modifier.width(12.dp))
-                    Box(level) { MutedFlag(seg.flag, 12) }
+                    MutedFlag(seg.flag, 12)
                     Spacer(Modifier.width(5.dp))
                     CompositionLocalProvider(LocalLayoutDirection provides if (seg.lang in RTL) LayoutDirection.Rtl else LayoutDirection.Ltr) {
-                        Row { seg.words.forEach { w -> Word(w, seg.lang, typist, readings) } }
+                        Row { seg.words.forEach { w -> Word(w, seg.lang, typist, onHold) } }
                     }
                 }
             }
@@ -246,14 +301,14 @@ private fun androidx.compose.foundation.layout.RowScope.StripLine(s: StripView, 
     androidx.compose.runtime.LaunchedEffect(s.text) { scroll.scrollTo(scroll.maxValue) }
     CompositionLocalProvider(LocalLayoutDirection provides if (s.lang in RTL) LayoutDirection.Rtl else LayoutDirection.Ltr) {
         Row(Modifier.weight(1f).horizontalScroll(scroll), verticalAlignment = Alignment.CenterVertically) {
-            s.words.forEach { w -> Word(w, s.lang, typist, readings) }
+            s.words.forEach { w -> Word(w, s.lang, typist, onHold) }
         }
     }
 }
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun Word(w: StripWord, lang: String, typist: Typist, readings: Boolean) {
+private fun Word(w: StripWord, lang: String, typist: Typist, onHold: (String, StripWord) -> Unit) {
     if (!w.word && w.text.isBlank()) {
         Spacer(Modifier.width(4.dp))
         return
@@ -263,38 +318,20 @@ private fun Word(w: StripWord, lang: String, typist: Typist, readings: Boolean) 
         w.status == WordStatus.KNOWN -> Colors.dim
         else -> Colors.fg
     }
-    val underline = w.word && w.status == WordStatus.LEARNING
     val accent = Colors.accent
-    Row(
-        Modifier.let { m ->
-            if (!w.word) m else m.clip(RoundedCornerShape(4.dp)).combinedClickable(
-                onClick = { typist.copyWord(w.text); typist.strip.open(lang, w) },
-                onLongClick = { typist.strip.pronounce(w.text, lang) },
-            )
+    val clickable = if (!w.word) Modifier else Modifier.clip(RoundedCornerShape(4.dp)).combinedClickable(
+        onClick = { typist.copyWord(w.text); typist.strip.open(lang, w) },
+        onLongClick = { onHold(lang, w) },
+    )
+    Text(
+        w.text,
+        fontSize = 15.5.sp,
+        color = color,
+        modifier = if (!w.word || w.status != WordStatus.LEARNING) clickable else clickable.drawBehind {
+            val y = size.height - 1.dp.toPx()
+            drawLine(accent, Offset(0f, y), Offset(size.width, y), strokeWidth = 1.5.dp.toPx())
         },
-    ) {
-        w.ruby.forEach { r ->
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                // The same room over every word, so lines stay level.
-                if (readings) {
-                    if (r.rt.isEmpty()) Spacer(Modifier.height(12.dp))
-                    else Text(
-                        r.rt, fontSize = 10.sp, lineHeight = 11.sp, color = Colors.muted, maxLines = 1,
-                        modifier = Modifier.height(12.dp).padding(horizontal = if (lang == "zh") 1.dp else 0.dp),
-                    )
-                }
-                Text(
-                    r.text,
-                    fontSize = 15.5.sp,
-                    color = color,
-                    modifier = if (!underline) Modifier else Modifier.drawBehind {
-                        val y = size.height - 1.dp.toPx()
-                        drawLine(accent, Offset(0f, y), Offset(size.width, y), strokeWidth = 1.5.dp.toPx())
-                    },
-                )
-            }
-        }
-    }
+    )
 }
 
 /**

@@ -49,7 +49,10 @@ code { font: 13px var(--f-mono); background: var(--panel); border: 1px solid var
 /* learning strip */
 .strip { background: var(--k-strip); border-bottom: 1px solid #222; display: flex; align-items: center; gap: 8px; padding: 6px 8px 6px 6px; min-height: 50px; }
 .strip.multi { min-height: 44px; box-sizing: border-box; padding: 4px 10px; gap: 12px; overflow: hidden; }
-.multi .segment { display: flex; align-items: flex-end; font-size: 15.5px; line-height: 20px; white-space: nowrap; }
+.multi .segment { display: flex; align-items: center; font-size: 15.5px; line-height: 20px; white-space: nowrap; }
+.multi .held { background: #333336; border-radius: 4px; }
+.reading { position: absolute; bottom: calc(100% + 13px); transform: translateX(-50%); text-align: center; padding: 7px 15px; color: #ededed; background: #3a3a3e; border-radius: 13px; box-shadow: 0 4px 10px #0004; font-size: 21px; line-height: 26px; white-space: nowrap; }
+.reading small { display: block; font-size: 14px; line-height: 19px; color: #ffd3cd; }
 .multi .flag { font-size: 12px; opacity: .62; margin-right: 5px; filter: saturate(.35); }
 .flags { display: flex; flex-direction: column; align-items: center; gap: 1px; flex: none; width: 32px; }
 .flags .on { font-size: 18px; line-height: 1; }
@@ -57,6 +60,7 @@ code { font: 13px var(--f-mono); background: var(--panel); border: 1px solid var
 .sent { flex: 1; min-width: 0; display: flex; flex-wrap: wrap; align-items: flex-end; column-gap: 2px; font-size: 15.5px; }
 .sent[dir="rtl"] { font-size: 17px; }
 .w { display: inline-flex; flex-direction: column; align-items: center; }
+.strip .w i { display: none; }
 .w i { font-style: normal; font-size: 9.5px; color: var(--k-mut); line-height: 12px; height: 12px; white-space: nowrap; }
 .g { display: inline-flex; align-items: flex-end; }
 .g.ln .w > span { text-decoration: underline; text-decoration-color: var(--k-acc); text-underline-offset: 4px; text-decoration-thickness: 1.5px; }
@@ -264,14 +268,56 @@ svg.i { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-widt
         <div class="kb">
           <div class="strip multi">
             <span class="segment"><span class="flag">🇪🇸</span>Fresco</span>
-            <span class="segment" lang="ja"><span class="flag">🇯🇵</span><span class="w"><i>すず</i><span>涼</span></span>しい</span>
-            <span class="segment" lang="zh"><span class="flag">🇨🇳</span><span class="w"><i>liáng</i><span>凉</span></span><span class="w"><i>kuai</i><span>快</span></span></span>
+            <span class="segment" lang="ja"><span class="flag">🇯🇵</span>涼しい</span>
+            <span class="segment" lang="zh"><span class="flag">🇨🇳</span>凉快</span>
           </div>
           <div class="sugg"><div>Fraîche</div><div class="mid">Frais</div><div>Fraise</div></div>
           <div class="keys" data-space="Français"></div>
         </div>
       </div>
-      <figcaption><b>Several languages</b>Furigana and pinyin sit above the words, even when another language comes first. Hold a word to hear it. Tap to open its card. The preview stays still under your finger.</figcaption>
+      <figcaption><b>At rest</b>One centered row, including when Japanese or Chinese is offscreen.</figcaption>
+    </figure>
+
+    <figure>
+      <div class="ph">
+        <div class="app">
+          <div class="appbar"><span class="av">M</span>Marie · Messages</div>
+          <div class="bub">Quel temps fait-il ?</div>
+          <div class="field"><span class="t">Frais<span class="caret"></span></span><span class="send"></span></div>
+        </div>
+        <div class="kb">
+          <div class="reading" style="left:71%" lang="zh"><small>liáng kuai</small>凉快</div>
+          <div class="strip multi">
+            <span class="segment"><span class="flag">🇪🇸</span>Fresco</span>
+            <span class="segment" lang="ja"><span class="flag">🇯🇵</span>涼しい</span>
+            <span class="segment held" lang="zh"><span class="flag">🇨🇳</span>凉快</span>
+          </div>
+          <div class="sugg"><div>Fraîche</div><div class="mid">Frais</div><div>Fraise</div></div>
+          <div class="keys" data-space="Français"></div>
+        </div>
+      </div>
+      <figcaption><b>Hold for pinyin</b>The reading appears above your thumb while the word plays.</figcaption>
+    </figure>
+
+    <figure>
+      <div class="ph">
+        <div class="app">
+          <div class="appbar"><span class="av">M</span>Marie · Messages</div>
+          <div class="bub">Quel temps fait-il ?</div>
+          <div class="field"><span class="t">Frais<span class="caret"></span></span><span class="send"></span></div>
+        </div>
+        <div class="kb">
+          <div class="reading" style="left:46%" lang="ja"><small>すずしい</small>涼しい</div>
+          <div class="strip multi">
+            <span class="segment"><span class="flag">🇪🇸</span>Fresco</span>
+            <span class="segment held" lang="ja"><span class="flag">🇯🇵</span>涼しい</span>
+            <span class="segment" lang="zh"><span class="flag">🇨🇳</span>凉快</span>
+          </div>
+          <div class="sugg"><div>Fraîche</div><div class="mid">Frais</div><div>Fraise</div></div>
+          <div class="keys" data-space="Français"></div>
+        </div>
+      </div>
+      <figcaption><b>Hold for Japanese</b>Lift your finger to close the reading. Tap for the dictionary card.</figcaption>
     </figure>
 
     <!-- A: typing English, Japanese preview -->
@@ -305,7 +351,7 @@ svg.i { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-widt
           <div class="keys" data-space="English"></div>
         </div>
       </div>
-      <figcaption><b>Typing English</b>Your sentence in Japanese as you type, furigana over it. Grey words you know, underlined ones you're learning, white ones are new. Under "dinner": Arabic and Japanese only, because you already know <i>dîner</i>.</figcaption>
+      <figcaption><b>Typing English</b>Hold a Japanese word for its reading. Grey words you know, underlined ones you're learning, white ones are new. Under "dinner": Arabic and Japanese only, because you already know <i>dîner</i>.</figcaption>
     </figure>
 
     <!-- B: tap a word -->
@@ -723,7 +769,7 @@ svg.i { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-widt
       <ul class="k">
         <li>Swipe the space bar: the next language you type in. Hold it: the list.</li>
         <li>Two words in another language you type: it switches on its own (dot on the space bar).</li>
-        <li>Tap a word to hear it and open its card. Copy words controls copying on tap. Hold to hear just the word. The card closes when its word leaves the strip.</li>
+        <li>Tap a word to hear it and open its card. Copy words controls copying on tap. Hold for speech and a Japanese or Chinese reading above your thumb. The card closes when its word leaves the strip.</li>
         <li>The word to review: tap for its card, hold to copy it.</li>
         <li>Swipe up or down to move through available translations. Missing or identical translations are skipped. The current preview stays until a replacement is ready. Drag sideways to scroll.</li>
         <li>Hold ✦ to switch between casual and polite wording. Each app remembers its own choice.</li>

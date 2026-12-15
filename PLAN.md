@@ -4,12 +4,14 @@
   Only a usable translation replaces the line and pins its language. If they
   all fail or repeat the input, the current line stays. Leaving the field or
   clearing the input still clears the preview.
-- Hold a word for speech alone. Tap for speech and its card, with the existing
-  copy preference. A sideways drag reaches the other translations. Incoming
-  results wait for the finger to lift.
+- Hold a word to hear it. During a hold, Japanese and Chinese show the
+  word and reading just above the thumb. The preview stays centered in
+  its 44 dp row, even when languages with readings are offscreen.
+- Tap for speech and the dictionary card, with the existing copy preference.
+  A sideways drag reaches the other translations. Incoming results wait
+  for the finger to lift.
 - Japanese and Chinese fetch their dictionaries even as secondary languages.
-  Furigana and pinyin share the existing 44 dp row. A katakana word such as
-  クール also gets a hiragana reading, くーる.
+  A katakana word such as クール also gets a hiragana reading, くーる.
 
 # Owner note, 2026-12-11: "I typed better on my SwiftKey keyboard"
 

@@ -48,7 +48,11 @@ internal fun withKanaReading(w: StripWord): StripWord {
     return w.copy(ruby = listOf(Ruby(w.text, hira)))
 }
 
-internal fun List<StripWord>.hasReadings() = any { word -> word.ruby.any { it.rt.isNotEmpty() } }
+/** Keep Japanese endings with their stem, and separate the pinyin syllables. */
+internal fun StripWord.reading(lang: String): String {
+    if (ruby.none { it.rt.isNotBlank() }) return ""
+    return ruby.joinToString(if (lang == "zh") " " else "") { it.rt.ifEmpty { it.text } }
+}
 
 /** A tapped word's card. */
 data class CardView(
@@ -574,7 +578,7 @@ class Strip(private val ui: UiState) {
             val card = engine.wordCard(lang, w.text, w.lemma)?.let { c -> c.copy(meanings = inContext(c.meanings, said)) }
             val meaning = if (card?.meanings.isNullOrEmpty()) Translator.translate(w.lemma.ifEmpty { w.text }, lang, defaultLang()) else null
             // The reading as a single line for the card.
-            val reading = w.ruby.joinToString("") { it.rt.ifEmpty { it.text } }.takeIf { r -> w.ruby.any { it.rt.isNotEmpty() } }.orEmpty()
+            val reading = w.reading(lang)
             // In this sentence: the AI's gloss (kept on disk), else asked now.
             val context = ui.strip?.takeIf { it.lang == lang }?.text ?: ui.strip?.more?.firstOrNull { it.lang == lang }?.text.orEmpty()
             val key = "gloss|$lang|${w.text}|$context"

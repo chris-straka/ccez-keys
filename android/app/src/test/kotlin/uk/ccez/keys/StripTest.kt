@@ -1,17 +1,22 @@
 package uk.ccez.keys
 
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntRect
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.LayoutDirection
 import org.junit.Assert.assertEquals
 import org.junit.Test
 import uk.ccez.keys.core.Ruby
 import uk.ccez.keys.core.StripWord
 import uk.ccez.keys.core.WordStatus
-import uk.ccez.keys.learn.hasReadings
+import uk.ccez.keys.learn.reading
 import uk.ccez.keys.learn.stripText
 import uk.ccez.keys.learn.swipeOrder
 import uk.ccez.keys.learn.withKanaReading
 import uk.ccez.keys.learn.articleFrom
 import uk.ccez.keys.learn.bare
 import uk.ccez.keys.learn.inContext
+import uk.ccez.keys.ui.AboveThumb
 
 class StripTest {
     @Test fun swipesWrapOnceAndSkipMissingAndRepeatedTranslations() {
@@ -41,9 +46,23 @@ class StripTest {
         for (w in listOf(word("涼", "すず"), word("パン", "ぱん"), word("かな"), word("駅ビル"), word("ー"))) {
             assertEquals(w, withKanaReading(w))
         }
-        assertEquals(true, listOf(word("涼", "すず"), word("しい")).hasReadings())
-        assertEquals(true, listOf(word("酷", "kù")).hasReadings())
-        assertEquals(false, listOf(word("frais")).hasReadings())
+        val cool = word("涼しい").copy(ruby = listOf(Ruby("涼", "すず"), Ruby("しい", "")))
+        assertEquals("すずしい", cool.reading("ja"))
+        assertEquals("くーる", withKanaReading(word("クール")).reading("ja"))
+        val station = word("车站").copy(ruby = listOf(Ruby("车", "chē"), Ruby("站", "zhàn")))
+        assertEquals("chē zhàn", station.reading("zh"))
+        assertEquals("", word("かな").reading("ja"))
+        assertEquals("", word("駅").reading("ja"))
+    }
+
+    @Test fun popupFollowsTouchAcrossTheStripAndStaysInsideBothEdges() {
+        val strip = IntRect(20, 0, 420, 44)
+        fun at(x: Int) = AboveThumb(x, 8).calculatePosition(
+            strip, IntSize(440, 800), LayoutDirection.Ltr, IntSize(120, 60),
+        )
+        assertEquals(IntOffset(28, -76), at(1))
+        assertEquals(IntOffset(160, -76), at(200))
+        assertEquals(IntOffset(292, -76), at(399))
     }
 
     @Test fun pairedSentencesAndContextualRewrites() {

@@ -10,8 +10,9 @@ learning (furigana, pinyin, sound), skips words you already know, and
 lets you mark words Learning or Known in the same list ccez-tube,
 ccez-lang and ccez-llm use (ccez-words).
 
-In the preview, hold a word to hear it or tap to hear it and open its
-dictionary card. The words stay in place while you touch them. Drag
+In the preview, hold a word to hear it. Japanese readings and Chinese
+pinyin appear above your thumb until you lift it. Tap a word to hear
+it and open its dictionary card. The row stays still under your finger. Drag
 sideways to scroll or swipe up and down to change languages. Keys skips
 missing translations and ones that repeat the original.
 
