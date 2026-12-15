@@ -81,14 +81,16 @@ object Connect {
         private val remote = config.optString("remote")
         private val access = config.optString("client_id")
         private val token = config.optString("client_secret")
-        private val tls = SSLContext.getInstance("TLS").apply {
+        // Android pools HTTPS connections by socket factory. Keep one per pairing
+        // so a warmed LAN connection is still usable on the next pronunciation.
+        private val lanSocketFactory = SSLContext.getInstance("TLS").apply {
             val cert = CertificateFactory.getInstance("X.509").generateCertificate(
                 config.getString("certificate").byteInputStream()) as X509Certificate
             cert.checkValidity()
             val ks = KeyStore.getInstance(KeyStore.getDefaultType()).apply { load(null); setCertificateEntry("mac", cert) }
             val tm = TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm()).apply { init(ks) }
             init(null, tm.trustManagers, null)
-        }
+        }.socketFactory
         @Volatile private var lastLan = ""
         @Volatile private var tryAfter = 0L
 
@@ -134,7 +136,7 @@ object Connect {
                 if (away) {
                     conn.setRequestProperty("CF-Access-Client-Id", access)
                     conn.setRequestProperty("CF-Access-Client-Secret", token)
-                } else conn.sslSocketFactory = tls.socketFactory
+                } else conn.sslSocketFactory = lanSocketFactory
                 conn.requestMethod = "POST"
                 conn.doOutput = true
                 conn.setRequestProperty("Content-Type", "application/octet-stream")
