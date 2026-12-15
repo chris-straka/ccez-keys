@@ -270,12 +270,22 @@ private fun BarRow(ui: UiState, typist: Typist, version: Int) {
             // clipboard items so I can tap them all"). Tap: in it goes. Hold: the clipboard.
             val clip = ui.clip
             // The same copies whichever panel is open (owner, 2026-11-15: they went when the faces opened).
+            val notice = ui.pictureNotice
+            androidx.compose.runtime.LaunchedEffect(notice) {
+                if (notice != null) {
+                    kotlinx.coroutines.delay(2500)
+                    ui.pictureNotice = null
+                }
+            }
             val recent = if (ui.panel != Panel.CLIPS) ui.recent else emptyList()
             val texts = recent.filterIsInstance<uk.ccez.keys.learn.Latest.Text>().map { it.text }
             Row(
                 Modifier.weight(1f).horizontalScroll(rememberScrollState()),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
+                if (notice != null) {
+                    Text(notice, color = Colors.fg, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 8.dp))
+                }
                 if (clip != null && clip !in texts) TextChip(clip, onTap = { typist.paste(clip); ui.clip = null }, onHold = { ui.panel = Panel.CLIPS })
                 recent.forEach { item ->
                     when (item) {
@@ -729,7 +739,6 @@ private fun ClipsPanel(ui: UiState, typist: Typist) {
             uk.ccez.keys.learn.Shots.recent(ctx).mapNotNull { u -> uk.ccez.keys.learn.Shots.thumb(ctx, u)?.let { u to it.asImageBitmap() } }
         }
     }
-    var sent by remember { mutableStateOf<android.net.Uri?>(null) }
     Column(
         Modifier.fillMaxWidth().height(ui.keysHeightDp.dp).verticalScroll(rememberScrollState()).padding(horizontal = 8.dp, vertical = 6.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp),
@@ -743,18 +752,15 @@ private fun ClipsPanel(ui: UiState, typist: Typist) {
                         contentScale = androidx.compose.ui.layout.ContentScale.Crop,
                         modifier = Modifier.height(96.dp).width(54.dp).clip(RoundedCornerShape(8.dp))
                             .background(Colors.chip)
-                            .let { m -> if (sent == uri) m.graphicsLayer { alpha = 0.5f } else m }
                             .combinedClickable(
                                 onClick = {
-                                    // Into the app as an image; where the field takes none, onto the clipboard to paste.
-                                    if (typist.sendShot(uri)) typist.showKeys() else sent = uri
+                                    if (typist.sendShot(uri)) typist.showKeys()
                                 },
                                 onLongClick = { typist.holdBuzz(); ui.bigPicture = uri },
                             ),
                     )
                 }
             }
-            if (sent != null) Text("Copied", color = Colors.muted, fontSize = 12.sp)
         }
         // Pinned first, then the rest: short copies as chips filling each row, long
         // ones as two-line cards. Hold one: pin or delete it.

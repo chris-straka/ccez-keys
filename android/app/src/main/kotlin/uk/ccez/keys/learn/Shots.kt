@@ -8,6 +8,7 @@ import android.content.ContentUris
 import android.content.Context
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.net.Uri
 import android.provider.MediaStore
 import android.util.Size
@@ -67,19 +68,55 @@ object Shots {
 
     fun thumb(ctx: Context, uri: Uri): Bitmap? = runCatching { ctx.contentResolver.loadThumbnail(uri, Size(240, 480), null) }.getOrNull()
 
-    /** True when the app took it as an image; false: it's on the clipboard instead. */
-    fun send(ctx: Context, ic: InputConnection, editor: EditorInfo, uri: Uri): Boolean {
+    /** Hand over the real format. Samsung screenshots, for instance, can be JPEG. */
+    internal fun send(ctx: Context, ic: InputConnection, editor: EditorInfo, uri: Uri): ImageDelivery {
         val dir = File(ctx.cacheDir, "shots").apply { mkdirs() }
-        dir.listFiles()?.forEach { it.delete() }
-        val file = File(dir, "screenshot-${System.currentTimeMillis()}.png")
-        ctx.contentResolver.openInputStream(uri)?.use { i -> file.outputStream().use { i.copyTo(it) } } ?: return false
-        val mine = FileProvider.getUriForFile(ctx, "uk.ccez.keys.files", file)
-        val takes = EditorInfoCompat.getContentMimeTypes(editor).any { ClipDescription.compareMimeTypes("image/png", it) }
-        if (takes) {
-            val info = InputContentInfoCompat(mine, ClipDescription("screenshot", arrayOf("image/png")), null)
-            if (InputConnectionCompat.commitContent(ic, editor, info, InputConnectionCompat.INPUT_CONTENT_GRANT_READ_URI_PERMISSION, null)) return true
+        // The first thumbnail can be our own last clipboard URI. Keep it and
+        // any earlier attachments an app is still reading through the copy.
+        val part = File.createTempFile("picture-", ".part", dir)
+        val file: File
+        val type: String
+        try {
+            val input = ctx.contentResolver.openInputStream(uri) ?: return ImageDelivery.FAILED
+            input.use { i -> part.outputStream().use { i.copyTo(it) } }
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeFile(part.path, bounds)
+            type = bounds.outMimeType ?: return ImageDelivery.FAILED
+            val ext = android.webkit.MimeTypeMap.getSingleton().getExtensionFromMimeType(type)
+                ?: return ImageDelivery.FAILED
+            file = File(dir, "${part.nameWithoutExtension}.$ext")
+            if (!part.renameTo(file)) return ImageDelivery.FAILED
+        } finally {
+            part.delete()
         }
-        ctx.getSystemService(ClipboardManager::class.java)?.setPrimaryClip(ClipData.newUri(ctx.contentResolver, "screenshot", mine))
-        return false
+        val cutoff = System.currentTimeMillis() - 86_400_000L
+        dir.listFiles()?.filter { it.lastModified() < cutoff }?.forEach { it.delete() }
+        val mine = FileProvider.getUriForFile(ctx, "uk.ccez.keys.files", file)
+        val types = EditorInfoCompat.getContentMimeTypes(editor)
+        val accepts = types.any { ClipDescription.compareMimeTypes(type, it) }
+        // ChatGPT can accept Paste even when the editor lists no image types.
+        // Don't request a paste in arbitrary text fields: some insert a URI.
+        val tryPaste = editor.packageName == "com.openai.chatgpt" || types.any { it.startsWith("image/") }
+        return deliverImage(accepts, tryPaste, commit = {
+            val info = InputContentInfoCompat(mine, ClipDescription("picture", arrayOf(type)), null)
+            InputConnectionCompat.commitContent(ic, editor, info, InputConnectionCompat.INPUT_CONTENT_GRANT_READ_URI_PERMISSION, null)
+        }, copy = {
+            val clipboard = checkNotNull(ctx.getSystemService(ClipboardManager::class.java))
+            clipboard.setPrimaryClip(ClipData.newUri(ctx.contentResolver, "picture", mine))
+            clipboard.primaryClip?.getItemAt(0)?.uri == mine
+        }, paste = { ic.performContextMenuAction(android.R.id.paste) })
     }
+}
+
+internal enum class ImageDelivery { INSERTED, PASTE_REQUESTED, COPIED, FAILED }
+
+/** A context-menu action acknowledges dispatch. The editor decides what to insert. */
+internal fun deliverImage(
+    accepts: Boolean, tryPaste: Boolean,
+    commit: () -> Boolean, copy: () -> Boolean, paste: () -> Boolean,
+): ImageDelivery {
+    if (accepts && runCatching(commit).getOrDefault(false)) return ImageDelivery.INSERTED
+    if (!runCatching(copy).getOrDefault(false)) return ImageDelivery.FAILED
+    if (tryPaste && runCatching(paste).getOrDefault(false)) return ImageDelivery.PASTE_REQUESTED
+    return ImageDelivery.COPIED
 }

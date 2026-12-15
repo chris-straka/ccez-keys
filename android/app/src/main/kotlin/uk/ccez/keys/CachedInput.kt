@@ -44,6 +44,7 @@ class CachedInput(target: InputConnection) : InputConnectionWrapper(target, fals
     override fun setComposingRegion(start: Int, end: Int): Boolean { forget(); return super.setComposingRegion(start, end) }
     override fun setSelection(start: Int, end: Int): Boolean { forget(); return super.setSelection(start, end) }
     override fun sendKeyEvent(event: KeyEvent?): Boolean { forget(); return super.sendKeyEvent(event) }
+    override fun performContextMenuAction(id: Int): Boolean { forget(); return super.performContextMenuAction(id) }
     override fun performEditorAction(editorAction: Int): Boolean { forget(); return super.performEditorAction(editorAction) }
     override fun commitContent(inputContentInfo: android.view.inputmethod.InputContentInfo, flags: Int, opts: android.os.Bundle?): Boolean { forget(); return super.commitContent(inputContentInfo, flags, opts) }
 

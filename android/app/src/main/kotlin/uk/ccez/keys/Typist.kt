@@ -1,5 +1,7 @@
 package uk.ccez.keys
 
+import uk.ccez.keys.learn.ImageDelivery
+
 import android.media.AudioManager
 import android.os.Build
 import android.os.SystemClock
@@ -1090,14 +1092,26 @@ class Typist(private val service: KeysService, private val ui: UiState) : Keyboa
 
     private fun toast(text: String) = runCatching { android.widget.Toast.makeText(service, text, android.widget.Toast.LENGTH_SHORT).show() }
 
-    /** A screenshot from the clipboard panel: into the app as an image, or onto the clipboard. */
+    /** Same delivery and feedback in the bar and the clipboard panel. */
     fun sendShot(uri: android.net.Uri): Boolean {
         buzz(HapticFeedbackConstants.KEYBOARD_TAP)
-        val ic = ic ?: return false
-        val ed = editor ?: return false
-        acted()
-        endWord(correct = false)
-        return runCatching { uk.ccez.keys.learn.Shots.send(service, ic, ed, uri) }.getOrDefault(false)
+        val result = runCatching {
+            val input = checkNotNull(ic)
+            val info = checkNotNull(editor)
+            check(!password)
+            acted()
+            endWord(correct = false)
+            uk.ccez.keys.learn.Shots.send(service, input, info, uri)
+        }.getOrDefault(ImageDelivery.FAILED)
+        // The system may suppress an IME's toast. Use the clipboard's own
+        // status instead, including when a paste was only dispatched.
+        ui.pictureNotice = when (result) {
+            ImageDelivery.INSERTED -> null
+            ImageDelivery.PASTE_REQUESTED -> "Paste requested"
+            ImageDelivery.COPIED -> "Copied only"
+            ImageDelivery.FAILED -> "Couldn’t paste"
+        }
+        return result == ImageDelivery.INSERTED || result == ImageDelivery.PASTE_REQUESTED
     }
 
     /** A copy tapped in the bar or the clipboard: in it goes, with a tick (owner, 2026-11-12). */
