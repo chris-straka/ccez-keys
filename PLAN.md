@@ -1,3 +1,16 @@
+# Android preview, 2026-12-15
+
+- A vertical swipe tries each other language once in the chosen direction.
+  Only a usable translation replaces the line and pins its language. If they
+  all fail or repeat the input, the current line stays. Leaving the field or
+  clearing the input still clears the preview.
+- Hold a word for speech alone. Tap for speech and its card, with the existing
+  copy preference. A sideways drag reaches the other translations. Incoming
+  results wait for the finger to lift.
+- Japanese and Chinese fetch their dictionaries even as secondary languages.
+  Furigana and pinyin share the existing 44 dp row. A katakana word such as
+  クール also gets a hiragana reading, くーる.
+
 # Owner note, 2026-12-11: "I typed better on my SwiftKey keyboard"
 
 "Maybe the auto complete needs better work too." Measured first: the typo

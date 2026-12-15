@@ -5,6 +5,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.animation.togetherWith
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.verticalScroll
@@ -34,6 +36,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -43,6 +46,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.asComposeRenderEffect
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -58,6 +62,7 @@ import uk.ccez.keys.core.StripWord
 import uk.ccez.keys.core.WordStatus
 import uk.ccez.keys.learn.CardView
 import uk.ccez.keys.learn.StripView
+import uk.ccez.keys.learn.hasReadings
 
 private val RTL = setOf("ar", "fa", "he", "ur")
 private val STRIP_BG = Color(0xFF181818)
@@ -69,17 +74,37 @@ private val STRIP_BG = Color(0xFF181818)
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-fun StripRow(s: StripView, typist: Typist) {
-    val ctx = LocalContext.current
-    var drag by remember { mutableFloatStateOf(0f) }
+fun StripRow(latest: StripView, typist: Typist) {
+    val current by rememberUpdatedState(latest)
+    var held by remember { mutableStateOf<StripView?>(null) }
+    val s = held ?: latest
     Row(
         Modifier.fillMaxSize().background(STRIP_BG)
-            .pointerInput(s.lang) {
+            .pointerInput(Unit) {
+                // Observe without consuming. Keep the hit targets steady through a
+                // download or refinement, including until the child's tap runs.
+                awaitEachGesture {
+                    awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                    held = current
+                    try {
+                        do {
+                            val event = awaitPointerEvent(PointerEventPass.Final)
+                        } while (event.changes.any { it.pressed })
+                    } finally {
+                        held = null
+                    }
+                }
+            }
+            .pointerInput(s.lang, s.source) {
                 // Far enough that a sideways drag along the line doesn't change it by accident.
                 val far = 36.dp.toPx()
+                var drag = 0f
                 detectVerticalDragGestures(
                     // Up: the next language on the owner's list; down: the one before.
-                    onDragEnd = { if (drag < -far) typist.strip.step(1) else if (drag > far) typist.strip.step(-1); drag = 0f },
+                    onDragEnd = {
+                        if (drag < -far) typist.strip.step(1, s) else if (drag > far) typist.strip.step(-1, s)
+                        drag = 0f
+                    },
                     onDragCancel = { drag = 0f },
                 ) { change, d -> change.consume(); drag += d }
             }
@@ -147,26 +172,22 @@ internal fun MutedFlag(flag: String, size: Int, lit: Float = 0f) {
     )
 }
 
-/** Its children in a row, the first always, the rest while they fit whole. */
+/** At the start show whole translations. Measure all of them so a drag can reach the rest. */
 @Composable
-private fun FitRow(modifier: Modifier, shift: Float = 0f, content: @Composable () -> Unit) {
-    androidx.compose.ui.layout.Layout(content, modifier) { measurables, constraints ->
-        val loose = constraints.copy(minWidth = 0, maxWidth = androidx.compose.ui.unit.Constraints.Infinity)
-        val placeables = measurables.map { it.measure(loose) }
-        val shown = mutableListOf<androidx.compose.ui.layout.Placeable>()
-        var used = 0
-        for ((i, p) in placeables.withIndex()) {
-            if (i > 0 && used + p.width > constraints.maxWidth) break
-            shown += p
-            used += p.width
-        }
-        val h = shown.maxOfOrNull { it.height } ?: 0
-        layout(constraints.maxWidth, h.coerceIn(constraints.minHeight, constraints.maxHeight)) {
-            // A first one longer than the line: its end shows (the words being typed),
-            // unless held and dragged back.
-            val far = minOf(0, constraints.maxWidth - shown.first().width)
-            var x = (far + shift.toInt()).coerceIn(far, 0)
-            shown.forEach { p -> p.placeRelative(x, (h - p.height) / 2); x += p.width }
+private fun FitRow(modifier: Modifier, text: String, content: @Composable () -> Unit) {
+    val scroll = androidx.compose.foundation.rememberScrollState()
+    androidx.compose.runtime.LaunchedEffect(text) { scroll.scrollTo(0) }
+    androidx.compose.ui.layout.Layout(content, modifier.horizontalScroll(scroll)) { items, constraints ->
+        val loose = constraints.copy(minWidth = 0)
+        val rows = items.map { it.measure(loose) }
+        val height = rows.maxOf { it.height }
+        layout(maxOf(constraints.minWidth, rows.sumOf { it.width }), height) {
+            var x = 0
+            for (row in rows) {
+                if (x > 0 && scroll.value == 0 && x + row.width > scroll.viewportSize) break
+                row.placeRelative(x, (height - row.height) / 2)
+                x += row.width
+            }
         }
     }
 }
@@ -178,8 +199,7 @@ private fun androidx.compose.foundation.layout.RowScope.StripLine(s: StripView, 
     val more = if (s.lang in RTL) emptyList() else s.more
     // Room over the words for furigana or pinyin, only when a word has some;
     // flags and bars move down the same, so all sit level.
-    // Furigana and pinyin are on the card, not over the line (owner, 2026-11-08: a shorter line).
-    val readings = false
+    val readings = s.words.hasReadings() || more.any { it.words.hasReadings() }
     val level = Modifier.padding(top = if (readings) 12.dp else 0.dp)
     // Every language the same: a small dim flag, then its words (owner, 2026-11-08).
     // Hold the first flag: this translation in place of what was typed. No tap
@@ -194,51 +214,38 @@ private fun androidx.compose.foundation.layout.RowScope.StripLine(s: StripView, 
             lit.animateTo(0f, androidx.compose.animation.core.tween(500))
         }
     }
-    Box(
-        level.clip(RoundedCornerShape(4.dp)).combinedClickable(onClick = {}, onLongClick = { typist.replaceSentence(s.text, of = s.source) }),
-        contentAlignment = Alignment.Center,
-    ) { MutedFlag(s.flag, 12, lit.value) }
-    Spacer(Modifier.width(5.dp))
+    val leadFlag: @Composable () -> Unit = {
+        Box(
+            level.clip(RoundedCornerShape(4.dp)).combinedClickable(onClick = {}, onLongClick = { typist.replaceSentence(s.text, of = s.source) }),
+            contentAlignment = Alignment.Center,
+        ) { MutedFlag(s.flag, 12, lit.value) }
+        Spacer(Modifier.width(5.dp))
+    }
     if (more.isNotEmpty()) {
-        // The same in the next languages, "chat | Katze | gato", as many as fit;
-        // each word taps to its card, in its language.
-        var shift by remember(s.text) { mutableFloatStateOf(0f) }
-        FitRow(
-            Modifier.weight(1f).clipToBounds().pointerInput(s.text) {
-                detectHorizontalDragGestures { change, d ->
-                    change.consume()
-                    shift += d
-                }
-            },
-            shift,
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically) { s.words.forEach { w -> Word(w, s.lang, typist, readings) } }
+        FitRow(Modifier.weight(1f), s.text) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                leadFlag()
+                s.words.forEach { w -> Word(w, s.lang, typist, readings) }
+            }
             more.forEach { seg ->
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    // Space, not a bar: the flag marks where a language starts.
-                    Spacer(Modifier.width(16.dp))
+                    Spacer(Modifier.width(12.dp))
                     Box(level) { MutedFlag(seg.flag, 12) }
                     Spacer(Modifier.width(5.dp))
-                    seg.words.forEach { w -> Word(w, seg.lang, typist, readings) }
+                    CompositionLocalProvider(LocalLayoutDirection provides if (seg.lang in RTL) LayoutDirection.Rtl else LayoutDirection.Ltr) {
+                        Row { seg.words.forEach { w -> Word(w, seg.lang, typist, readings) } }
+                    }
                 }
             }
         }
         return
     }
-    // One line, kept scrolled to its end: the words being typed now show.
+    // One long sentence: keep its flag in place and show the words being typed.
+    leadFlag()
     val scroll = androidx.compose.foundation.rememberScrollState()
     androidx.compose.runtime.LaunchedEffect(s.text) { scroll.scrollTo(scroll.maxValue) }
     CompositionLocalProvider(LocalLayoutDirection provides if (s.lang in RTL) LayoutDirection.Rtl else LayoutDirection.Ltr) {
-        Row(
-            Modifier.weight(1f).horizontalScroll(scroll, enabled = false).pointerInput(s.text) {
-                // Drag sideways: the line moves (up and down change language).
-                detectHorizontalDragGestures { change, d ->
-                    change.consume()
-                    scroll.dispatchRawDelta(-d)
-                }
-            },
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
+        Row(Modifier.weight(1f).horizontalScroll(scroll), verticalAlignment = Alignment.CenterVertically) {
             s.words.forEach { w -> Word(w, s.lang, typist, readings) }
         }
     }
@@ -261,16 +268,21 @@ private fun Word(w: StripWord, lang: String, typist: Typist, readings: Boolean) 
     Row(
         Modifier.let { m ->
             if (!w.word) m else m.clip(RoundedCornerShape(4.dp)).combinedClickable(
-                // Tap: the card (Learning / Known), the word said and copied. A hold
-                // drags the line instead (owner, 2026-11-08: to see a long sentence's start).
                 onClick = { typist.copyWord(w.text); typist.strip.open(lang, w) },
+                onLongClick = { typist.strip.pronounce(w.text, lang) },
             )
         },
     ) {
         w.ruby.forEach { r ->
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 // The same room over every word, so lines stay level.
-                if (readings) Text(r.rt, fontSize = 9.5.sp, lineHeight = 11.sp, color = if (w.status == WordStatus.KNOWN) Color(0xFF555555) else Colors.muted, modifier = Modifier.height(12.dp))
+                if (readings) {
+                    if (r.rt.isEmpty()) Spacer(Modifier.height(12.dp))
+                    else Text(
+                        r.rt, fontSize = 10.sp, lineHeight = 11.sp, color = Colors.muted, maxLines = 1,
+                        modifier = Modifier.height(12.dp).padding(horizontal = if (lang == "zh") 1.dp else 0.dp),
+                    )
+                }
                 Text(
                     r.text,
                     fontSize = 15.5.sp,
@@ -308,7 +320,7 @@ fun BoxScope.CardOverlay(c: CardView, ui: UiState, typist: Typist) {
             val head = card?.lemma?.ifEmpty { null } ?: c.lemma.ifEmpty { c.word }
             Row(verticalAlignment = Alignment.Bottom) {
                 Column {
-                    val reading = card?.reading?.ifEmpty { null } ?: c.reading
+                    val reading = card?.reading?.takeIf { it.isNotEmpty() && it != head } ?: c.reading
                     if (reading.isNotEmpty() && reading != head) Text(reading, color = Colors.muted, fontSize = 12.sp)
                     Row(verticalAlignment = Alignment.Bottom) {
                         val article = c.article ?: card?.article.orEmpty()

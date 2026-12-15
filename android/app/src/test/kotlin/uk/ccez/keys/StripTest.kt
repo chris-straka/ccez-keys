@@ -2,11 +2,50 @@ package uk.ccez.keys
 
 import org.junit.Assert.assertEquals
 import org.junit.Test
+import uk.ccez.keys.core.Ruby
+import uk.ccez.keys.core.StripWord
+import uk.ccez.keys.core.WordStatus
+import uk.ccez.keys.learn.hasReadings
+import uk.ccez.keys.learn.stripText
+import uk.ccez.keys.learn.swipeOrder
+import uk.ccez.keys.learn.withKanaReading
 import uk.ccez.keys.learn.articleFrom
 import uk.ccez.keys.learn.bare
 import uk.ccez.keys.learn.inContext
 
 class StripTest {
+    @Test fun swipesWrapOnceAndSkipMissingAndRepeatedTranslations() {
+        val lines = listOf("Bahnhof", null, "GARE.", "駅", "estación")
+        fun next(at: Int, by: Int) = swipeOrder(at, lines.size, by)
+            .firstNotNullOfOrNull { stripText("gare", lines[it]) }
+        assertEquals("駅", next(0, 1))
+        assertEquals("Bahnhof", next(3, -1))
+        assertEquals("estación", next(0, -1))
+        assertEquals("Bahnhof", next(4, 1))
+        assertEquals(listOf(1, 0, 3), swipeOrder(2, 4, -1))
+        assertEquals(emptyList<Int>(), swipeOrder(0, 1, 1))
+    }
+
+    @Test fun noReplacementForBlankAndEcho() {
+        for (line in listOf(null, "", "   ", "。", "Radio", " RADIO. ")) {
+            assertEquals(null, stripText("radio", line))
+        }
+        assertEquals("駅", stripText("gare", "駅。"))
+        assertEquals("¿Dónde está la estación?", stripText("Où est la gare ?", "¿Dónde está la estación?"))
+    }
+
+    @Test fun readingsForKanjiKatakanaAndChinese() {
+        fun word(text: String, rt: String = "") = StripWord(text, true, "", listOf(Ruby(text, rt)), WordStatus.NEW)
+        assertEquals(word("クール", "くーる"), withKanaReading(word("クール")))
+        assertEquals(word("ケーキ", "けーき"), withKanaReading(word("ケーキ")))
+        for (w in listOf(word("涼", "すず"), word("パン", "ぱん"), word("かな"), word("駅ビル"), word("ー"))) {
+            assertEquals(w, withKanaReading(w))
+        }
+        assertEquals(true, listOf(word("涼", "すず"), word("しい")).hasReadings())
+        assertEquals(true, listOf(word("酷", "kù")).hasReadings())
+        assertEquals(false, listOf(word("frais")).hasReadings())
+    }
+
     @Test fun pairedSentencesAndContextualRewrites() {
         val line = "Où se trouve la gare ?"
         assertEquals(true, uk.ccez.keys.learn.preferMac(true, false, line))

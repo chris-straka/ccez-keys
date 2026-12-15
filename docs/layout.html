@@ -48,6 +48,9 @@ code { font: 13px var(--f-mono); background: var(--panel); border: 1px solid var
 .kb { background: var(--k-bg); padding-bottom: 8px; position: relative; }
 /* learning strip */
 .strip { background: var(--k-strip); border-bottom: 1px solid #222; display: flex; align-items: center; gap: 8px; padding: 6px 8px 6px 6px; min-height: 50px; }
+.strip.multi { min-height: 44px; box-sizing: border-box; padding: 4px 10px; gap: 12px; overflow: hidden; }
+.multi .segment { display: flex; align-items: flex-end; font-size: 15.5px; line-height: 20px; white-space: nowrap; }
+.multi .flag { font-size: 12px; opacity: .62; margin-right: 5px; filter: saturate(.35); }
 .flags { display: flex; flex-direction: column; align-items: center; gap: 1px; flex: none; width: 32px; }
 .flags .on { font-size: 18px; line-height: 1; }
 .flags .off { font-size: 8px; letter-spacing: 0; white-space: nowrap; opacity: .55; line-height: 1.2; }
@@ -247,9 +250,29 @@ svg.i { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-widt
 
 <div class="wrap">
   <h1>ccez-keys</h1>
-  <p class="lede">Nine screens from one layout. The learning strip sits above the suggestions and only appears while you type. Everything else is a normal keyboard.</p>
+  <p class="lede">The learning strip sits above the suggestions. Its height stays the same while you type and explore words.</p>
 
   <div class="screens">
+
+    <figure id="preview">
+      <div class="ph">
+        <div class="app">
+          <div class="appbar"><span class="av">M</span>Marie · Messages</div>
+          <div class="bub">Quel temps fait-il ?</div>
+          <div class="field"><span class="t">Frais<span class="caret"></span></span><span class="send"></span></div>
+        </div>
+        <div class="kb">
+          <div class="strip multi">
+            <span class="segment"><span class="flag">🇪🇸</span>Fresco</span>
+            <span class="segment" lang="ja"><span class="flag">🇯🇵</span><span class="w"><i>すず</i><span>涼</span></span>しい</span>
+            <span class="segment" lang="zh"><span class="flag">🇨🇳</span><span class="w"><i>liáng</i><span>凉</span></span><span class="w"><i>kuai</i><span>快</span></span></span>
+          </div>
+          <div class="sugg"><div>Fraîche</div><div class="mid">Frais</div><div>Fraise</div></div>
+          <div class="keys" data-space="Français"></div>
+        </div>
+      </div>
+      <figcaption><b>Several languages</b>Furigana and pinyin sit above the words, even when another language comes first. Hold a word to hear it. Tap to open its card. The preview stays still under your finger.</figcaption>
+    </figure>
 
     <!-- A: typing English, Japanese preview -->
     <figure>
@@ -700,12 +723,11 @@ svg.i { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-widt
       <ul class="k">
         <li>Swipe the space bar: the next language you type in. Hold it: the list.</li>
         <li>Two words in another language you type: it switches on its own (dot on the space bar).</li>
-        <li>Tap a word in the strip: its card, and the word is copied (a setting, Copy words). Hold a word: Learning, no card. The card's copy button copies its word; it closes when its word leaves the strip.</li>
+        <li>Tap a word to hear it and open its card. Copy words controls copying on tap. Hold to hear just the word. The card closes when its word leaves the strip.</li>
         <li>The word to review: tap for its card, hold to copy it.</li>
-        <li>Swipe the strip up: the next language you're learning; down: the one before. Its flag shows in full colour a moment. Drag it sideways: the sentence scrolls.</li>
-        <li>Hold the flag: casual or polite (tu/vous, だ/です). Each app remembers its own; chat apps start casual.</li>
-        <li>Know every word in it? The strip shows it all grey for a moment, then moves to the next language on your list.</li>
-        <li>Hold the flag in the strip: send the translation instead of what you typed.</li>
+        <li>Swipe up or down to move through available translations. Missing or identical translations are skipped. The current preview stays until a replacement is ready. Drag sideways to scroll.</li>
+        <li>Hold ✦ to switch between casual and polite wording. Each app remembers its own choice.</li>
+        <li>Hold the first flag to replace what you typed with the translation.</li>
         <li>✦ on a tip, card or copied message: chat with the AI about it.</li>
         <li>Face key: kaomoji or emoji in place of the keys. ABC in the same spot: keys again.</li>
         <li>Bar idle (an empty field, or after a full stop): the latest copies, newest on the left (words, phrases, a picture or screenshot), right of the clipboard button; the row scrolls. Tap: in it goes, with a tick. Hold a picture: it opens large.</li>

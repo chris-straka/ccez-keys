@@ -10,14 +10,18 @@ learning (furigana, pinyin, sound), skips words you already know, and
 lets you mark words Learning or Known in the same list ccez-tube,
 ccez-lang and ccez-llm use (ccez-words).
 
+In the preview, hold a word to hear it or tap to hear it and open its
+dictionary card. The words stay in place while you touch them. Drag
+sideways to scroll or swipe up and down to change languages. Keys skips
+missing translations and ones that repeat the original.
+
 Select a word in another app and choose **Add to Learning**. On Android
 look in the selection menu or Share. On Mac look under Services. If an
 app has a custom menu, copy the word and choose **Add Copied Word to
 Learning** in the Keys Translate menu bar. Pick its language to save it.
 Matching dictionaries come first. Only confirmed words enter word sync.
 
-Status: stage 1 of `PLAN.md` (a keyboard for every day) runs on the owner's
-phone; the learning strip comes next. Layout: `docs/layout.html`.
+See the [keyboard layout](docs/layout.html#preview) and [project notes](PLAN.md).
 
 - `core/`: Rust (autocorrect, suggestions, layouts, settings, log), to
   Kotlin through UniFFI. `cargo test -p ccez-keys-core --release`.

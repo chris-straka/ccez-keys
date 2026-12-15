@@ -2,6 +2,7 @@ package uk.ccez.keys.learn
 
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
@@ -9,6 +10,7 @@ import kotlinx.coroutines.withContext
 import uk.ccez.keys.App
 import uk.ccez.keys.UiState
 import uk.ccez.keys.core.Card
+import uk.ccez.keys.core.Ruby
 import uk.ccez.keys.core.StripWord
 import uk.ccez.keys.core.WordStatus
 import uk.ccez.keys.ui.Langs
@@ -37,6 +39,16 @@ data class StripView(
 
 /** One language's translation of a single word, after the first. */
 data class Segment(val lang: String, val flag: String, val words: List<StripWord>, val text: String)
+
+/** A katakana loanword can be the entire translation. Give it a hiragana reading, too. */
+internal fun withKanaReading(w: StripWord): StripWord {
+    if (!w.word || w.ruby.any { it.rt.isNotEmpty() } ||
+        w.text.none { it in 'ァ'..'ヶ' } || w.text.any { it !in 'ァ'..'ヶ' && it != 'ー' }) return w
+    val hira = buildString { for (c in w.text) append(if (c == 'ー') c else c - ('ァ' - 'ぁ')) }
+    return w.copy(ruby = listOf(Ruby(w.text, hira)))
+}
+
+internal fun List<StripWord>.hasReadings() = any { word -> word.ruby.any { it.rt.isNotEmpty() } }
 
 /** A tapped word's card. */
 data class CardView(
@@ -110,6 +122,18 @@ internal fun inContext(meanings: List<String>, said: String): List<String> {
 /** Without punctuation left at the end ("テスト・", "chat."). */
 internal fun bare(t: String) = t.trimEnd { it.isWhitespace() || Character.getType(it).toByte().let { k -> k == Character.OTHER_PUNCTUATION || k == Character.DASH_PUNCTUATION || k == Character.CONNECTOR_PUNCTUATION } }
 
+/** At most one lap, excluding the translation already on screen. */
+internal fun swipeOrder(at: Int, count: Int, by: Int) =
+    (1 until count).map { (at + by * it + count) % count }
+
+/** A blank or an echo, including a change of case or end punctuation, can't replace the line. */
+internal fun stripText(source: String, translation: String?): String? {
+    val text = translation?.trim() ?: return null
+    val word = bare(text)
+    if (word.isBlank() || word.equals(bare(source), ignoreCase = true)) return null
+    return if (source.none { it.isWhitespace() }) word else text
+}
+
 /**
  * The learning strip: the sentence being typed, in a language being
  * learned (or, typing in one of those, in the default language).
@@ -158,6 +182,7 @@ class Strip(private val ui: UiState) {
         ai = false
         field++
         source = ""
+        pin = null
         job?.cancel()
         refineJob?.cancel()
         ui.strip = null
@@ -268,16 +293,20 @@ class Strip(private val ui: UiState) {
     }
 
     /** The next (1) or previous (-1) language. */
-    fun step(by: Int) {
-        val n = targets(typing).size
-        if (n == 0) return
-        index = ((index + by) % n + n) % n
-        pin = source to index
-        app.log("info", "strip-step", "why" to "swipe", "by" to by, "index" to index, "from" to typing, "of" to n)
-        moved = if (by < 0) -1 else 1
-        switchedAt = android.os.SystemClock.uptimeMillis()
+    fun step(by: Int, shown: StripView) {
+        if (shown.source != source) return
+        val all = targets(typing)
+        val start = all.indexOf(shown.lang)
+        if (start < 0 || all.size < 2) return
+        app.log("info", "strip-step", "why" to "swipe", "by" to by, "index" to start, "from" to typing, "of" to all.size)
+        // Keep the current line and pin until another language actually has a translation.
         job?.cancel()
-        job = app.scope.launch { show() }
+        job = app.scope.launch { show(swipe = by, start = start) }
+    }
+
+    private fun words(lang: String, text: String): List<StripWord> {
+        val tokens = engine.stripWords(lang, text)
+        return if (lang == "ja") tokens.map(::withKanaReading) else tokens
     }
 
     /** A language's line, as tried for the lead. */
@@ -288,7 +317,7 @@ class Strip(private val ui: UiState) {
      * to, the same one again ([keep]: a redraw), or the first of the first
      * [SEARCH] with a word not yet known.
      */
-    private suspend fun show(keep: Boolean = false) {
+    private suspend fun show(keep: Boolean = false, swipe: Int = 0, start: Int = index) {
         // This sentence and language, read once: typing goes on while this runs.
         val src = source
         val session = field
@@ -300,6 +329,7 @@ class Strip(private val ui: UiState) {
         }
         val pinned = pin?.second?.takeIf { it < all.size }
         val order = when {
+            swipe != 0 -> swipeOrder(start, all.size, swipe)
             pinned != null -> listOf(pinned)
             keep -> listOf(index % all.size)
             else -> (0 until minOf(all.size, SEARCH)).toList()
@@ -307,68 +337,73 @@ class Strip(private val ui: UiState) {
         var first: Tried? = null
         var lead: Tried? = null
         for ((n, k) in order.withIndex()) {
+            currentCoroutineContext().ensureActive()
             val lang = all[k]
             // A full stop added isn't a new sentence for the AI: the key leaves end marks out.
             val lookup = "$from|$lang|$polite|${bare(src)}"
-            val better = synchronized(refined) { refined[lookup] } ?: mac[lookup]
-            // Only the first may fetch its model; the others are tried with what's on the phone.
-            val got = better ?: Translator.translate(src, from, lang, download = n == 0)
-            if (got == null) {
-                app.log("info", "strip-step", "lang" to lang, "why" to "no-translation", "index" to k)
+            val better = stripText(src, synchronized(refined) { refined[lookup] } ?: mac[lookup])
+            // Swipes skip missing models, even while one downloads in the background.
+            val got = better ?: Translator.translate(src, from, lang, download = swipe == 0 && n == 0)
+            val text = better ?: stripText(src, got)
+            if (text == null) {
+                app.log("info", "strip-step", "lang" to lang, "why" to if (got == null) "no-translation" else "echo", "index" to k)
                 continue
             }
-            val text = if (src.none { c -> c.isWhitespace() }) bare(got) else got
-            // The translator handing the text back (in capitals, or as it was): nothing to learn there.
-            if (better == null && bare(text).equals(bare(src), ignoreCase = true)) {
-                app.log("info", "strip-step", "lang" to lang, "why" to "echo", "index" to k)
-                continue
-            }
-            val words = engine.stripWords(lang, text)
+            val words = words(lang, text)
             val ws = words.filter { it.word }
             val known = ws.count { it.status == WordStatus.KNOWN }
             // Languages and counts only, never the words (a keyboard's log).
             app.log("info", "strip-step", "lang" to lang, "why" to "tried", "index" to k, "from" to from, "of" to all.size, "words" to ws.size, "known" to known)
             val t = Tried(k, lang, text, better, words)
             if (first == null) first = t
-            if (pinned != null || keep || ws.isEmpty() || known < ws.size) {
+            if (swipe != 0 || pinned != null || keep || ws.isEmpty() || known < ws.size) {
                 lead = t
                 break
             }
         }
         val pick = lead ?: first ?: run {
-            app.log("info", "strip-off", "why" to "no-line", "from" to from, "of" to all.size)
-            // Taken for another language it isn't in (every line came back as typed): the keyboard's, once.
+            if (swipe != 0 || ui.strip?.source == src) return
+            // Taken for another language it isn't in: try the keyboard's language once.
             if (!keep && from != keyboard && keyboard.isNotEmpty() && src == source) {
                 typing = keyboard
                 return show()
             }
-            withContext(Dispatchers.Main) { if (ui.strip?.source == src) ui.strip = null }
+            withContext(Dispatchers.Main) {
+                if (session == field && source == src && ui.strip?.source != src) {
+                    app.log("info", "strip-off", "why" to "no-line", "from" to from, "of" to all.size)
+                    ui.strip = null
+                }
+            }
             return
         }
-        if (pick.at != index) moved = if (pick.at > index) 1 else -1
-        index = pick.at
         val lang = pick.lang
         val text = pick.text
-        val better = pick.better
-        val words = pick.words
-        // A dictionary that arrives now brings readings and statuses: redraw.
-        app.scope.launch { if (Dictionaries.ensure(lang) && ui.strip?.lang == lang) redraw() }
         val key = "$from|$lang|$polite|${bare(src)}"
-        if (session != field || src != source) return
-        val pending = better == null && refine(key, src, from, lang, all, session)
-        val flags = all.map { Langs.of(app, it)?.flag ?: it }
-        val next = emptyList<String>()
         withContext(Dispatchers.Main) {
-            // The other languages stay as they were until their new wording is ready (no blink per key).
-            val keep = ui.strip?.takeIf { it.lang == lang }?.more.orEmpty()
-            ui.strip = StripView(lang, flags[index], next, words, text, refined = better != null, pending = false, source = src, moved = moved, more = keep, switchedAt = switchedAt)
+            if (session != field || src != source) return@withContext
+            if (swipe != 0) {
+                pin = src to pick.at
+                moved = swipe
+                switchedAt = android.os.SystemClock.uptimeMillis()
+            } else if (pick.at != index) moved = if (pick.at > index) 1 else -1
+            index = pick.at
+            // Keep the other languages until their new wording is ready.
+            val more = ui.strip?.takeIf { it.lang == lang && it.source == src }?.more.orEmpty()
+            ui.strip = StripView(lang, flag(lang), emptyList(), pick.words, text, refined = pick.better != null,
+                source = src, moved = moved, more = more, switchedAt = switchedAt)
         }
+        if (session != field || src != source) return
+        val pending = pick.better == null && refine(key, src, from, lang, all, session)
+        ensureDictionary(lang)
         if (pending) {
             // Shown as pending once the pause has come and the AI is asked.
             app.scope.launch {
                 delay(1200)
                 if (refineJob?.isActive != true) return@launch
-                withContext(Dispatchers.Main) { ui.strip?.takeIf { it.text == text && !it.refined }?.let { ui.strip = it.copy(pending = true) } }
+                withContext(Dispatchers.Main) {
+                    ui.strip?.takeIf { it.source == src && it.lang == lang && it.text == text && !it.refined }
+                        ?.let { ui.strip = it.copy(pending = true) }
+                }
             }
         }
         prefetch(all, index, src, from)
@@ -386,25 +421,24 @@ class Strip(private val ui: UiState) {
     private suspend fun addMore(all: List<String>, shownLang: String, shownText: String) {
         val src = source
         val segs = mutableListOf<Segment>()
-        // About what the line holds, so languages that can't show aren't translated.
-        // (A bit more than fits: the line itself drops what doesn't.)
+        // Keep a little more than a screenful available for a sideways drag.
         var room = 52 - shownText.length
         var warmed = false
         for (k in 1 until all.size) {
             if (room <= 0 || segs.size >= 5) break
             val lang = all[(index + k) % all.size]
             // Only models already on the phone: no downloads for these.
-            val ai = synchronized(refined) { refined["$typing|$lang|$polite|${bare(src)}"] }
-            val got = ai ?: Translator.translate(src, typing, lang, download = false)
+            val key = "$typing|$lang|$polite|${bare(src)}"
+            val better = stripText(src, synchronized(refined) { refined[key] } ?: mac[key])
+            val got = better ?: Translator.translate(src, typing, lang, download = false)
             if (got == null) {
                 // Its model isn't on the phone yet: fetched quietly (one at a time, on Wi-Fi),
                 // the line fills in after.
                 if (!warmed) { warmed = true; Translator.warm(typing, lang) { if (source == src) redraw() } }
                 continue
             }
-            val t = bare(got)
-            if (t.isEmpty() || t.equals(src, ignoreCase = true)) continue
-            val words = engine.stripWords(lang, t)
+            val t = bare(better ?: stripText(src, got) ?: continue)
+            val words = words(lang, t)
             val ws = words.filter { it.word }
             if (ws.isNotEmpty() && ws.all { it.status == WordStatus.KNOWN }) continue
             segs += Segment(lang, flag(lang), words, t)
@@ -412,7 +446,19 @@ class Strip(private val ui: UiState) {
         }
         // All at once: one change to the line, not one per language.
         if (segs.isEmpty()) return
-        withContext(Dispatchers.Main) { ui.strip?.takeIf { it.source == src && it.lang == shownLang }?.let { ui.strip = it.copy(more = segs.toList()) } }
+        withContext(Dispatchers.Main) {
+            ui.strip?.takeIf { it.source == src && it.lang == shownLang }?.let { ui.strip = it.copy(more = segs.toList()) }
+        }
+        for (seg in segs) if (seg.lang == "ja" || seg.lang == "zh") ensureDictionary(seg.lang)
+    }
+
+    /** A secondary language needs its dictionary for readings, too. */
+    private fun ensureDictionary(lang: String) {
+        app.scope.launch {
+            if (!Dictionaries.ensure(lang)) return@launch
+            val shown = ui.strip ?: return@launch
+            if (shown.lang == lang || shown.more.any { it.lang == lang }) redraw()
+        }
     }
 
     /** The languages either side, translated ahead so a swipe shows them at once. */
@@ -527,7 +573,7 @@ class Strip(private val ui: UiState) {
         app.scope.launch {
             val card = engine.wordCard(lang, w.text, w.lemma)?.let { c -> c.copy(meanings = inContext(c.meanings, said)) }
             val meaning = if (card?.meanings.isNullOrEmpty()) Translator.translate(w.lemma.ifEmpty { w.text }, lang, defaultLang()) else null
-            // Furigana or pinyin, now only on the card (owner, 2026-11-08: a shorter line).
+            // The reading as a single line for the card.
             val reading = w.ruby.joinToString("") { it.rt.ifEmpty { it.text } }.takeIf { r -> w.ruby.any { it.rt.isNotEmpty() } }.orEmpty()
             // In this sentence: the AI's gloss (kept on disk), else asked now.
             val context = ui.strip?.takeIf { it.lang == lang }?.text ?: ui.strip?.more?.firstOrNull { it.lang == lang }?.text.orEmpty()
@@ -577,8 +623,10 @@ class Strip(private val ui: UiState) {
     private fun redraw() {
         // From any thread (a model's download, an AI answer): the job is the main thread's.
         app.scope.launch(Dispatchers.Main) {
-            if (source.isEmpty() || ui.strip == null) return@launch
-            job?.cancel()
+            // A download or refinement finishing mustn't interrupt a swipe or new input.
+            val current = job
+            current?.join()
+            if (job !== current || source.isEmpty() || ui.strip?.source != source) return@launch
             job = app.scope.launch { show(keep = true) }
         }
     }

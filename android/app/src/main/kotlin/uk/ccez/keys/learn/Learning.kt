@@ -55,7 +55,9 @@ object Translator {
         for (tag in langs) {
             val lang = TranslateLanguage.fromLanguageTag(tag) ?: continue
             if (lang == TranslateLanguage.ENGLISH || lang in have) continue
-            fetching.getOrPut(lang) { Mutex() }.withLock {
+            val lock = fetching.getOrPut(lang) { Mutex() }
+            if (!download && lock.isLocked) return false
+            lock.withLock {
                 if (lang in have) return@withLock
                 val model = TranslateRemoteModel.Builder(lang).build()
                 if (!manager.isModelDownloaded(model).await()) {
