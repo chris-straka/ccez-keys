@@ -45,6 +45,7 @@ class App : Application() {
         log("info", "start", "version" to BuildConfig.VERSION_NAME)
         keepMainThreadAlive()
         loadLanguages()
+        scope.launch { Pronunciations.discardLegacy(cacheDir) }
     }
 
     /** Loads the languages most likely typed: the default, the current one, the first learning ones. */

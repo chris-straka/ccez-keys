@@ -42,7 +42,7 @@ internal object PhoneSpeech {
             speed !in 0.4f..2f || text != null && (text.isBlank() || text.length > 1200)) return result
 
         // No private messages on disk. Cache short pronunciations by caller and pairing.
-        val cache = Pronunciations(File(ctx.cacheDir, "voices"))
+        val cache = Pronunciations.current(ctx.cacheDir)
         val key = if (text != null && text.length <= 48 && pkg != "studio.ccez.app" && pkg != ctx.packageName)
             cache.key(Connect.pairingReceipt(ctx), pkg, language, speed, text) else null
         if (key != null) cache.open(key)?.let {
@@ -67,6 +67,13 @@ internal object PhoneSpeech {
 }
 
 internal class Pronunciations(private val dir: File) {
+    companion object {
+        // The first Mac worker could return a partial word or a previous
+        // reply. Its files cannot be verified against their cache keys.
+        fun current(cacheDir: File) = Pronunciations(File(cacheDir, "voices-v2"))
+        fun discardLegacy(cacheDir: File) = File(cacheDir, "voices").deleteRecursively()
+    }
+
     fun key(vararg parts: Any) = MessageDigest.getInstance("SHA-256")
         .digest(parts.joinToString("\u0000").toByteArray()).joinToString("") { "%02x".format(it) }
 

@@ -7,6 +7,22 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class PhoneSpeechTest {
+    @Test fun oldWorkerClipsAreIgnoredEvenBeforeCleanup() {
+        val root = Files.createTempDirectory("prononciation").toFile()
+        try {
+            val cache = Pronunciations.current(root)
+            val key = cache.key("fr", "déjà")
+            val old = root.resolve("voices").apply { mkdir() }.resolve(key).apply { writeBytes(byteArrayOf(1)) }
+            val unrelated = root.resolve("autre").apply { writeBytes(byteArrayOf(2)) }
+            assertNull(cache.open(key))
+            val fresh = root.resolve("voices-v2").apply { mkdir() }.resolve(key).apply { writeBytes(byteArrayOf(3)) }
+            assertTrue(Pronunciations.discardLegacy(root))
+            assertFalse(old.exists())
+            assertTrue(unrelated.isFile)
+            assertTrue(fresh.isFile)
+        } finally { root.deleteRecursively() }
+    }
+
     @Test fun unsignedOrUnrelatedClientsGetNothing() {
         assertFalse(PhoneSpeech.trusted("uk.ccez.tube", null))
         assertFalse(PhoneSpeech.trusted("uk.ccez.tube", "abc"))
