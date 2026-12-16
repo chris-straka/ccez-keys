@@ -9,7 +9,15 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.layout.onPlaced
+import androidx.compose.ui.layout.positionInParent
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.style.TextOverflow
+import uk.ccez.keys.learn.AskState
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -450,7 +458,10 @@ fun BoxScope.CardOverlay(c: CardView, ui: UiState, typist: Typist) {
                 ) { Icon(Icons.book, "Dictionary", tint = Colors.muted, modifier = Modifier.size(17.dp)) }
                 Box(
                     Modifier.width(44.dp).height(36.dp).clip(RoundedCornerShape(8.dp)).background(VIOLET_BG)
-                        .combinedClickable(onClick = { typist.openAsk(askAbout(key, ui.strip?.text)) }),
+                        .combinedClickable(onClick = {
+                            val reading = card?.reading?.takeIf { it.isNotBlank() } ?: c.reading.takeIf { key == c.word }
+                            typist.openAsk(askAbout(key, ui.strip?.text), key, reading.orEmpty())
+                        }),
                     contentAlignment = Alignment.Center,
                 ) { Icon(Icons.spark, "Ask", tint = VIOLET, modifier = Modifier.size(17.dp)) }
             }
@@ -513,88 +524,108 @@ internal fun askAbout(word: String, context: String?): String {
 }
 
 /** Ask: the chat above the keys; the keys type into it until it's closed. */
+@Composable
+fun AskPanel(a: AskState, typist: Typist) {
+    val ctx = LocalContext.current
+    AskConversation(a, typist::closeAsk, typist.ask::send) {
+        runCatching {
+            ctx.startActivity(
+                android.content.Intent(android.content.Intent.ACTION_SEND).setType("text/plain").setPackage("studio.ccez.app")
+                    .putExtra(android.content.Intent.EXTRA_TEXT, typist.ask.transcript()).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK),
+            )
+        }
+    }
+}
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-fun AskPanel(a: uk.ccez.keys.learn.AskState, typist: Typist) {
-    val ctx = LocalContext.current
+internal fun AskConversation(a: AskState, onClose: () -> Unit, onSend: () -> Unit, onContinue: () -> Unit) {
     val scroll = androidx.compose.foundation.rememberScrollState()
-    androidx.compose.runtime.LaunchedEffect(a.lines.size, a.lines.lastOrNull()?.text?.length) { scroll.animateScrollTo(scroll.maxValue) }
-    Column(Modifier.fillMaxWidth().background(Color(0xFF141218)).padding(horizontal = 10.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
+    // Reveal the new question, then keep the answer's opening in view
+    // as it streams. A reader who scrolls takes over until the next turn.
+    val turns = a.lines.chunked(2)
+    val latest = turns.lastIndex
+    var top by remember(latest) { mutableIntStateOf(-1) }
+    var follow by remember(latest) { mutableStateOf(true) }
+    val dragged by scroll.interactionSource.collectIsDraggedAsState()
+    LaunchedEffect(dragged, top, scroll.maxValue) {
+        if (dragged) follow = false
+        if (follow && top >= 0) scroll.scrollTo(minOf(top, scroll.maxValue))
+    }
+    Column(Modifier.fillMaxWidth().background(Color(0xFF151519)).padding(start = 12.dp, end = 12.dp, bottom = 8.dp)) {
+        Row(Modifier.fillMaxWidth().heightIn(min = 40.dp), verticalAlignment = Alignment.CenterVertically) {
             Icon(Icons.spark, null, tint = VIOLET, modifier = Modifier.size(18.dp))
             Spacer(Modifier.width(8.dp))
             Text(
-                a.about,
-                color = Color(0xFFCFC8E6),
-                fontSize = 12.sp,
-                maxLines = 1,
-                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f).clip(RoundedCornerShape(10.dp)).background(Color(0xFF221F2B)).padding(horizontal = 9.dp, vertical = 3.dp),
+                buildAnnotatedString {
+                    append(a.title)
+                    if (a.reading.isNotBlank() && a.reading != a.title) {
+                        withStyle(SpanStyle(color = Color(0xFFBFB7D8), fontWeight = FontWeight.Normal, fontSize = 13.sp)) {
+                            append(" · ")
+                            append(a.reading)
+                        }
+                    }
+                },
+                color = Color(0xFFF1EFF5), fontSize = 15.sp, fontWeight = FontWeight.SemiBold,
+                maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f),
             )
-            // Carry on in ccez-llm.
-            Box(
-                Modifier.padding(start = 6.dp).size(30.dp).clip(RoundedCornerShape(15.dp)).combinedClickable(onClick = {
-                    runCatching {
-                        ctx.startActivity(
-                            android.content.Intent(android.content.Intent.ACTION_SEND).setType("text/plain").setPackage("studio.ccez.app")
-                                .putExtra(android.content.Intent.EXTRA_TEXT, typist.ask.transcript()).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK),
+            Box(Modifier.size(38.dp).clip(RoundedCornerShape(19.dp)).combinedClickable(onClick = onContinue),
+                contentAlignment = Alignment.Center) {
+                Icon(Icons.book, "Continue in LLM", tint = Colors.muted, modifier = Modifier.size(18.dp))
+            }
+            Box(Modifier.size(38.dp).clip(RoundedCornerShape(19.dp)).combinedClickable(onClickLabel = "Close", onClick = onClose),
+                contentAlignment = Alignment.Center) {
+                Text("✕", color = Colors.muted, fontSize = 16.sp)
+            }
+        }
+        Box(Modifier.fillMaxWidth().height(1.dp).background(Color(0xFF2E2E35)))
+        Column(
+            Modifier.fillMaxWidth().heightIn(max = 190.dp).verticalScroll(scroll).padding(vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            // Each send adds a pair, including the reply placeholder. Give a
+            // follow-up the viewport so the previous reply clears the header.
+            turns.forEachIndexed { i, turn ->
+                val anchor = if (i != latest) Modifier else Modifier
+                    .heightIn(min = if (i > 0) 170.dp else 0.dp)
+                    .onPlaced { top = it.positionInParent().y.toInt() }
+                Column(Modifier.fillMaxWidth().then(anchor), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Box(Modifier.fillMaxWidth(.86f).align(Alignment.End), contentAlignment = Alignment.CenterEnd) {
+                        Text(
+                            turn.first().text, color = Color.White, fontSize = 13.sp, lineHeight = 18.sp,
+                            modifier = Modifier.clip(RoundedCornerShape(15.dp, 15.dp, 4.dp, 15.dp))
+                                .background(Color(0xFF344A76)).padding(horizontal = 11.dp, vertical = 6.dp),
                         )
                     }
-                }),
-                contentAlignment = Alignment.Center,
-            ) { Icon(Icons.book, "LLM", tint = Colors.muted, modifier = Modifier.size(18.dp)) }
-            Box(
-                Modifier.size(30.dp).clip(RoundedCornerShape(15.dp)).combinedClickable(onClick = { typist.closeAsk() }),
-                contentAlignment = Alignment.Center,
-            ) { Text("✕", color = Colors.muted, fontSize = 15.sp) }
-        }
-        Column(Modifier.fillMaxWidth().heightIn(max = 190.dp).verticalScroll(scroll), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            a.lines.forEach { l ->
-                if (l.role == "user") {
-                    Text(
-                        l.text,
-                        color = Colors.fg,
-                        fontSize = 13.sp,
-                        modifier = Modifier.align(Alignment.End).clip(RoundedCornerShape(14.dp, 14.dp, 4.dp, 14.dp)).background(Color(0xFF3B4C7A)).padding(horizontal = 11.dp, vertical = 6.dp),
-                    )
-                } else {
-                    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(VIOLET_BG).padding(horizontal = 11.dp, vertical = 8.dp)) {
-                        Text(l.text.ifEmpty { "…" }, color = Color(0xFFE9E3FF), fontSize = 13.sp, lineHeight = 18.sp)
-                        // What it's looking up right now, quietly; it folds into the sources row.
-                        l.looking?.let { Text(it, color = Colors.muted, fontSize = 11.5.sp, maxLines = 1, modifier = Modifier.padding(top = 4.dp)) }
-                        if (l.sources.isNotEmpty() || l.searches.isNotEmpty()) Sources(l)
+                    turn.getOrNull(1)?.let { reply ->
+                        Column(Modifier.fillMaxWidth()) {
+                            Text(reply.text.ifEmpty { "…" }, color = Color(0xFFF0EFF4), fontSize = 14.sp, lineHeight = 20.sp)
+                            reply.looking?.let { Text(it, color = Colors.muted, fontSize = 11.5.sp, maxLines = 1, modifier = Modifier.padding(top = 4.dp)) }
+                            if (reply.sources.isNotEmpty() || reply.searches.isNotEmpty()) Sources(reply)
+                        }
                     }
                 }
             }
         }
         val canSend = a.input.isNotBlank() && !a.busy
         Row(
-            Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(18.dp))
-                .background(Color(0xFF1E1C24))
-                .padding(start = 12.dp, end = 6.dp, top = 5.dp, bottom = 5.dp),
+            Modifier.fillMaxWidth().clip(RoundedCornerShape(21.dp)).background(Color(0xFF24242B)).padding(start = 14.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
-                Text(a.input, color = Colors.fg, fontSize = 13.5.sp, maxLines = 3, modifier = Modifier.weight(1f, fill = false))
+            Row(Modifier.weight(1f).padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(a.input, color = Colors.fg, fontSize = 14.sp, maxLines = 3, modifier = Modifier.weight(1f, fill = false))
                 Box(Modifier.width(1.5.dp).height(16.dp).background(Colors.accent))
             }
-            Spacer(Modifier.width(6.dp))
             Box(
-                Modifier
-                    .size(34.dp)
-                    .clip(RoundedCornerShape(17.dp))
-                    .background(if (canSend) VIOLET_BG else Color.Transparent)
-                    .combinedClickable(enabled = canSend, onClick = { typist.ask.send() }),
+                Modifier.size(42.dp).clip(RoundedCornerShape(21.dp)).combinedClickable(enabled = canSend, onClick = onSend)
+                    .padding(5.dp).background(if (canSend) Color(0xFFC5B5FF) else Color(0xFF35353D), RoundedCornerShape(16.dp)),
                 contentAlignment = Alignment.Center,
             ) {
-                Icon(Icons.enter, "Send", tint = if (canSend) VIOLET else Colors.muted, modifier = Modifier.size(20.dp))
+                Icon(Icons.sendUp, "Send", tint = if (canSend) Color(0xFF231742) else Colors.muted, modifier = Modifier.size(20.dp))
             }
         }
     }
 }
-
 
 /**
  * What an Ask answer looked up (owner, 2026-11-16: "show me all the things

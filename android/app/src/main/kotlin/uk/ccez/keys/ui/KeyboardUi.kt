@@ -1357,5 +1357,6 @@ internal object Icons {
     val number = stroke("M5 9l2-1.5V16", "M10.5 9.5a2 2 0 0 1 4 .5c0 2-4 3.5-4 6h4", "M17.5 8h3l-2 3a2.5 2.5 0 1 1-1.5 4.5")
     val copy = stroke("M9 9h10a1 1 0 0 1 1 1v10a1 1 0 0 1 -1 1h-10a1 1 0 0 1 -1 -1v-10a1 1 0 0 1 1 -1z", "M5 15a1 1 0 0 1 -1 -1v-10a1 1 0 0 1 1 -1h10a1 1 0 0 1 1 1v1")
     val size = stroke("M4 9h16M4 15h16", "M12 3v4M12 17v4")
+    val sendUp = stroke("M12 20V4", "M5 11l7-7 7 7")
     val enter = stroke("M19 5v6a3 3 0 0 1 -3 3H5", "M9 10l-4 4 4 4")
 }

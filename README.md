@@ -10,6 +10,10 @@ learning (furigana, pinyin, sound), skips words you already know, and
 lets you mark words Learning or Known in the same list ccez-tube,
 ccez-lang and ccez-llm use (ccez-words).
 
+Ask keeps the word and its reading above the conversation. Questions
+appear in blue. The start of each answer stays in view as it arrives.
+Scroll up for earlier turns, or use the book to continue in ccez-llm.
+
 In the preview, hold a word to hear it. Japanese readings and Chinese
 pinyin appear above your thumb until you lift it. Tap a word to hear
 it and open its dictionary card. The row stays still under your finger. Drag

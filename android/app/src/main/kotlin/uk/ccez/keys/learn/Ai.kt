@@ -205,8 +205,11 @@ class Ask(private val ui: UiState) {
     private var history: List<ChatMessage> = emptyList()
     private var job: kotlinx.coroutines.Job? = null
 
-    fun open(about: String) {
-        ui.ask = AskState(about = about, lines = emptyList(), input = "", busy = false)
+    private var session = 0L
+
+    fun open(about: String, title: String, reading: String) {
+        close()
+        ui.ask = AskState(about = about, lines = emptyList(), input = "", busy = false, title = title, reading = reading)
     }
 
     fun send() {
@@ -221,9 +224,10 @@ class Ask(private val ui: UiState) {
         val e = app.engine
         val messages = if (history.isEmpty()) e.askStart(s.about, q) else history + ChatMessage("user", q, null)
         ui.ask = s.copy(lines = s.lines + Line("user", q) + Line("assistant", ""), input = "", busy = true)
+        val turn = session
         val chat = ui.ask
         // Only into the chat it was asked in.
-        fun mine() = ui.ask?.takeIf { it.about == chat?.about && it.lines.size == chat.lines.size }
+        fun mine() = ui.ask?.takeIf { turn == session && it.busy && it.about == chat?.about && it.lines.size == chat.lines.size }
         fun last(change: (Line) -> Line) = app.scope.launch(Dispatchers.Main) { mine()?.let { a -> ui.ask = a.copy(lines = a.lines.dropLast(1) + change(a.lines.last())) } }
         job = app.scope.launch {
             val answer = runCatching {
@@ -247,6 +251,7 @@ class Ask(private val ui: UiState) {
     }
 
     fun close() {
+        session++
         job?.cancel()
         job = null
         ui.ask = null
@@ -260,4 +265,8 @@ class Ask(private val ui: UiState) {
     }
 }
 
-data class AskState(val about: String, val lines: List<Line>, val input: String, val busy: Boolean)
+data class AskState(
+    val about: String, val lines: List<Line>, val input: String, val busy: Boolean,
+    // Display only. The full context stays in the request and the exported chat.
+    val title: String = about, val reading: String = "",
+)

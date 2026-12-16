@@ -1,5 +1,9 @@
 # Android preview, 2026-12-15
 
+- Ask answers the question directly. The selected word and sentence give
+  context and the reading stays on the device. The latest question stays
+  above the answer until the reader scrolls. Reopening the same word
+  starts a fresh conversation even if the previous one was still streaming.
 - A vertical swipe tries each other language once in the chosen direction.
   Only a usable translation replaces the line and pins its language. If they
   all fail or repeat the input, the current line stays. Leaving the field or

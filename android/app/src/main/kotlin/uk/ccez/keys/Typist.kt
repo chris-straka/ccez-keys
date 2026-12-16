@@ -1410,12 +1410,12 @@ class Typist(private val service: KeysService, private val ui: UiState) : Keyboa
      */
     private fun stripHere(sentence: String) = !noLearn && !uk.ccez.keys.core.looksSecret(sentence)
 
-    fun openAsk(about: String) {
+    fun openAsk(about: String, title: String = about, reading: String = "") {
         // Ask sends what was typed to the AI: only from a field it may hear.
         if (!aiField || uk.ccez.keys.core.looksSecret(about)) return
         ui.card = null
         endWord(correct = false)
-        ask.open(about)
+        ask.open(about, title, reading)
     }
 
     fun closeAsk() {
