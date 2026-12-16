@@ -90,11 +90,13 @@ fn flags() -> HashMap<String, String> {
 
 /// Chinese, Japanese and Korean (and Arabic) from the system's own fonts:
 /// egui's built-in ones have only Latin.
-fn fonts(ctx: &egui::Context) {
+pub(super) fn fonts(ctx: &egui::Context) {
     let candidates: &[&str] = if cfg!(windows) {
         &[r"C:\Windows\Fonts\YuGothM.ttc", r"C:\Windows\Fonts\msyh.ttc", r"C:\Windows\Fonts\malgun.ttf", r"C:\Windows\Fonts\segoeui.ttf"]
     } else {
         &[
+            "/usr/share/fonts/google-noto-sans-cjk-vf-fonts/NotoSansCJK-VF.ttc",
+            "/usr/share/fonts/google-noto-vf/NotoSansArabic[wght].ttf",
             "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
             "/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc",
             "/usr/share/fonts/google-noto-cjk/NotoSansCJK-Regular.ttc",

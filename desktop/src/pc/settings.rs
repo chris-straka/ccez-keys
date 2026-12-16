@@ -172,6 +172,7 @@ pub fn run() {
         options,
         Box::new(move |cc| {
             cc.egui_ctx.set_visuals(egui::Visuals::dark());
+            super::app::fonts(&cc.egui_ctx);
             Ok(Box::new(Settings { prefs, login: login_on(), off }))
         }),
     );
