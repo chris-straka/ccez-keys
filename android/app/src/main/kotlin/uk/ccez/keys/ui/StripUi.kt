@@ -345,7 +345,23 @@ fun BoxScope.CardOverlay(c: CardView, ui: UiState, typist: Typist) {
     val ctx = LocalContext.current
     val status = c.card?.status ?: typist.engineStatus(c.lang, c.lemma.ifEmpty { c.word })
     Box(
-        Modifier.matchParentSize().background(Color(0xCC0B0B0C)).combinedClickable(onClick = { ui.card = null }),
+        Modifier.matchParentSize().background(Color(0xCC0B0B0C))
+            .pointerInput(c.lang, c.word) {
+                val threshold = 48.dp.toPx()
+                var distance = 0f
+                detectHorizontalDragGestures(
+                    onDragStart = { distance = 0f },
+                    onHorizontalDrag = { _, dx -> distance += dx },
+                    onDragEnd = {
+                        val open = ui.card
+                        if (distance >= threshold && open?.lang == c.lang && open.word == c.word) {
+                            ui.card = null
+                            typist.tick()
+                        }
+                    },
+                )
+            }
+            .combinedClickable(onClick = { ui.card = null }),
         contentAlignment = Alignment.TopCenter,
     ) {
         Column(
