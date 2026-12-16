@@ -51,12 +51,37 @@ pub fn log(level: &str, what: &str) {
 
 pub fn run() {
     let args: Vec<String> = std::env::args().collect();
+    if args.iter().any(|arg| matches!(arg.as_str(), "-h" | "--help")) {
+        println!("ccez-keys-desktop [--settings | --probe | --translate LANG TEXT... | --translate-stdin LANG]");
+        return;
+    }
+    if args.get(1).map(String::as_str) == Some("--translate-stdin") {
+        use crate::worker::Translator;
+        use std::io::Read;
+
+        let Some(lang @ ("fr" | "ja" | "ko" | "zh" | "ar" | "de" | "es")) = args.get(2).map(String::as_str) else {
+            eprintln!("Choose ar, de, es, fr, ja, ko or zh.");
+            std::process::exit(2);
+        };
+        // A private pipe keeps the sentence out of the process list and logs.
+        let mut text = String::new();
+        if std::io::stdin().take(16385).read_to_string(&mut text).is_err()
+            || text.len() > 16384 || text.trim().is_empty() {
+            std::process::exit(2);
+        }
+        let mut f = crate::firefox::Firefox::new(&crate::paths::data().join("models"));
+        match f.translate("en", lang, text.trim()) {
+            Ok((out, _)) => print!("{out}"),
+            Err(_) => std::process::exit(1),
+        }
+        return;
+    }
     // `--translate <lang> "text"`: the translator alone, for checks.
     if let Some(i) = args.iter().position(|a| a == "--translate") {
         use crate::worker::Translator;
         let lang = args.get(i + 1).cloned().unwrap_or_else(|| "fr".into());
         let mut f = crate::firefox::Firefox::new(&crate::paths::data().join("models"));
-        for text in &args[i + 2..] {
+        for text in args.iter().skip(i + 2) {
             let t = std::time::Instant::now();
             match f.translate("en", &lang, text) {
                 Ok((out, _)) => println!("{:>5} ms  {out}", t.elapsed().as_millis()),
