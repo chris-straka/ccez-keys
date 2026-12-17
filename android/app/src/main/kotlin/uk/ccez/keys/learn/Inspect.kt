@@ -14,14 +14,17 @@ internal data class Piece(
     val parts: List<Piece> = emptyList(),
     val strokes: List<String> = emptyList(),
     val forms: List<Piece> = emptyList(),
+    val span: IntRange = IntRange.EMPTY,
 )
+
+internal fun arabicSpelling(word: String): String = Normalizer.normalize(word, Normalizer.Form.NFKC)
 
 internal fun inspectWord(lang: String, word: String): List<Piece> {
     val text = Normalizer.normalize(word, Normalizer.Form.NFC)
     return when (lang) {
         "zh" -> text.filter { it in '㐀'..'䶿' || it in '一'..'鿿' }.map { Piece(it.toString()) }
         "ko" -> text.filter { it in '가'..'힣' }.map(::hangul)
-        "ar" -> arabic(Normalizer.normalize(text, Normalizer.Form.NFKC))
+        "ar" -> arabic(arabicSpelling(text))
         "hi" -> {
             val syllables = clusters(text, 'ऀ'..'ॿ', virama = '्')
             syllables.mapIndexed { i, syllable -> hindi(syllable, i > 0 && i == syllables.lastIndex) }
@@ -122,7 +125,7 @@ private fun arabic(text: String): List<Piece> {
         // Tatweel shows where the letter joins even if the outer paragraph
         // is LTR and the shaper discards a trailing zero-width joiner.
         val shape = (if (before) "ـ" else "") + unit + (if (after) "ـ" else "")
-        val forms = if (marks.isNotEmpty()) emptyList() else buildList {
+        val forms = buildList {
             add(base.copy(note = "isolated"))
             if (c.first() !in NO_NEXT_JOIN) {
                 add(base.copy(glyph = "${c}ـ", note = "initial"))
@@ -130,8 +133,8 @@ private fun arabic(text: String): List<Piece> {
             }
             if (c != "ء") add(base.copy(glyph = "ـ$c", note = "final"))
         }
-        if (marks.isNotEmpty()) Piece(shape, reading, name, position, unit, listOf(base) + marks)
-        else Piece(shape, reading, name, position, name, forms = forms)
+        Piece(shape, reading, name, position, if (marks.isEmpty()) name else unit,
+            parts = marks, forms = forms, span = starts[i] until starts[i] + unit.length)
     }
 }
 

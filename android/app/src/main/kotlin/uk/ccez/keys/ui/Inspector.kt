@@ -22,14 +22,12 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.Dispatchers
@@ -44,29 +42,30 @@ import uk.ccez.keys.learn.Speech
 internal fun ColumnScope.Inspector(c: CardView, units: List<Piece>, typist: Typist, close: () -> Unit) {
     var index by remember { mutableIntStateOf(0) }
     var path by remember { mutableStateOf(emptyList<Piece>()) }
-    val direction = if (c.lang == "ar") LayoutDirection.Rtl else LayoutDirection.Ltr
     val assets = LocalContext.current.assets
     val book = remember { HanBook { assets.open(it) } }
     fun say(text: String) = typist.strip.pronounce(text, c.lang, Speech.Button)
 
+    if (c.lang == "ar") {
+        ArabicInspector(c.word, units, index, select = { index = it }, speak = ::say, close = close)
+        return
+    }
     Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
         CardAction(Icons.back, if (path.isEmpty()) "Back to card" else "Back to character") {
             if (path.isEmpty()) close() else path = path.dropLast(1)
         }
-        CompositionLocalProvider(LocalLayoutDirection provides direction) {
-            Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                units.forEachIndexed { i, unit ->
-                    val on = index == i
-                    Box(
-                        Modifier.height(44.dp).widthIn(min = 44.dp).clip(Tile).background(if (on) Peach else Well)
-                            .semantics { selected = on }.clickable(role = Role.Button) { index = i; path = emptyList() }
-                            .padding(horizontal = 6.dp),
-                        contentAlignment = Alignment.Center,
-                    ) { Text(unit.glyph, color = if (on) OnPeach else Ink, fontSize = 22.sp) }
-                }
+        Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            units.forEachIndexed { i, unit ->
+                val on = index == i
+                Box(
+                    Modifier.height(44.dp).widthIn(min = 44.dp).clip(Tile).background(if (on) Peach else Well)
+                        .semantics { selected = on }.clickable(role = Role.Button) { index = i; path = emptyList() }
+                        .padding(horizontal = 6.dp),
+                    contentAlignment = Alignment.Center,
+                ) { Text(unit.glyph, color = if (on) OnPeach else Ink, fontSize = 22.sp) }
             }
         }
-        WordAudio { say(c.word) }
+        WordAudio(selection = { say((path.lastOrNull() ?: units[index]).say) }) { say(c.word) }
     }
     // A different selection always starts at the top, with no previous glyph
     // or recording left over while the next dictionary page is being read.
@@ -91,31 +90,11 @@ internal fun ColumnScope.Inspector(c: CardView, units: List<Piece>, typist: Typi
                     if (piece.meaning.isNotEmpty()) Text(piece.meaning, color = Ink, fontSize = 16.sp, lineHeight = 20.sp)
                     if (piece.note.isNotEmpty()) Text(piece.note, color = Secondary, fontSize = 13.sp)
                 }
-                CardAction(Icons.sound, "Hear selection") { say(piece.say) }
             }
-            CompositionLocalProvider(LocalLayoutDirection provides direction) {
-                if (piece.forms.isNotEmpty()) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        for (form in piece.forms) {
-                            val used = form.note == piece.note
-                            Column(
-                                Modifier.weight(1f).clip(Tile).background(if (used) Highlight else Well)
-                                    .semantics { selected = used }.clickable(role = Role.Button) { path = path + form }
-                                    .heightIn(min = 62.dp).padding(vertical = 4.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.Center,
-                            ) {
-                                Text(form.glyph, color = if (used) Peach else Ink, fontSize = 22.sp)
-                                Text(form.note, color = if (used) Peach else Secondary, fontSize = 12.sp)
-                            }
-                        }
-                    }
-                }
-                piece.parts.chunked(if (piece.parts.size == 4) 2 else 3).forEach { row ->
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        for (part in row) Part(part) {
-                            if (part.glyph != piece.glyph || c.lang != "zh") path = path + part
-                        }
+            piece.parts.chunked(if (piece.parts.size == 4) 2 else 3).forEach { row ->
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    for (part in row) Part(part) {
+                        if (part.glyph != piece.glyph || c.lang != "zh") path = path + part
                     }
                 }
             }

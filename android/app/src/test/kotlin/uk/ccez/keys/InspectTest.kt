@@ -54,7 +54,12 @@ class InspectTest {
         assertEquals(listOf("يـ", "ـو", "م"), day.map { it.glyph })
         for (unit in day) assertEquals(unit.glyph, unit.forms.single { it.note == unit.note }.glyph)
         assertEquals("yāʾ", inspectWord("ar", "ي").single().reading)
-        assertEquals(3, inspectWord("ar", "شَّ").single().parts.size)
+        assertEquals(2, inspectWord("ar", "شَّ").single().parts.size)
+        assertEquals(4, units.first().forms.size)
+        val word = "الكهرومغناطيسية"
+        val long = inspectWord("ar", word)
+        assertEquals(word, long.joinToString("") { word.substring(it.span) })
+        assertEquals("كِ", "كِتَاب".substring(units.first().span))
     }
 
     @Test fun hindiSignsAndConjunctsStayTogether() {

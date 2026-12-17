@@ -113,12 +113,20 @@ svg.i { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-widt
 .card .units { flex: 1; }
 .card .detail { gap: 12px; line-height: 1.35; }
 .card .detail b { background: #302e34; width: 72px; text-align: center; border-radius: 12px; font-size: 50px; font-weight: 500; line-height: 72px; }
-.card .detail .action { margin-left: auto; }
 .card .pieces span { height: 54px; font-size: 22px; gap: 9px; }
 .card .pieces small { font-size: 12px; line-height: 1.3; }
 .card .forms span { height: 62px; flex-direction: column; gap: 0; }
 .card .forms .active { background: #452e29; color: #ffad93; }
 .card .forms .active small { color: inherit; }
+#inspect-arabic .joined { flex:1; color:#faf8f8; text-align:right; font-weight:500; font-size:32px; line-height:44px; padding-inline:8px; white-space:nowrap; overflow-x:auto; }
+#inspect-arabic .joined em { color:#ffad93; font-style:normal; }
+#inspect-arabic .card { gap:10px; }
+#inspect-arabic .detail { gap:6px; }
+#inspect-arabic .detail .action { margin:0; font-size:22px; }
+#inspect-arabic .forms { gap:5px; }
+#inspect-arabic .name { margin-left:auto; display:flex; gap:10px; align-items:baseline; padding-right:5px; font-size:21px; }
+#inspect-arabic .name small { font-size:16px; color:#ffad93; }
+#inspect-arabic .forms .active { color:#ffad93; background:#452e29; }
 /* AI note */
 .note { background: var(--k-aibg); border-bottom: 1px solid #2f2650; padding: 8px 10px 9px 12px; display: flex; gap: 10px; align-items: flex-start; }
 .note .body { flex: 1; min-width: 0; display: grid; gap: 2px; }
@@ -285,26 +293,26 @@ svg.i { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-widt
     <figure>
       <div class="study"><div class="card">
         <div class="top"><span class="action "><svg class="i"><use href="#prev"/></svg></span><div class="units"><span class="on">明</span><span>天</span></div><span class="action play"><svg class="i"><use href="#spk"/></svg></span></div>
-        <div class="detail"><b>明</b><div><span class="pronunciation">míng</span><br>bright, clear<br><small>日 radical · 8 strokes</small></div><span class="action "><svg class="i"><use href="#spk"/></svg></span></div>
+        <div class="detail"><b>明</b><div><span class="pronunciation">míng</span><br>bright, clear<br><small>日 radical · 8 strokes</small></div></div>
         <div class="pieces"><span>日 <small>rì<br>sun</small></span><span>月 <small>yuè<br>moon</small></span></div>
       </div></div>
-      <figcaption><b>Inspect · Chinese</b>Pick a character, then explore its parts. Tap the large character to replay its strokes. The peach speaker reads the word. The other reads your selection.</figcaption>
+      <figcaption><b>Inspect · Chinese</b>Pick a character, then explore its parts. Tap the large character to replay its strokes. Tap the speaker for the word or hold it for your selection.</figcaption>
     </figure>
     <figure>
       <div class="study"><div class="card">
         <div class="top"><span class="action "><svg class="i"><use href="#prev"/></svg></span><div class="units"><span class="on">한</span><span>국</span><span>어</span></div><span class="action play"><svg class="i"><use href="#spk"/></svg></span></div>
-        <div class="detail"><b>한</b><div><span class="pronunciation">han</span><br><small>Hangul</small></div><span class="action "><svg class="i"><use href="#spk"/></svg></span></div>
+        <div class="detail"><b>한</b><div><span class="pronunciation">han</span><br><small>Hangul</small></div></div>
         <div class="pieces"><span>ㅎ <small>h<br>initial</small></span><span>ㅏ <small>a<br>vowel</small></span><span>ㄴ <small>n<br>final</small></span></div>
       </div></div>
       <figcaption><b>Inspect · Korean</b>Pick a syllable to see its letters. Arabic shows joined letters and vowel marks, Hindi keeps conjuncts and vowel signs together.</figcaption>
     </figure>
     <figure id="inspect-arabic">
       <div class="study"><div class="card">
-        <div class="top"><span class="action"><svg class="i"><use href="#prev"/></svg></span><div class="units" dir="rtl"><span class="on">يـ</span><span>ـو</span><span>م</span></div><span class="action play"><svg class="i"><use href="#spk"/></svg></span></div>
-        <div class="detail"><b dir="rtl">يـ</b><div><span class="pronunciation">yāʾ</span><br>ياء<br><small>initial</small></div><span class="action"><svg class="i"><use href="#spk"/></svg></span></div>
+        <div class="top"><span class="action play"><svg class="i"><use href="#spk"/></svg></span><div class="joined" dir="rtl"><em>ي</em>وم</div><span class="action"><svg class="i" style="transform:rotate(180deg)"><use href="#prev"/></svg></span></div>
+        <div class="detail"><span class="action">‹</span><span class="action" style="opacity:.45">›</span><div class="name"><small>yāʾ</small> ياء</div></div>
         <div class="pieces forms" dir="rtl"><span>ي<small>isolated</small></span><span class="active">يـ<small>initial</small></span><span>ـيـ<small>medial</small></span><span>ـي<small>final</small></span></div>
       </div></div>
-      <figcaption><b>Inspect · Arabic</b>Compare the joined forms side by side. The highlighted one appears in the word. On a marked letter, tap a vowel to inspect it.</figcaption>
+      <figcaption><b>Inspect · Arabic</b>Read from the right. Tap a letter in the word or step through with the arrows. Peach marks its form in this word.</figcaption>
     </figure>
   </div>
   <div class="screens">

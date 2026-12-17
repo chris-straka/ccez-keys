@@ -25,6 +25,8 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
@@ -56,7 +58,14 @@ internal fun CardAction(
 }
 
 @Composable
-internal fun WordAudio(play: () -> Unit) = CardAction(Icons.sound, "Hear word", Peach, OnPeach, play)
+internal fun WordAudio(selection: (() -> Unit)? = null, play: () -> Unit) {
+    Box(
+        Modifier.size(44.dp).clip(Tile).background(Peach).combinedClickable(
+            role = Role.Button, onClick = play, onLongClickLabel = "Hear selection", onLongClick = selection,
+        ),
+        contentAlignment = Alignment.Center,
+    ) { Icon(Icons.sound, "Hear word", tint = OnPeach, modifier = Modifier.size(21.dp)) }
+}
 
 @Composable
 fun BoxScope.CardOverlay(c: CardView, ui: UiState, typist: Typist) = key(c.opening) {
@@ -98,34 +107,38 @@ fun BoxScope.CardOverlay(c: CardView, ui: UiState, typist: Typist) = key(c.openi
                 val reading = card?.reading?.takeIf { it.isNotBlank() && it != head && head == lemma } ?: c.reading
                 val article = c.article ?: card?.article.orEmpty()
                 val inspect: (() -> Unit)? = if (units.isEmpty()) null else ({ inspecting = true })
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Column(
-                        Modifier.weight(1f).then(if (inspect == null) Modifier else Modifier.combinedClickable(
-                            onClick = inspect, onLongClick = inspect, onLongClickLabel = "Inspect",
-                        )).horizontalScroll(rememberScrollState()),
-                    ) {
-                        if (reading.isNotEmpty() && reading != head) Text(reading, color = Peach, fontSize = 15.sp)
-                        Row {
-                            if (article.isNotEmpty()) Text(
-                                if (article.endsWith("'")) article else "$article ",
-                                color = Secondary, fontSize = 20.sp, modifier = Modifier.alignByBaseline(),
-                            )
-                            Text(head, color = Ink, fontSize = 26.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.alignByBaseline())
+                CompositionLocalProvider(LocalLayoutDirection provides if (c.lang == "ar") LayoutDirection.Rtl else LayoutDirection.Ltr) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        if (c.lang == "ar") {
+                            ArabicWord(head, Modifier.weight(1f), onInspect = inspect)
+                        } else Column(
+                            Modifier.weight(1f).then(if (inspect == null) Modifier else Modifier.combinedClickable(
+                                onClick = inspect, onLongClick = inspect, onLongClickLabel = "Inspect",
+                            )).horizontalScroll(rememberScrollState()),
+                        ) {
+                            if (reading.isNotEmpty() && reading != head) Text(reading, color = Peach, fontSize = 15.sp)
+                            Row {
+                                if (article.isNotEmpty()) Text(
+                                    if (article.endsWith("'")) article else "$article ",
+                                    color = Secondary, fontSize = 20.sp, modifier = Modifier.alignByBaseline(),
+                                )
+                                Text(head, color = Ink, fontSize = 26.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.alignByBaseline())
+                            }
                         }
-                    }
-                    WordAudio { typist.strip.pronounce(c.word, c.lang, Speech.Button) }
-                    var copied by remember { mutableStateOf(false) }
-                    LaunchedEffect(copied) { if (copied) { delay(1200); copied = false } }
-                    CardAction(if (copied) Icons.check else Icons.copy, "Copy", tint = if (copied) Peach else Ink) {
-                        if (typist.copyText(head)) copied = true
-                    }
-                    if (inspect != null) Row(
-                        Modifier.height(44.dp).clip(Tile).background(Highlight).clickable(role = Role.Button, onClick = inspect)
-                            .padding(horizontal = 10.dp),
-                        horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Icon(Icons.inspect, null, tint = Peach, modifier = Modifier.size(18.dp))
-                        Text("Inspect", color = Peach, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                        WordAudio { typist.strip.pronounce(c.word, c.lang, Speech.Button) }
+                        var copied by remember { mutableStateOf(false) }
+                        LaunchedEffect(copied) { if (copied) { delay(1200); copied = false } }
+                        CardAction(if (copied) Icons.check else Icons.copy, "Copy", tint = if (copied) Peach else Ink) {
+                            if (typist.copyText(head)) copied = true
+                        }
+                        if (inspect != null) Row(
+                            Modifier.height(44.dp).clip(Tile).background(Highlight).clickable(role = Role.Button, onClick = inspect)
+                                .padding(horizontal = 10.dp),
+                            horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(Icons.inspect, null, tint = Peach, modifier = Modifier.size(18.dp))
+                            Text("Inspect", color = Peach, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                        }
                     }
                 }
                 val meanings = card?.meanings.orEmpty().ifEmpty { listOfNotNull(c.meaning) }
