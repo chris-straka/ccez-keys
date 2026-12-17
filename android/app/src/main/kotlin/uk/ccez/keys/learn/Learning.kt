@@ -1,6 +1,8 @@
 package uk.ccez.keys.learn
 
 import android.content.Context
+import android.media.AudioAttributes
+import android.media.AudioManager
 import android.speech.tts.TextToSpeech
 import android.speech.tts.Voice
 import com.google.android.gms.tasks.Task
@@ -229,15 +231,30 @@ object Dictionaries {
     }
 }
 
-/**
- * Says text aloud with the phone's best voice for the language (highest
- * quality, offline first), slightly slow, as ccez-tube does.
- */
+/** Check at the gesture and again when an asynchronous voice becomes ready. */
+internal enum class Speech {
+    Automatic, Button;
+
+    inline fun allowed(busy: () -> Boolean) = this == Button || !busy()
+}
+
+private fun Context.playingAudio(): Boolean {
+    val audio = getSystemService(AudioManager::class.java) ?: return true
+    // Touch feedback can be active on the very tap that opened the card.
+    return runCatching {
+        audio.mode != AudioManager.MODE_NORMAL || audio.isMusicActive ||
+            audio.activePlaybackConfigurations.any {
+                it.audioAttributes.usage != AudioAttributes.USAGE_ASSISTANCE_SONIFICATION
+            }
+    }.getOrDefault(true)
+}
+
+/** Use the paired voice if allowed, otherwise the phone's best available voice. */
 object Speaker {
     private val mac by lazy { uk.ccez.voice.MacVoice(uk.ccez.keys.App.instance) }
     private var tts: TextToSpeech? = null
     @Volatile private var ready = false
-    private var pending: Pair<String, String>? = null
+    private var pending: (() -> Unit)? = null
     /** The best voice per language, found once (the list is a call to the speech engine). */
     private val voices = java.util.concurrent.ConcurrentHashMap<String, Voice>()
     private var current: String? = null
@@ -247,21 +264,29 @@ object Speaker {
 
     private fun engine(ctx: Context): TextToSpeech = tts ?: TextToSpeech(ctx.applicationContext) { status ->
         ready = status == TextToSpeech.SUCCESS
-        if (!ready) { tts?.shutdown(); tts = null; return@TextToSpeech }
-        pending?.let { (s, l) -> speak(s, l) }
+        if (!ready) { pending = null; tts?.shutdown(); tts = null; return@TextToSpeech }
+        pending?.invoke()
         pending = null
         waiting?.let { (l, sample) -> load(l, sample) }
         waiting = null
     }.also { tts = it }
 
-    fun say(ctx: Context, text: String, lang: String, allowMac: Boolean = true) {
+    internal fun say(ctx: Context, text: String, lang: String, speech: Speech, allowMac: Boolean = true) {
+        val app = ctx.applicationContext
+        fun allowed() = speech.allowed { app.playingAudio() }
+        if (!allowed()) return
+        fun local() {
+            engine(app)
+            val play = { if (allowed()) speak(text, lang) }
+            if (ready) play() else pending = play
+        }
         pending = null
         if (ready) tts?.stop()
         if (allowMac && !uk.ccez.keys.core.looksSecret(text)) {
-            mac.say(text, lang, 0.9f) { local(ctx, text, lang) }
+            mac.say(text, lang, 0.9f, canStart = ::allowed, local = ::local)
         } else {
             mac.stop()
-            local(ctx, text, lang)
+            local()
         }
     }
 
@@ -269,12 +294,6 @@ object Speaker {
         mac.stop()
         pending = null
         if (ready) tts?.stop()
-    }
-
-    private fun local(ctx: Context, text: String, lang: String) {
-        engine(ctx)
-        if (!ready) { pending = text to lang; return }
-        speak(text, lang)
     }
 
     /**

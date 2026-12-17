@@ -184,7 +184,7 @@ class CameraActivity : ComponentActivity() {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(Langs.of(this@CameraActivity, r.lang)?.flag ?: r.lang, fontSize = 20.sp)
                 Box(
-                    Modifier.size(38.dp).clip(RoundedCornerShape(19.dp)).background(Colors.key).combinedClickable(onClick = { Speaker.say(this@CameraActivity, r.text, r.lang) }),
+                    Modifier.size(38.dp).clip(RoundedCornerShape(19.dp)).background(Colors.key).combinedClickable(onClick = { Speaker.say(this@CameraActivity, r.text, r.lang, uk.ccez.keys.learn.Speech.Button) }),
                     contentAlignment = Alignment.Center,
                 ) { Text("🔊", fontSize = 15.sp) }
                 Spacer(Modifier.weight(1f))

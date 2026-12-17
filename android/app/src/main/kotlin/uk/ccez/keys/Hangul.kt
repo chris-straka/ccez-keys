@@ -20,6 +20,12 @@ object Hangul {
     fun isJamo(c: Char) = c in 'ㄱ'..'ㆎ'
     private fun isVowel(c: Char) = c in V
 
+    /** Inverse of flush below, keeping compound vowels and finals together. */
+    internal fun letters(c: Char): String {
+        val index = c - '가'
+        return "${L[index / 588]}${V[index / 28 % 21]}${T[index % 28]}"
+    }
+
     fun compose(jamo: CharSequence): String {
         val out = StringBuilder()
         var l: Char? = null

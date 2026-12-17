@@ -1222,6 +1222,8 @@ private fun Licences(back: () -> Unit) {
         Triple("wordfreq", "Word lists · Robyn Speer", "CC BY-SA 4.0"),
         Triple("Wiktionary", "German capitals · via kaikki.org", "CC BY-SA 4.0"),
         Triple("Tatoeba", "Next words, joined words · tatoeba.org", "CC BY 2.0 FR"),
+        Triple("Unihan", "Hanzi readings · Unicode", "Unicode v3"),
+        Triple("Make Me a Hanzi", "Components and strokes", "LGPL 3+ · Arphic"),
         Triple("UniFFI", "Rust ↔ Kotlin · Mozilla", "MPL 2.0"),
         Triple("JNA", "Native calls", "Apache 2.0"),
         Triple("Jetpack Compose", "Panels · Google", "Apache 2.0"),
@@ -1347,6 +1349,8 @@ internal object Icons {
     val capital = stroke("M5 19l6-14 6 14", "M7.5 13.5h7", "M19 9V5M17 7l2-2 2 2")
     val dot = stroke("M4 17h3M10 17h3", "M18 17h.01")
     val vibrate = stroke("M10 4h4a1.5 1.5 0 0 1 1.5 1.5v13a1.5 1.5 0 0 1 -1.5 1.5h-4a1.5 1.5 0 0 1 -1.5 -1.5v-13a1.5 1.5 0 0 1 1.5 -1.5z", "M4 9v6M20 9v6")
+    val inspect = stroke("M16.5 10a6.5 6.5 0 1 1 -13 0a6.5 6.5 0 1 1 13 0", "M15 15l6 6")
+    val back = stroke("M20 12H4l7-7M4 12l7 7")
     val sound = stroke("M4 9h4l5-4v14l-5-4H4z", "M16.5 8.5a5 5 0 0 1 0 7")
     val cam = stroke("M4 8h3l1.5-2h7L17 8h3v11H4z", "M15.5 13a3.5 3.5 0 1 1 -7 0a3.5 3.5 0 1 1 7 0z")
     val mic = stroke("M9 6a3 3 0 0 1 6 0v5a3 3 0 0 1 -6 0z", "M5 11a7 7 0 0 0 14 0M12 18v3")

@@ -1,0 +1,179 @@
+package uk.ccez.keys.ui
+
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.delay
+import uk.ccez.keys.Typist
+import uk.ccez.keys.UiState
+import uk.ccez.keys.core.WordStatus
+import uk.ccez.keys.learn.CardView
+import uk.ccez.keys.learn.Speech
+import uk.ccez.keys.learn.inspectWord
+
+internal val Ink = Color(0xFFF3F7F8)
+internal val Secondary = Color(0xFFADC0CC)
+internal val Mint = Color(0xFF8BE3CE)
+internal val OnMint = Color(0xFF102C2A)
+internal val Well = Color(0xFF27333C)
+internal val Tile = RoundedCornerShape(12.dp)
+private val Edge = Color(0xFF35434A)
+private val Accent = Color(0xFFC7BCFF)
+private val Highlight = Color(0xFF203D3D)
+
+@Composable
+internal fun CardAction(
+    icon: ImageVector, label: String, background: Color = Well, tint: Color = Ink, tap: () -> Unit,
+) {
+    Box(
+        Modifier.size(44.dp).clip(Tile).background(background).clickable(role = Role.Button, onClick = tap),
+        contentAlignment = Alignment.Center,
+    ) { Icon(icon, label, tint = tint, modifier = Modifier.size(21.dp)) }
+}
+
+@Composable
+internal fun WordAudio(play: () -> Unit) = CardAction(Icons.sound, "Hear word", Mint, OnMint, play)
+
+@Composable
+fun BoxScope.CardOverlay(c: CardView, ui: UiState, typist: Typist) = key(c.opening) {
+    val units = remember { inspectWord(c.lang, c.word) }
+    var inspecting by remember { mutableStateOf(false) }
+    var more by remember { mutableStateOf(false) }
+    val shape = RoundedCornerShape(18.dp)
+    Box(
+        Modifier.matchParentSize().background(Color(0xE60C1014))
+            .pointerInput(Unit) {
+                val threshold = 48.dp.toPx()
+                var distance = 0f
+                detectHorizontalDragGestures(
+                    onDragStart = { distance = 0f },
+                    onHorizontalDrag = { _, dx -> distance += dx },
+                    onDragEnd = {
+                        val open = ui.card
+                        if (distance >= threshold && open?.lang == c.lang && open.word == c.word) {
+                            ui.card = null
+                            typist.tick()
+                        }
+                    },
+                )
+            }.clickable(indication = null, interactionSource = null) { ui.card = null },
+        contentAlignment = Alignment.TopCenter,
+    ) {
+        Column(
+            Modifier.padding(8.dp).fillMaxWidth().clip(shape).background(Color(0xFF192128))
+                .border(1.dp, Edge, shape).clickable(indication = null, interactionSource = null) {}
+                .padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            if (inspecting) {
+                Inspector(c, units, typist) { inspecting = false }
+            } else {
+                val card = c.card
+                val lemma = card?.lemma?.ifEmpty { null } ?: c.lemma.ifEmpty { c.word }
+                val head = if (units.isEmpty()) lemma else c.word
+                val reading = card?.reading?.takeIf { it.isNotBlank() && it != head && head == lemma } ?: c.reading
+                val article = c.article ?: card?.article.orEmpty()
+                val inspect: (() -> Unit)? = if (units.isEmpty()) null else ({ inspecting = true })
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Column(
+                        Modifier.weight(1f).then(if (inspect == null) Modifier else Modifier.combinedClickable(
+                            onClick = inspect, onLongClick = inspect, onLongClickLabel = "Inspect",
+                        )).horizontalScroll(rememberScrollState()),
+                    ) {
+                        if (reading.isNotEmpty() && reading != head) Text(reading, color = Mint, fontSize = 15.sp)
+                        Row {
+                            if (article.isNotEmpty()) Text(
+                                if (article.endsWith("'")) article else "$article ",
+                                color = Secondary, fontSize = 20.sp, modifier = Modifier.alignByBaseline(),
+                            )
+                            Text(head, color = Ink, fontSize = 26.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.alignByBaseline())
+                        }
+                    }
+                    WordAudio { typist.strip.pronounce(c.word, c.lang, Speech.Button) }
+                    var copied by remember { mutableStateOf(false) }
+                    LaunchedEffect(copied) { if (copied) { delay(1200); copied = false } }
+                    CardAction(if (copied) Icons.check else Icons.copy, "Copy", tint = if (copied) Mint else Ink) {
+                        if (typist.copyText(head)) copied = true
+                    }
+                    if (inspect != null) Row(
+                        Modifier.height(44.dp).clip(Tile).background(Highlight).clickable(role = Role.Button, onClick = inspect)
+                            .padding(horizontal = 10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(Icons.inspect, null, tint = Mint, modifier = Modifier.size(18.dp))
+                        Text("Inspect", color = Mint, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                    }
+                }
+                val meanings = card?.meanings.orEmpty().ifEmpty { listOfNotNull(c.meaning) }
+                val rest = if (c.here != null) meanings else meanings.drop(1)
+                val meta = listOfNotNull(lemma.takeIf { it != head }) + card?.pos.orEmpty().take(2)
+                // Keep actions reachable while definitions and contextual notes scroll.
+                Column(
+                    Modifier.weight(1f, fill = false).fillMaxWidth().verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Crossfade(c.here, animationSpec = tween(200), label = "gloss") { here ->
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                if (here != null || c.asking) Icon(
+                                    Icons.spark, "AI", tint = if (here != null) Accent else Secondary, modifier = Modifier.size(15.dp),
+                                )
+                                (here ?: meanings.firstOrNull())?.let { Text(it, color = Ink, fontSize = 17.sp, lineHeight = 22.sp) }
+                            }
+                            if (here != null) c.note?.let { Text(it, color = Secondary, fontSize = 14.sp) }
+                        }
+                    }
+                    if (meta.isNotEmpty()) Text(meta.joinToString(" · "), color = Secondary, fontSize = 13.sp)
+                    if (more) rest.forEach { Text(it, color = Secondary, fontSize = 14.sp, lineHeight = 19.sp) }
+                }
+                Box(Modifier.fillMaxWidth().height(1.dp).background(Edge))
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    val status = card?.status ?: typist.engineStatus(c.lang, lemma)
+                    for (choice in listOf(WordStatus.LEARNING, WordStatus.KNOWN)) {
+                        val active = choice == status
+                        Box(
+                            Modifier.weight(1f).height(44.dp).clip(Tile).background(if (active) Mint else Well)
+                                .semantics { selected = active }.clickable(role = Role.Button) {
+                                    typist.setStatus(c.lang, lemma, if (active) WordStatus.NEW else choice)
+                                    ui.card = null
+                                },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(if (choice == WordStatus.LEARNING) "Learning" else "Known",
+                                color = if (active) OnMint else Ink, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                        }
+                    }
+                    if (rest.isNotEmpty()) CardAction(Icons.book, "Dictionary", tint = if (more) Mint else Ink) { more = !more }
+                    CardAction(Icons.spark, "Ask", tint = Accent) {
+                        val hint = card?.reading?.takeIf { it.isNotBlank() } ?: c.reading.takeIf { lemma == c.word }
+                        typist.openAsk(askAbout(lemma, ui.strip?.text), lemma, hint.orEmpty())
+                    }
+                }
+            }
+        }
+    }
+}

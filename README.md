@@ -14,11 +14,21 @@ Ask keeps the word and its reading above the conversation. Questions
 appear in blue. The start of each answer stays in view as it arrives.
 Scroll up for earlier turns, or use the book to continue in ccez-llm.
 
-In the preview, hold a word to hear it. Japanese readings and Chinese
-pinyin appear above your thumb until you lift it. Tap a word to hear
-it and open its dictionary card. The row stays still under your finger. Drag
-sideways to scroll or swipe up and down to change languages. Keys skips
-missing translations and ones that repeat the original.
+Tap a preview or review word to open its dictionary card. Hold a preview
+word for speech and a Japanese or Chinese reading above your thumb. Keys
+speaks the word automatically when the phone is quiet. During playback
+or a call, tap the mint speaker to hear it. Swipe right to close the card.
+
+Tap **Inspect** or hold the heading on [a word card](docs/layout.html#word-cards).
+Choose a Chinese character for its reading, meaning, radical and parts.
+Tap the large character to replay its strokes where available. Follow
+parts down and use the arrow to go back. Korean syllables show their
+jamo. Arabic letters show their joined forms or the marks on them. Hindi
+keeps vowel signs and conjuncts together. The smaller speaker reads the
+selection. Exploring parts is silent and works offline.
+
+Drag sideways along the preview to scroll or swipe up and down to change
+languages. Keys skips missing translations and ones that repeat the original.
 
 Select a word in another app and choose **Add to Learning**. On Android
 look in the selection menu or Share. On Mac look under Services. If an

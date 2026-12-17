@@ -21,7 +21,6 @@ import uk.ccez.keys.learn.AskState
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
@@ -76,8 +75,8 @@ import uk.ccez.keys.Typist
 import uk.ccez.keys.UiState
 import uk.ccez.keys.core.StripWord
 import uk.ccez.keys.core.WordStatus
-import uk.ccez.keys.learn.CardView
 import uk.ccez.keys.learn.StripView
+import uk.ccez.keys.learn.Speech
 import uk.ccez.keys.learn.reading
 
 private val RTL = setOf("ar", "fa", "he", "ur")
@@ -155,7 +154,7 @@ fun StripRow(latest: StripView, typist: Typist) {
         ) { v ->
             Row(verticalAlignment = Alignment.CenterVertically) {
                 StripLine(v, typist) { lang, word ->
-                    typist.strip.pronounce(word.text, lang)
+                    typist.strip.pronounce(word.text, lang, Speech.Automatic)
                     if (held != null && (lang == "ja" || lang == "zh")) {
                         val reading = word.reading(lang)
                         if (reading.isNotBlank()) bubble = Reading(word.text, reading)
@@ -340,143 +339,6 @@ private fun Word(w: StripWord, lang: String, typist: Typist, onHold: (String, St
             drawLine(accent, Offset(0f, y), Offset(size.width, y), strokeWidth = 1.5.dp.toPx())
         },
     )
-}
-
-/**
- * A tapped word: reading over it for Japanese and Chinese, its meaning
- * under, parts of speech as small tags, Learning and Known (the one
- * standard across the apps). Covers the keys; a tap outside closes it.
- */
-@OptIn(ExperimentalFoundationApi::class)
-@Composable
-fun BoxScope.CardOverlay(c: CardView, ui: UiState, typist: Typist) {
-    val ctx = LocalContext.current
-    val status = c.card?.status ?: typist.engineStatus(c.lang, c.lemma.ifEmpty { c.word })
-    Box(
-        Modifier.matchParentSize().background(Color(0xCC0B0B0C))
-            .pointerInput(c.lang, c.word) {
-                val threshold = 48.dp.toPx()
-                var distance = 0f
-                detectHorizontalDragGestures(
-                    onDragStart = { distance = 0f },
-                    onHorizontalDrag = { _, dx -> distance += dx },
-                    onDragEnd = {
-                        val open = ui.card
-                        if (distance >= threshold && open?.lang == c.lang && open.word == c.word) {
-                            ui.card = null
-                            typist.tick()
-                        }
-                    },
-                )
-            }
-            .combinedClickable(onClick = { ui.card = null }),
-        contentAlignment = Alignment.TopCenter,
-    ) {
-        Column(
-            Modifier.padding(horizontal = 8.dp, vertical = 8.dp).fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Color(0xFF1D1D1F))
-                .combinedClickable(onClick = {}).padding(horizontal = 14.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            val card = c.card
-            val head = card?.lemma?.ifEmpty { null } ?: c.lemma.ifEmpty { c.word }
-            Row(verticalAlignment = Alignment.Bottom) {
-                Column {
-                    val reading = card?.reading?.takeIf { it.isNotEmpty() && it != head } ?: c.reading
-                    if (reading.isNotEmpty() && reading != head) Text(reading, color = Colors.muted, fontSize = 12.sp)
-                    Row(verticalAlignment = Alignment.Bottom) {
-                        val article = c.article ?: card?.article.orEmpty()
-                        // On the same baseline as the word ("la prueba").
-                        if (article.isNotEmpty()) Text(if (article.endsWith("'")) article else "$article ", color = Colors.dim, fontSize = 20.sp, modifier = Modifier.alignByBaseline())
-                        Text(head, color = Colors.fg, fontSize = 26.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.alignByBaseline())
-                    }
-                }
-                Box(
-                    Modifier.padding(start = 8.dp, bottom = 2.dp).size(32.dp).clip(RoundedCornerShape(16.dp)).combinedClickable(onClick = { typist.strip.pronounce(head, c.lang) }),
-                    contentAlignment = Alignment.Center,
-                ) { Icon(Icons.sound, "Listen", tint = Colors.muted, modifier = Modifier.size(18.dp)) }
-                // Copy the word (owner, 2026-12-10: "No way to copy the words"); a tick a moment after.
-                var copied by remember(head) { mutableStateOf(false) }
-                androidx.compose.runtime.LaunchedEffect(copied) { if (copied) { kotlinx.coroutines.delay(1200); copied = false } }
-                Box(
-                    Modifier.padding(bottom = 2.dp).size(32.dp).clip(RoundedCornerShape(16.dp)).combinedClickable(onClick = { if (typist.copyText(head)) copied = true }),
-                    contentAlignment = Alignment.Center,
-                ) { Icon(if (copied) Icons.check else Icons.copy, "Copy", tint = if (copied) Colors.accent else Colors.muted, modifier = Modifier.size(17.dp)) }
-                Spacer(Modifier.weight(1f))
-                Row(horizontalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.align(Alignment.Top)) {
-                    card?.pos.orEmpty().take(2).forEach { p ->
-                        Text(
-                            p,
-                            color = Colors.muted,
-                            fontSize = 10.sp,
-                            modifier = Modifier.clip(RoundedCornerShape(4.dp)).background(Color(0xFF2A2A2C)).padding(horizontal = 5.dp, vertical = 1.dp),
-                        )
-                    }
-                }
-            }
-            // What it means here: the AI's reading of it in this sentence (✦), else the
-            // dictionary's best match, the AI's answer fading in over it.
-            var more by remember(c.word, c.lang) { mutableStateOf(false) }
-            val meanings = card?.meanings.orEmpty().ifEmpty { listOfNotNull(c.meaning) }
-            androidx.compose.animation.Crossfade(c.here, animationSpec = androidx.compose.animation.core.tween(220), label = "here") { here ->
-                Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                    if (here != null) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.spark, "AI", tint = VIOLET, modifier = Modifier.size(13.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text(here, color = Colors.fg, fontSize = 17.sp, maxLines = 2)
-                        }
-                        c.note?.let { Text(it, color = Colors.muted, fontSize = 13.sp, maxLines = 3) }
-                    } else {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            meanings.firstOrNull()?.let { Text(it, color = Colors.fg, fontSize = 17.sp, maxLines = 2, modifier = Modifier.weight(1f, fill = false)) }
-                            if (c.asking) {
-                                var bright by remember { mutableStateOf(true) }
-                                androidx.compose.runtime.LaunchedEffect(Unit) { while (true) { kotlinx.coroutines.delay(550); bright = !bright } }
-                                Box(Modifier.padding(start = 8.dp).size(6.dp).graphicsLayer { alpha = if (bright) 1f else 0.3f }.clip(RoundedCornerShape(3.dp)).background(VIOLET))
-                            }
-                        }
-                    }
-                }
-            }
-            // 📚: the dictionary's other meanings.
-            val rest = if (c.here != null) meanings else meanings.drop(1)
-            if (more && rest.isNotEmpty()) Text(rest.joinToString("; "), color = Colors.muted, fontSize = 14.sp, maxLines = 5)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                val key = card?.lemma?.ifEmpty { null } ?: c.lemma.ifEmpty { c.word }
-                StatusButton("Learning", status == WordStatus.LEARNING) {
-                    typist.setStatus(c.lang, key, if (status == WordStatus.LEARNING) WordStatus.NEW else WordStatus.LEARNING)
-                    ui.card = null
-                }
-                StatusButton("Known", status == WordStatus.KNOWN) {
-                    typist.setStatus(c.lang, key, if (status == WordStatus.KNOWN) WordStatus.NEW else WordStatus.KNOWN)
-                    ui.card = null
-                }
-                if (rest.isNotEmpty()) Box(
-                    Modifier.width(44.dp).height(36.dp).clip(RoundedCornerShape(8.dp)).background(if (more) Color(0xFF3A3A3C) else Color(0xFF2A2A2C))
-                        .combinedClickable(onClick = { more = !more }),
-                    contentAlignment = Alignment.Center,
-                ) { Icon(Icons.book, "Dictionary", tint = Colors.muted, modifier = Modifier.size(17.dp)) }
-                Box(
-                    Modifier.width(44.dp).height(36.dp).clip(RoundedCornerShape(8.dp)).background(VIOLET_BG)
-                        .combinedClickable(onClick = {
-                            val reading = card?.reading?.takeIf { it.isNotBlank() } ?: c.reading.takeIf { key == c.word }
-                            typist.openAsk(askAbout(key, ui.strip?.text), key, reading.orEmpty())
-                        }),
-                    contentAlignment = Alignment.Center,
-                ) { Icon(Icons.spark, "Ask", tint = VIOLET, modifier = Modifier.size(17.dp)) }
-            }
-        }
-    }
-}
-
-@OptIn(ExperimentalFoundationApi::class)
-@Composable
-internal fun androidx.compose.foundation.layout.RowScope.StatusButton(label: String, on: Boolean, onTap: () -> Unit) {
-    Box(
-        Modifier.weight(1f).height(36.dp).clip(RoundedCornerShape(8.dp))
-            .background(if (on) Color(0xFF3A2422) else Color(0xFF2A2A2C)).combinedClickable(onClick = onTap),
-        contentAlignment = Alignment.Center,
-    ) { Text(label, color = if (on) Colors.accent else Colors.fg, fontSize = 13.sp) }
 }
 
 private val VIOLET = Color(0xFFB9A4FF)

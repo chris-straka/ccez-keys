@@ -40,6 +40,19 @@ from [Tatoeba](https://tatoeba.org)'s sentences (CC BY 2.0 FR).
   **cjk-decomp** (Gavin Grover, fork by Aaron Madlon-Kay), MIT, and
   **Unihan** (Unicode 17.0.0), © Unicode, Inc., Unicode License V3.
 
+## Android Inspect
+
+`scripts/inspect-data.py` builds the tables under `android/app/src/main/assets/inspect/`.
+Each data set keeps its own licence. The app includes the licence texts there.
+
+- Readings and stroke counts include [Unihan 17](https://www.unicode.org/Public/17.0.0/ucd/Unihan.zip),
+  © 1991–2026 Unicode, Inc., Unicode License V3.
+- [Make Me a Hanzi](https://github.com/skishore/makemeahanzi/tree/bddc96d41bef78427ed0e034e9f7e31d71fd1b92)
+  supplies readings, glosses, radicals, components and roles from
+  `dictionary.txt` (LGPL 3 or later, see `NOTICE.txt`). The separate
+  stroke tables retain the medians from `graphics.txt` with the vertical
+  axis flipped (Arphic Public License, see `ARPHICPL.TXT`).
+
 ## Menu bar icon (macOS)
 
 - `desktop/assets/menubar-feather-16.png` / `-32.png`: status bar feather from

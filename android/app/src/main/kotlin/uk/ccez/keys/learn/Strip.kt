@@ -71,6 +71,8 @@ data class CardView(
     val article: String? = null,
     /** Opened from the word to review (else from the strip's line). */
     val review: Boolean = false,
+    /** Shared by updates to this opening only, including an arriving AI gloss. */
+    val opening: Any = Any(),
 )
 
 /**
@@ -550,33 +552,49 @@ class Strip(private val ui: UiState) {
         return true
     }
 
-    /** A word's card with no sentence around it (a word to review): said as it opens. */
-    fun openWord(lang: String, word: String) {
-        ui.card?.let { c -> if (c.lang == lang && c.word == word) { ui.card = null; return } }
-        Speaker.say(app, word, lang)
+    /** A model download must not block Inspect or the speaker. Never replace
+     * a newer card, even if the user reopened the same word. */
+    private fun fillMissingMeaning(view: CardView) {
+        if (!view.card?.meanings.isNullOrEmpty()) return
         app.scope.launch {
-            val card = engine.wordCard(lang, word, "")
-            val meaning = if (card?.meanings.isNullOrEmpty()) Translator.translate(word, lang, defaultLang()) else null
-            val reading = card?.reading?.takeIf { it.isNotEmpty() && it != word }.orEmpty()
-            val view = CardView(lang, word, card?.lemma.orEmpty(), card, meaning, reading, null, null, asking = false, article = Review.article(word, card?.article.orEmpty()), review = true)
-            // Only if that word is still the one to review.
-            withContext(Dispatchers.Main) { if (ui.review?.let { it.lang == lang && it.word == word } == true) ui.card = view }
+            val text = Translator.translate(view.lemma.ifEmpty { view.word }, view.lang, defaultLang()) ?: return@launch
+            withContext(Dispatchers.Main) {
+                ui.card?.takeIf { it.opening === view.opening }?.let { ui.card = it.copy(meaning = text) }
+            }
         }
     }
 
-    fun pronounce(word: String, lang: String) {
-        Speaker.say(app, word, lang, allowMac = ai && !ui.password && !uk.ccez.keys.core.looksSecret(source))
+    /** A word's card with no sentence around it (a word to review). */
+    fun openWord(lang: String, word: String) {
+        ui.card?.let { c -> if (c.lang == lang && c.word == word) { ui.card = null; return } }
+        Speaker.say(app, word, lang, Speech.Automatic)
+        app.scope.launch {
+            val card = engine.wordCard(lang, word, "")
+            val reading = card?.reading?.takeIf { it.isNotEmpty() && it != word }.orEmpty()
+            val view = CardView(lang, word, card?.lemma.orEmpty(), card, null, reading, article = Review.article(word, card?.article.orEmpty()), review = true)
+            // Only if that word is still the one to review.
+            withContext(Dispatchers.Main) {
+                if (cardCurrent(view, null, ui.review)) {
+                    ui.card = view
+                    fillMissingMeaning(view)
+                }
+            }
+        }
+    }
+
+    internal fun pronounce(word: String, lang: String, speech: Speech) {
+        val review = speech == Speech.Button && ui.card?.review == true
+        Speaker.say(app, word, lang, speech, allowMac = !ui.password && (review || (ai && !uk.ccez.keys.core.looksSecret(source))))
     }
 
     fun open(lang: String, w: StripWord) {
         // The same word again: its card closes.
         ui.card?.let { c -> if (c.lang == lang && c.word == w.text) { ui.card = null; return } }
         // Heard as it opens.
-        pronounce(w.text, lang)
+        pronounce(w.text, lang, Speech.Automatic)
         val said = source
         app.scope.launch {
             val card = engine.wordCard(lang, w.text, w.lemma)?.let { c -> c.copy(meanings = inContext(c.meanings, said)) }
-            val meaning = if (card?.meanings.isNullOrEmpty()) Translator.translate(w.lemma.ifEmpty { w.text }, lang, defaultLang()) else null
             // The reading as a single line for the card.
             val reading = w.reading(lang)
             // In this sentence: the AI's gloss (kept on disk), else asked now.
@@ -591,10 +609,11 @@ class Strip(private val ui: UiState) {
             val at = line.indexOfFirst { it === w }
             val before = (at - 1 downTo 0).map { line[it] }.firstOrNull { it.word }?.text.orEmpty()
             val article = articleFrom(lang, before, card?.lemma?.ifEmpty { null } ?: w.text)
-            val view = CardView(lang, w.text, w.lemma, card, meaning, reading, here, note, asking = known == null && aiKey != null, article = article)
+            val view = CardView(lang, w.text, w.lemma, card, null, reading, here, note, asking = known == null && aiKey != null, article = article)
             // Only if the word is still on the line (typing may have moved it on meanwhile).
             val shown = withContext(Dispatchers.Main) { cardCurrent(view, ui.strip, null).also { if (it) ui.card = view } }
             if (!shown) return@launch
+            fillMissingMeaning(view)
             // Asked once, even if the card is closed and opened again before the answer.
             if (known != null || aiKey == null || !asking.add(key)) return@launch
             val got = try {

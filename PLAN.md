@@ -1,3 +1,14 @@
+# Android word cards, 2026-12-16
+
+- The word card and Inspect share the keyboard space. Tap Inspect or hold
+  the heading for Chinese, Korean, Arabic and Hindi. Inspect follows the
+  spelling on the line. Vocabulary status still follows the dictionary form.
+- Preview taps, holds and review cards speak once on a quiet phone. Check
+  for playback again when the paired or Android voice is ready. Only a
+  speaker button overrides playback. Skipped words never queue.
+- Hanzi tables are built by `scripts/inspect-data.py`. Other scripts split
+  on the device. No lookup sends typed text to another service.
+
 # Android preview, 2026-12-15
 
 - Ask answers the question directly. The selected word and sentence give

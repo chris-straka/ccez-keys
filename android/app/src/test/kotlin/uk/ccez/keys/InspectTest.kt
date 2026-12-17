@@ -1,0 +1,82 @@
+package uk.ccez.keys
+
+import java.io.File
+import org.junit.Assert.*
+import org.junit.Test
+import uk.ccez.keys.learn.HanBook
+import uk.ccez.keys.learn.Speech
+import uk.ccez.keys.learn.inspectWord
+
+class InspectTest {
+    @Test fun quietPhoneOnlyForAutomaticSpeech() {
+        var playing = false
+        fun ready() = Speech.Automatic.allowed { playing }
+        assertTrue(ready())
+        playing = true // e.g. music started before the paired voice arrived
+        assertFalse(ready())
+        assertTrue(Speech.Button.allowed { playing })
+        playing = false
+        assertTrue(ready())
+    }
+
+    @Test fun onlyShowInspectForSupportedLetters() {
+        assertTrue(inspectWord("fr", "déjà").isEmpty())
+        assertTrue(inspectWord("ar", "١٢٣").isEmpty())
+        assertTrue(inspectWord("hi", "।").isEmpty())
+        assertTrue(inspectWord("zh", "，。").isEmpty())
+        assertEquals(listOf("明", "天"), inspectWord("zh", "明天！").map { it.glyph })
+    }
+
+    @Test fun offlineHanziHaveStrokesAndNavigableParts() {
+        val book = HanBook { File("src/main/assets", it).inputStream() }
+        val ming = book.lookup('明')
+        assertEquals("míng", ming.reading)
+        assertEquals(8, ming.strokes.size)
+        assertEquals(listOf("日", "月"), ming.parts.map { it.glyph })
+        assertEquals(listOf("rì", "yuè"), ming.parts.map { it.reading })
+        assertEquals(4, book.lookup(ming.parts.first().glyph.single()).strokes.size)
+        assertEquals(listOf("meaning", "sound"), book.lookup('语').parts.map { it.note })
+        assertEquals("水", book.lookup('水').glyph)
+        assertEquals("㐀", book.lookup('㐀').glyph)
+        assertEquals("⺍", book.lookup('学').parts.first().glyph)
+    }
+
+    @Test fun joiningAndVowelsBelongToTheirArabicLetter() {
+        val units = inspectWord("ar", "كِتَاب")
+        assertEquals(listOf("initial", "medial", "final", "isolated"), units.map { it.note })
+        assertEquals("كِ\u200d", units.first().glyph)
+        assertEquals("كِ", units.first().say)
+        assertEquals("i", units.first().parts.last().reading)
+        assertEquals("باء", units.last().say)
+        assertEquals(listOf("isolated", "initial", "medial", "final"), units.last().parts.map { it.note })
+        assertEquals(2, units[2].parts.size)
+        assertEquals("yāʾ", inspectWord("ar", "ي").single().reading)
+        assertEquals(3, inspectWord("ar", "شَّ").single().parts.size)
+    }
+
+    @Test fun hindiSignsAndConjunctsStayTogether() {
+        val hindi = inspectWord("hi", "हिन्दी")
+        assertEquals(listOf("हि", "न्दी"), hindi.map { it.glyph })
+        assertEquals(listOf("hi", "ndī"), hindi.map { it.reading })
+        assertEquals("इ", hindi.first().parts.last().say)
+        assertEquals(listOf("न", "◌्", "द", "◌ी"), hindi.last().parts.map { it.glyph })
+        assertEquals("स्ते", inspectWord("hi", "नमस्ते").last().glyph)
+        assertEquals("kṣi", inspectWord("hi", "क्षि").single().reading)
+        assertEquals("fī", inspectWord("hi", "फ़ी").single().reading)
+        assertEquals("r", inspectWord("hi", "घर").last().reading)
+    }
+
+    @Test fun koreanLettersKeepTheirRoleAndName() {
+        val korean = inspectWord("ko", "한국어")
+        assertEquals(listOf("han", "guk", "eo"), korean.map { it.reading })
+        assertEquals(listOf("ㅎ", "ㅏ", "ㄴ"), korean.first().parts.map { it.glyph })
+        assertEquals("silent", korean.last().parts.first().reading)
+        assertEquals("이응", korean.last().parts.first().say)
+        assertEquals("ㅄ", inspectWord("ko", "값").single().parts.last().glyph)
+        for (c in '가'..'힣') {
+            val parts = inspectWord("ko", "$c").single().parts
+            assertTrue(parts.all { it.say.isNotEmpty() })
+            assertEquals("$c", Hangul.compose(parts.joinToString("") { it.glyph }))
+        }
+    }
+}
