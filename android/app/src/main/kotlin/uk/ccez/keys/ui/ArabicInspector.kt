@@ -70,8 +70,8 @@ internal fun arabicLetterAt(boxes: List<Rect>, x: Float): Int {
     return i
 }
 
-/** Consume the gesture before the surrounding card can treat it as a
- * swipe to dismiss. Keep the pointer across a late tashkeel update. */
+/** A slide over the word selects letters. Only swipes starting outside
+ * it can go back to the card. Keep the pointer across a late tashkeel update. */
 @Composable
 private fun Modifier.followLetter(onPoint: (Float?) -> Unit): Modifier {
     val point by rememberUpdatedState(onPoint)
@@ -134,7 +134,7 @@ private fun HintBubble(text: String, width: Int) {
 internal fun ArabicWord(
     word: String, modifier: Modifier, onInspect: (() -> Unit)? = null,
     units: List<Piece> = emptyList(), index: Int = 0, select: (Int) -> Unit = {},
-    hint: ArabicHint? = null,
+    hint: ArabicHint? = null, onBack: (() -> Unit)? = null,
 ) {
     val text = remember(word) { arabicSpelling(word) }
     val range = units.getOrNull(index)?.span
@@ -209,6 +209,7 @@ internal fun ArabicWord(
                     customActions = buildList {
                         if (index < units.lastIndex) add(CustomAccessibilityAction("Next letter") { select(index + 1); true })
                         if (index > 0) add(CustomAccessibilityAction("Previous letter") { select(index - 1); true })
+                        if (onBack != null) add(CustomAccessibilityAction("Back to card") { onBack(); true })
                     }
                 }
             }
@@ -229,8 +230,7 @@ internal fun ColumnScope.ArabicInspector(
     val hint = remember(index) { ArabicHint(scope) }
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
         WordAudio { speak(word) }
-        ArabicWord(word, Modifier.weight(1f), units = units, index = index, select = select, hint = hint)
-        CardAction(Icons.backRtl, "Back to card", tap = close)
+        ArabicWord(word, Modifier.weight(1f), units = units, index = index, select = select, hint = hint, onBack = close)
     }
     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
         BoxWithConstraints(Modifier.fillMaxWidth().weight(1f, fill = false).verticalScroll(rememberScrollState())) {

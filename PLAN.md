@@ -18,7 +18,8 @@
   Keep the bottom of Inspect free of instructions and transliterations.
 - Touch the enlarged Arabic word to select a letter. Sliding over it
   updates the forms and keeps hamza and vowel marks with their letter.
-  The card can still be dismissed with a swipe outside the word.
+  In Arabic Inspect a right swipe outside the word returns to the
+  card. Swipe right again to close it. Tapping outside closes both.
 
 # Android preview, 2026-12-15
 

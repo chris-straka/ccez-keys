@@ -85,7 +85,7 @@ fun BoxScope.CardOverlay(c: CardView, ui: UiState, typist: Typist) = key(c.openi
                     onDragEnd = {
                         val open = ui.card
                         if (distance >= threshold && open?.lang == c.lang && open.word == c.word) {
-                            ui.card = null
+                            if (inspecting && c.lang == "ar") inspecting = false else ui.card = null
                             typist.tick()
                         }
                     },

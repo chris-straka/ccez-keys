@@ -34,6 +34,8 @@ Hold a letter, a form or a mark to see its Arabic name above the word
 until you lift your finger. Tap a mark for its sound. In سُؤَال, for
 example, tap ◌َ for *a* or hold it for فَتْحَة.
 For a long word, keep your thumb near an edge to scroll.
+Swipe right across the forms to return to the meaning. Swipe right
+again to close the card, or tap outside to close both at once.
 On either screen the speaker reads the whole word.
 Copy keeps the original spelling. Exploring letters is silent and
 works offline with the marks already on the word.

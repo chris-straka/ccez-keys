@@ -103,13 +103,13 @@ svg.i { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-widt
 .card .forms span { height: 62px; flex-direction: column; gap: 0; }
 .card .forms .active { background: #452e29; color: #ffad93; }
 .card .forms .active small { color: inherit; }
-#inspect-arabic .joined { flex:1; min-width:0; color:#faf8f8; text-align:right; font-weight:500; font-size:clamp(32px, 15vw, 56px); line-height:1.6; padding-inline:4px; white-space:nowrap; touch-action:none; user-select:none; cursor:pointer; }
+#inspect-arabic .joined { margin-left:auto; min-width:0; color:#faf8f8; text-align:right; font-weight:500; font-size:clamp(32px, 15vw, 56px); line-height:1.6; padding-inline:4px; white-space:nowrap; touch-action:none; user-select:none; cursor:pointer; }
 #inspect-arabic .joined .active { color:#ffad93; }
 #inspect-arabic .card { gap:10px; }
 #inspect-arabic .forms { gap:5px; touch-action:none; user-select:none; }
 #inspect-arabic .forms span { cursor:pointer; }
 #inspect-arabic .mark { display:grid; place-items:center; padding:0; margin-right:6px; width:46px; height:62px; border:1px solid #745044; border-radius:12px; color:#ffad93; background:transparent; font:30px system-ui; cursor:pointer; touch-action:none; }
-#inspect-arabic .study { position:relative; -webkit-tap-highlight-color:transparent; }
+#inspect-arabic .study { position:relative; touch-action:pan-y; -webkit-tap-highlight-color:transparent; }
 .wrap:has(#inspect-arabic:not([hidden]) output:not(:empty)) select { visibility:hidden; }
 #inspect-arabic output { position:absolute; z-index:1; bottom:100%; left:50%; transform:translateX(-50%); pointer-events:none; white-space:nowrap; text-align:center; color:#ffad93; font-size:22px; padding:2px 14px; border-radius:12px; background:#302e34; box-shadow:0 2px 9px #1118; }
 #inspect-arabic output:empty { display:none; }
@@ -303,7 +303,7 @@ svg.i { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-widt
     </figure>
     <figure id="inspect-arabic">
       <div class="study"><div class="card">
-        <div class="top"><span class="action play"><svg class="i"><use href="#spk"/></svg></span><div class="joined" lang="ar" dir="rtl" tabindex="0" role="slider" aria-label="سُؤَال" aria-valuemin="1" aria-valuemax="4"><span>سُ</span><span>ؤَ</span><span>ا</span><span>ل</span></div><a href="#word-arabic" class="action" aria-label="Back to card"><svg class="i" style="transform:rotate(180deg)"><use href="#prev"/></svg></a></div>
+        <div class="top"><span class="action play"><svg class="i"><use href="#spk"/></svg></span><div class="joined" lang="ar" dir="rtl" tabindex="0" role="slider" aria-label="سُؤَال" aria-valuemin="1" aria-valuemax="4"><span>سُ</span><span>ؤَ</span><span>ا</span><span>ل</span></div></div>
         <div class="pieces forms" dir="rtl"></div>
         <output aria-live="polite" dir="auto"></output>
       </div></div>
@@ -885,6 +885,28 @@ joined.onkeydown = event => {
   const index = Number(joined.getAttribute('aria-valuenow')) - 1;
   if (event.key === 'ArrowLeft') showLetter(index + 1);
   if (event.key === 'ArrowRight') showLetter(index - 1);
+};
+// Sliding on the word stays in Inspect. Swipe elsewhere to go back.
+let start;
+arabic.onpointerdown = event => {
+  if (!event.isPrimary || joined.contains(event.target)) return;
+  start = event;
+  event.target.setPointerCapture(event.pointerId);
+};
+arabic.onpointercancel = () => { start = null; };
+arabic.onpointerup = event => {
+  if (start?.pointerId !== event.pointerId) return;
+  const dx = event.clientX - start.clientX;
+  const dy = event.clientY - start.clientY;
+  start = null;
+  if (dx >= 48 && dx > Math.abs(dy)) {
+    held = true;
+    reveal();
+    location.hash = 'word-arabic';
+  }
+};
+arabic.onkeydown = event => {
+  if (event.key === 'Escape') location.hash = 'word-arabic';
 };
 showLetter(0);
 
