@@ -43,7 +43,7 @@ internal val Well = Color(0xFF302E34)
 internal val Tile = RoundedCornerShape(12.dp)
 private val Edge = Color(0xFF39373E)
 private val Accent = Color(0xFFCFC4FB)
-private val Highlight = Color(0xFF452E29)
+internal val Highlight = Color(0xFF452E29)
 
 @Composable
 internal fun CardAction(

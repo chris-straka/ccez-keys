@@ -13,6 +13,7 @@ internal data class Piece(
     val say: String = glyph,
     val parts: List<Piece> = emptyList(),
     val strokes: List<String> = emptyList(),
+    val forms: List<Piece> = emptyList(),
 )
 
 internal fun inspectWord(lang: String, word: String): List<Piece> {
@@ -118,16 +119,19 @@ private fun arabic(text: String): List<Piece> {
         val before = joins(i - 1)
         val after = joins(i)
         val position = if (before && after) "medial" else if (before) "final" else if (after) "initial" else "isolated"
-        val shape = (if (before) "\u200d" else "") + unit + (if (after) "\u200d" else "")
-        val parts = if (marks.isNotEmpty()) listOf(base) + marks else buildList {
+        // Tatweel shows where the letter joins even if the outer paragraph
+        // is LTR and the shaper discards a trailing zero-width joiner.
+        val shape = (if (before) "ـ" else "") + unit + (if (after) "ـ" else "")
+        val forms = if (marks.isNotEmpty()) emptyList() else buildList {
             add(base.copy(note = "isolated"))
             if (c.first() !in NO_NEXT_JOIN) {
-                add(base.copy(glyph = "$c\u200d", note = "initial"))
-                add(base.copy(glyph = "\u200d$c\u200d", note = "medial"))
+                add(base.copy(glyph = "${c}ـ", note = "initial"))
+                add(base.copy(glyph = "ـ${c}ـ", note = "medial"))
             }
-            if (c != "ء") add(base.copy(glyph = "\u200d$c", note = "final"))
+            if (c != "ء") add(base.copy(glyph = "ـ$c", note = "final"))
         }
-        Piece(shape, reading, name, position, if (marks.isEmpty()) name else unit, parts)
+        if (marks.isNotEmpty()) Piece(shape, reading, name, position, unit, listOf(base) + marks)
+        else Piece(shape, reading, name, position, name, forms = forms)
     }
 }
 

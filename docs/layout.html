@@ -116,6 +116,9 @@ svg.i { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-widt
 .card .detail .action { margin-left: auto; }
 .card .pieces span { height: 54px; font-size: 22px; gap: 9px; }
 .card .pieces small { font-size: 12px; line-height: 1.3; }
+.card .forms span { height: 62px; flex-direction: column; gap: 0; }
+.card .forms .active { background: #452e29; color: #ffad93; }
+.card .forms .active small { color: inherit; }
 /* AI note */
 .note { background: var(--k-aibg); border-bottom: 1px solid #2f2650; padding: 8px 10px 9px 12px; display: flex; gap: 10px; align-items: flex-start; }
 .note .body { flex: 1; min-width: 0; display: grid; gap: 2px; }
@@ -294,6 +297,14 @@ svg.i { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-widt
         <div class="pieces"><span>ㅎ <small>h<br>initial</small></span><span>ㅏ <small>a<br>vowel</small></span><span>ㄴ <small>n<br>final</small></span></div>
       </div></div>
       <figcaption><b>Inspect · Korean</b>Pick a syllable to see its letters. Arabic shows joined letters and vowel marks, Hindi keeps conjuncts and vowel signs together.</figcaption>
+    </figure>
+    <figure id="inspect-arabic">
+      <div class="study"><div class="card">
+        <div class="top"><span class="action"><svg class="i"><use href="#prev"/></svg></span><div class="units" dir="rtl"><span class="on">يـ</span><span>ـو</span><span>م</span></div><span class="action play"><svg class="i"><use href="#spk"/></svg></span></div>
+        <div class="detail"><b dir="rtl">يـ</b><div><span class="pronunciation">yāʾ</span><br>ياء<br><small>initial</small></div><span class="action"><svg class="i"><use href="#spk"/></svg></span></div>
+        <div class="pieces forms" dir="rtl"><span>ي<small>isolated</small></span><span class="active">يـ<small>initial</small></span><span>ـيـ<small>medial</small></span><span>ـي<small>final</small></span></div>
+      </div></div>
+      <figcaption><b>Inspect · Arabic</b>Compare the joined forms side by side. The highlighted one appears in the word. On a marked letter, tap a vowel to inspect it.</figcaption>
     </figure>
   </div>
   <div class="screens">

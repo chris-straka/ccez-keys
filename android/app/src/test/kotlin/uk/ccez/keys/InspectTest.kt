@@ -44,12 +44,15 @@ class InspectTest {
     @Test fun joiningAndVowelsBelongToTheirArabicLetter() {
         val units = inspectWord("ar", "كِتَاب")
         assertEquals(listOf("initial", "medial", "final", "isolated"), units.map { it.note })
-        assertEquals("كِ\u200d", units.first().glyph)
+        assertEquals("كِـ", units.first().glyph)
         assertEquals("كِ", units.first().say)
         assertEquals("i", units.first().parts.last().reading)
         assertEquals("باء", units.last().say)
-        assertEquals(listOf("isolated", "initial", "medial", "final"), units.last().parts.map { it.note })
-        assertEquals(2, units[2].parts.size)
+        assertEquals(listOf("isolated", "initial", "medial", "final"), units.last().forms.map { it.note })
+        assertEquals(2, units[2].forms.size)
+        val day = inspectWord("ar", "يوم")
+        assertEquals(listOf("يـ", "ـو", "م"), day.map { it.glyph })
+        for (unit in day) assertEquals(unit.glyph, unit.forms.single { it.note == unit.note }.glyph)
         assertEquals("yāʾ", inspectWord("ar", "ي").single().reading)
         assertEquals(3, inspectWord("ar", "شَّ").single().parts.size)
     }

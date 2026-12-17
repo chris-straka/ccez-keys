@@ -94,6 +94,23 @@ internal fun ColumnScope.Inspector(c: CardView, units: List<Piece>, typist: Typi
                 CardAction(Icons.sound, "Hear selection") { say(piece.say) }
             }
             CompositionLocalProvider(LocalLayoutDirection provides direction) {
+                if (piece.forms.isNotEmpty()) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        for (form in piece.forms) {
+                            val used = form.note == piece.note
+                            Column(
+                                Modifier.weight(1f).clip(Tile).background(if (used) Highlight else Well)
+                                    .semantics { selected = used }.clickable(role = Role.Button) { path = path + form }
+                                    .heightIn(min = 62.dp).padding(vertical = 4.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.Center,
+                            ) {
+                                Text(form.glyph, color = if (used) Peach else Ink, fontSize = 22.sp)
+                                Text(form.note, color = if (used) Peach else Secondary, fontSize = 12.sp)
+                            }
+                        }
+                    }
+                }
                 piece.parts.chunked(if (piece.parts.size == 4) 2 else 3).forEach { row ->
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         for (part in row) Part(part) {
