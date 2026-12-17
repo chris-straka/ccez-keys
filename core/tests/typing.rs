@@ -399,6 +399,28 @@ fn rarer_real_words_are_left_alone() {
 }
 
 #[test]
+fn cursor_offers_whole_word_fixes_even_for_valid_spellings() {
+    let e = engine(&["fr", "de"]);
+    let edits = |left: &str, right: &str| e.corrections_at("fr".into(), left.into(), left.into(), right.into());
+    for (left, right, expected) in [
+        ("bon", "our", "bonjour"),
+        ("bo", "nnjour", "bonjour"),
+        ("maio", "sn", "maison"),
+        ("mais", "pn", "maison"),
+        ("c", "est", "c'est"),
+        ("déj", "a", "déjà"),
+    ] {
+        let fixes = edits(left, right);
+        assert!(fixes.iter().any(|w| w == expected), "{left}|{right}: {fixes:?}");
+        assert!(!fixes.contains(&format!("{left}{right}")));
+    }
+    assert_eq!(fix(&e, "fr", "poison"), None);
+    assert!(edits("pois", "on").iter().any(|w| w == "poisson"));
+    e.remove_word("fr".into(), "poisson".into());
+    assert!(!edits("pois", "on").iter().any(|w| w == "poisson"));
+}
+
+#[test]
 fn letters_typed_in_front_of_a_word() {
     // "dictatio|n" and "dict|n": the n after the cursor counts.
     let e = engine(&["en", "fr"]);

@@ -1,8 +1,9 @@
 # Android corrections, 2026-12-17
 
-- Tap inside a word to see a dictionary spelling with an apostrophe or
-  hyphen at the cursor, even when the original spelling is valid. Picking
-  the suggestion replaces just that word. The lookup stays on the device.
+- Tap a word for close spellings in the active dictionary. Edits near the
+  cursor rank higher, even when both spellings are valid. For example, tap
+  inside « poison » to pick « poisson ». Only that word changes, and the
+  lookup stays on the device.
 
 # Android word cards, 2026-12-17
 

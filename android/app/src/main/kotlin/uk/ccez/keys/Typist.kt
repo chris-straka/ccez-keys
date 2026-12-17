@@ -169,10 +169,13 @@ class Typist(private val service: KeysService, private val ui: UiState) : Keyboa
 
     /** When the typist last did something here (a key, a pick): selection news soon after is ours. */
     private var actedAt = 0L
+    /** A cursor move asks for alternatives even for a correctly spelled word. */
+    private var editingWord = false
     /** The last key was delete: the text is being taken back, the AI not asked about it yet. */
     private var deleting = false
     private fun acted(keepReview: Boolean = false) {
         actedAt = SystemClock.uptimeMillis()
+        editingWord = false
         deleting = false
         ui.remove = null
         if (keepReview) return
@@ -201,6 +204,7 @@ class Typist(private val service: KeysService, private val ui: UiState) : Keyboa
 
     fun start(info: EditorInfo) {
         inbox?.cancel()
+        editingWord = false
         strip.leaveField()
         editor = info
         // Another field, or this one reset (a sent message): its text afresh,
@@ -778,9 +782,8 @@ class Typist(private val service: KeysService, private val ui: UiState) : Keyboa
     private var lastSuggest: Triple<String, String, uk.ccez.keys.core.Suggestions>? = null
 
     /** Ordered with the text before in mind (the word before, the paragraph). */
-    private fun suggestFor(typed: String, suffix: String = ""): uk.ccez.keys.core.Suggestions {
-        // The ranker expects the entire word at the end of its context.
-        val before = ic?.getTextBeforeCursor(CachedInput.READ, 0)?.toString().orEmpty() + suffix
+    private fun suggestFor(typed: String): uk.ccez.keys.core.Suggestions {
+        val before = ic?.getTextBeforeCursor(CachedInput.READ, 0)?.toString().orEmpty()
         val key = "$lang\u0000$before"
         return lastSuggest?.takeIf { it.first == key && it.second == typed }?.third
             ?: engine.suggestIn(lang, typed, before).also { lastSuggest = Triple(key, typed, it) }
@@ -1024,7 +1027,8 @@ class Typist(private val service: KeysService, private val ui: UiState) : Keyboa
             around = null
             // Still the word it was worked out for (the cursor may have moved since).
             val now = ic.getSelectedText(0).isNullOrEmpty() &&
-                ic.getTextBeforeCursor(before.length, 0)?.toString() == before && ic.getTextAfterCursor(after.length, 0)?.toString() == after
+                ic.getTextBeforeCursor(40, 0)?.toString()?.takeLastWhile(::isWordChar) == before &&
+                ic.getTextAfterCursor(40, 0)?.toString()?.takeWhile(::isWordChar) == after
             if (!now) {
                 updateBar()
                 return
@@ -1253,22 +1257,23 @@ class Typist(private val service: KeysService, private val ui: UiState) : Keyboa
                 }
             }
         }
-        if (word.isEmpty() && !password && !numeric && !noCorrect && !noSpaces()) {
+        if (word.isEmpty() && !password && !numeric && !rawKeys && !noCorrect && !noSpaces()) {
             val ic = ic
-            val tail = ic?.getTextBeforeCursor(40, 0)?.toString().orEmpty().takeLastWhile(::isWordChar)
+            val before = ic?.getTextBeforeCursor(CachedInput.READ, 0)?.toString().orEmpty()
+            val tail = before.takeLast(40).takeLastWhile(::isWordChar)
             val head = ic?.getTextAfterCursor(40, 0)?.toString().orEmpty().takeWhile(::isWordChar)
             val whole = tail + head
-            if (tail.isNotEmpty() && whole.length in 2..39 && whole.any { it.isLetter() }) {
-                val s = suggestFor(whole, head)
-                // The cursor can disambiguate two valid spellings. Only
-                // suggest a join at this precise gap, never auto-apply it.
-                val joined = if (tail.last().isLetter() && head.firstOrNull()?.isLetter() == true) {
-                    listOf("'", "’", "-").map { tail + it + head }
-                        .filter { engine.knowsWord(lang, it) }
-                } else emptyList()
-                val fixes = if (s.correction != null || !s.typedKnown) listOfNotNull(s.correction) + s.words else emptyList()
-                val offered = (joined + fixes).filterNot { it.equals(whole, ignoreCase = true) }
-                    .distinctBy { it.lowercase().replace('’', '\'') }
+            if ((editingWord || tail.isNotEmpty()) && whole.length in 2..39 && whole.any { it.isLetter() } &&
+                ic?.getSelectedText(0).isNullOrEmpty()) {
+                val offered = if (editingWord || head.isNotEmpty()) {
+                    engine.correctionsAt(lang, before, tail, head)
+                } else {
+                    // Without a tap, leave ordinary next-word predictions alone.
+                    val s = suggestFor(whole)
+                    if (s.correction == null && s.typedKnown) emptyList()
+                    else (listOfNotNull(s.correction) + s.words).filterNot { it.equals(whole, ignoreCase = true) }
+                        .distinctBy { it.lowercase().replace('’', '\'') }
+                }
                 if (offered.isNotEmpty()) {
                     around = tail to head
                     ui.bar = Bar.Words(offered.getOrNull(1), offered[0], offered.getOrNull(2), true, null)
@@ -1353,7 +1358,7 @@ class Typist(private val service: KeysService, private val ui: UiState) : Keyboa
         if (now != null && (now.first != newStart || now.second != newEnd)) return
         // A quick tap back into an earlier word can arrive within the
         // usual grace period for a key's own selection notification.
-        val movedBack = !deleting && newStart in 1 until oldStart && newStart == newEnd
+        val movedBack = !deleting && newStart in 0 until oldStart && newStart == newEnd
         val ours = !movedBack && SystemClock.uptimeMillis() - actedAt < 400
         val composing = word.isNotEmpty() || conv.isNotEmpty() || romaji.isNotEmpty()
         if (composing) {
@@ -1374,6 +1379,7 @@ class Typist(private val service: KeysService, private val ui: UiState) : Keyboa
             return
         }
         // The cursor really moved: what was about the last word no longer applies.
+        editingWord = newStart >= 0 && newStart == newEnd
         fix = null
         lastFace = null
         autoSpace = false

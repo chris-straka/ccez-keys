@@ -229,6 +229,43 @@ fn context_words<'a>(lang: &'a Lang, ctx: &Context, typed: &str) -> Vec<&'a crat
 
 /// Suggestions for `typed`, ordered with what came before it in mind.
 pub fn suggest_in(lang: &Lang, others: &[&Lang], typed: &str, ctx: &Context, keys: &Neighbours, autocorrect: bool) -> Suggestions {
+    rank(lang, others, typed, ctx, keys, Request::Typing { autocorrect })
+}
+
+/// Picking a correction is explicit, even if the original is a valid word.
+/// Keep the cursor in letters of the folded word, independent of UTF-16 offsets.
+pub fn corrections_at(lang: &Lang, left: &str, right: &str, ctx: &Context, keys: &Neighbours) -> Vec<String> {
+    let typed = format!("{left}{right}");
+    if leave_alone(&typed) || typed.chars().count() < 2 {
+        return vec![];
+    }
+    let request = Request::Editing { left: fold(left), right: fold(right) };
+    rank(lang, &[], &typed, ctx, keys, request).words
+}
+
+enum Request {
+    Typing { autocorrect: bool },
+    Editing { left: String, right: String },
+}
+
+// A missing letter at the tap, then a change to either adjacent letter.
+// The rest of the word still matters if the tap was imprecise.
+fn tap_bonus(left: &str, right: &str, word: &str) -> f32 {
+    let same_left = word.starts_with(left);
+    let same_right = word.ends_with(right);
+    if same_left && same_right {
+        return SHOW_EDIT;
+    }
+    let mut l = left.chars();
+    let mut r = right.chars();
+    l.next_back();
+    r.next();
+    if word.starts_with(l.as_str()) && word.ends_with(r.as_str()) { SHOW_FIRST } else { 0.0 }
+}
+
+fn rank(lang: &Lang, others: &[&Lang], typed: &str, ctx: &Context, keys: &Neighbours, request: Request) -> Suggestions {
+    let editing = matches!(request, Request::Editing { .. });
+    let autocorrect = matches!(request, Request::Typing { autocorrect: true });
     let n = typed.chars().count();
     let max = match n {
         0 => return Suggestions { words: vec![], correction: None, typed_known: false },
@@ -237,12 +274,13 @@ pub fn suggest_in(lang: &Lang, others: &[&Lang], typed: &str, ctx: &Context, key
         _ => 2.0,
     };
     let own = own_logf(lang, typed);
+    let max = if editing && own.is_some() { 1.0 } else { max };
     // How common the word is, as typed, in the other languages typed in.
     let other = others.iter().filter_map(|o| own_logf(o, typed)).reduce(f32::max);
     let typed_known = own.is_some() || others.iter().any(|o| o.knows(typed));
     let mut scored: Vec<Scored> = lang
         .lex
-        .search(typed, max, 4, keys)
+        .search(typed, max, if editing { 0 } else { 4 }, keys)
         .into_iter()
         .map(|c| {
             let e = &lang.lex.entries[c.id as usize];
@@ -262,20 +300,27 @@ pub fn suggest_in(lang: &Lang, others: &[&Lang], typed: &str, ctx: &Context, key
     let mut ranked: Vec<(f32, &str)> = scored
         .iter()
         .map(|c| {
-            let differs = fold(c.word).chars().next() != first;
-            let shown = c.logf - SHOW_EDIT * c.cost - FAR_WEIGHT * (c.cost - 1.0).max(0.0) - if c.completion { SHOW_COMPLETION } else { 0.0 } - if differs { SHOW_FIRST } else { 0.0 };
+            let folded = fold(c.word);
+            let position = match &request {
+                Request::Editing { left, right } => tap_bonus(left, right, &folded),
+                Request::Typing { .. } if folded.chars().next() != first => -SHOW_FIRST,
+                _ => 0.0,
+            };
+            let shown = c.logf - SHOW_EDIT * c.cost - FAR_WEIGHT * (c.cost - 1.0).max(0.0) - if c.completion { SHOW_COMPLETION } else { 0.0 } + position;
             (shown + context_bonus(lang, ctx, c.word), c.word)
         })
         .collect();
-    for e in context_words(lang, ctx, typed) {
-        if !lang.removed(&e.word) && !ranked.iter().any(|(_, w)| *w == &*e.word) {
-            ranked.push((e.logf - SHOW_COMPLETION + context_bonus(lang, ctx, &e.word), &e.word));
+    if !editing {
+        for e in context_words(lang, ctx, typed) {
+            if !lang.removed(&e.word) && !ranked.iter().any(|(_, w)| *w == &*e.word) {
+                ranked.push((e.logf - SHOW_COMPLETION + context_bonus(lang, ctx, &e.word), &e.word));
+            }
         }
     }
     ranked.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
     // A fix taken back (backspace after it) teaches the word as typed: trusted from then on.
     let taught = lang.user.words.get(typed).or_else(|| lang.user.used.get(typed)).is_some_and(|n| *n >= ACCEPT);
-    let fix = lang.fixes.get(&typed.to_lowercase()).filter(|_| !taught).map(|f| with_case(typed, f));
+    let fix = lang.fixes.get(&typed.to_lowercase()).filter(|f| !taught && (!editing || !lang.removed(f))).map(|f| with_case(typed, f));
     // Two words typed as one ("Donnezmoi", "jesuis"), when it's no word anywhere.
     // A rare "word" of the lists that is two very common words run together
     // ("inthe", "ofthe": the web writes them) counts as no word for this.
@@ -305,6 +350,12 @@ pub fn suggest_in(lang: &Lang, others: &[&Lang], typed: &str, ctx: &Context, key
         let at = usize::from(fix.is_some()) + usize::from(best.is_some_and(|b| j.score <= b));
         words.insert(at.min(words.len()), j.word.clone());
         words.truncate(4);
+    }
+    if editing {
+        let spelling = |s: &str| s.to_lowercase().replace('’', "'");
+        let mut seen = HashSet::from([spelling(typed)]);
+        words.retain(|w| seen.insert(spelling(w)));
+        words.truncate(3);
     }
     // A word taught by taking a fix back is left as typed, by the fix table and autocorrect alike.
     let correction = if !autocorrect || leave_alone(typed) || taught {

@@ -371,6 +371,15 @@ impl Engine {
         typing::suggest_in(l, &others, &typed, &ctx, keys, auto)
     }
 
+    /// Whole-word alternatives for an explicit cursor move. `before` ends in `left`.
+    pub fn corrections_at(&self, lang: String, before: String, left: String, right: String) -> Vec<String> {
+        let ctx = typing::Context::of(&before, &left);
+        let s = self.lock();
+        let Some(l) = s.langs.get(&lang) else { return vec![] };
+        let empty = words::Neighbours::default();
+        typing::corrections_at(l, &left, &right, &ctx, s.keys.get(&lang).unwrap_or(&empty))
+    }
+
     /// Whether `word` is a word of `lang` as written (the lists or the
     /// owner's own), and not taken out of the suggestions.
     pub fn knows_word(&self, lang: String, word: String) -> bool {
