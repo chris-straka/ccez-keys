@@ -55,13 +55,17 @@ import uk.ccez.keys.learn.Piece
 import uk.ccez.keys.learn.Speech
 import uk.ccez.keys.learn.SpeechPlayback
 import uk.ccez.keys.learn.Strip
-import uk.ccez.keys.learn.arabicLetterMs
+import uk.ccez.keys.learn.highlightIntervalMs
 import uk.ccez.keys.learn.arabicSound
-import uk.ccez.keys.learn.arabicSpelling
+import uk.ccez.keys.learn.hindiComparisons
+import uk.ccez.keys.learn.hindiPartHint
+import uk.ccez.keys.learn.hindiSound
+import uk.ccez.keys.learn.inspectSpelling
 
 /** One box per base letter, in reading order. A ligature such as لا can
  * share one box, leaving the second letter with zero advance. */
-internal fun arabicLetterAt(boxes: List<Rect>, x: Float): Int {
+internal fun letterAt(boxes: List<Rect>, x: Float, rtl: Boolean): Int {
+    if (!rtl) return boxes.indexOfFirst { x < it.right }.takeIf { it >= 0 } ?: boxes.lastIndex
     var i = 0
     while (i < boxes.lastIndex) {
         val box = boxes[i]
@@ -79,9 +83,10 @@ internal fun arabicLetterAt(boxes: List<Rect>, x: Float): Int {
 /** A slide over the word selects letters. Only swipes starting outside
  * it can go back to the card. Keep the pointer across a late tashkeel update. */
 @Composable
-private fun Modifier.followLetter(onTap: (Float) -> Unit, onPoint: (Float?) -> Unit): Modifier {
+private fun Modifier.followLetter(onTap: (Float) -> Unit, onHeld: () -> Unit, onPoint: (Float?) -> Unit): Modifier {
     val point by rememberUpdatedState(onPoint)
     val tap by rememberUpdatedState(onTap)
+    val held by rememberUpdatedState(onHeld)
     return pointerInput(Unit) {
         awaitEachGesture {
             val down = awaitFirstDown(pass = PointerEventPass.Initial)
@@ -96,8 +101,9 @@ private fun Modifier.followLetter(onTap: (Float) -> Unit, onPoint: (Float?) -> U
                     if ((change.position - down.position).getDistance() > viewConfiguration.touchSlop) moved = true
                     point(change.position.x)
                     if (!change.pressed) {
-                        if (!moved && change.uptimeMillis - down.uptimeMillis < viewConfiguration.longPressTimeoutMillis) {
-                            tap(change.position.x)
+                        if (!moved) {
+                            if (change.uptimeMillis - down.uptimeMillis < viewConfiguration.longPressTimeoutMillis) tap(change.position.x)
+                            else held()
                         }
                         break
                     }
@@ -110,7 +116,7 @@ private fun Modifier.followLetter(onTap: (Float) -> Unit, onPoint: (Float?) -> U
 }
 
 /** A tap gives a brief reading. A held name lasts only for that press. */
-internal class ArabicHint(private val scope: CoroutineScope) {
+internal class LetterHint(private val scope: CoroutineScope) {
     var text by mutableStateOf("")
         private set
     private var hide: Job? = null
@@ -146,12 +152,11 @@ private fun HintBubble(text: String, width: Int) {
  * Keep the viewport in physical coordinates so glyph bounds and scroll
  * positions use the same origin, even when the card itself is RTL. */
 @Composable
-internal fun ArabicWord(
-    word: String, modifier: Modifier, onInspect: (() -> Unit)? = null,
+internal fun JoinedWord(
+    text: String, modifier: Modifier, rtl: Boolean, onInspect: (() -> Unit)? = null,
     units: List<Piece> = emptyList(), index: Int = 0, select: (Int) -> Unit = {},
-    hint: ArabicHint? = null, onBack: (() -> Unit)? = null, hear: (Int) -> Unit = {},
+    hint: LetterHint? = null, onBack: (() -> Unit)? = null, hear: (Int) -> Unit = {}, onHeld: () -> Unit = {},
 ) {
-    val text = remember(word) { arabicSpelling(word) }
     val range = units.getOrNull(index)?.span
     val annotated = remember(text, range) {
         buildAnnotatedString {
@@ -160,21 +165,28 @@ internal fun ArabicWord(
         }
     }
     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-        BoxWithConstraints(modifier, contentAlignment = Alignment.CenterEnd) {
+        BoxWithConstraints(modifier, contentAlignment = if (rtl) Alignment.CenterEnd else Alignment.CenterStart) {
             val measurer = rememberTextMeasurer()
             val width = constraints.maxWidth
             val base = if (units.isEmpty()) 26f else 56f
-            val style = TextStyle(fontSize = base.sp, textDirection = TextDirection.Rtl)
+            val style = TextStyle(fontSize = base.sp, textDirection = if (rtl) TextDirection.Rtl else TextDirection.Ltr)
             val natural = measurer.measure(text, style, softWrap = false).size.width.coerceAtLeast(1)
             val size = (base * width / natural).coerceIn(if (units.isEmpty()) 22f else 28f, base)
-            val scroll = rememberScrollState(Int.MAX_VALUE)
+            val scroll = rememberScrollState(if (rtl) Int.MAX_VALUE else 0)
             var layout by remember(text) { mutableStateOf<TextLayoutResult?>(null) }
             val boxes = remember(layout, units) {
-                layout?.let { result -> units.map { result.getBoundingBox(it.span.first) } }.orEmpty()
+                layout?.let { result ->
+                    units.map { unit ->
+                        // The short i in कि sits to the left of its consonant.
+                        // The whole shaped cluster must be one hit target.
+                        if (rtl) result.getBoundingBox(unit.span.first)
+                        else result.getPathForRange(unit.span.first, unit.span.last + 1).getBounds()
+                    }
+                }.orEmpty()
             }
             var finger by remember { mutableStateOf<Float?>(null) }
             if (hint != null && hint.text.isNotEmpty()) HintBubble(hint.text, width)
-            val name = units.getOrNull(index)?.meaning.orEmpty()
+            val name = units.getOrNull(index)?.let { if (rtl) it.meaning else it.reading }.orEmpty()
             val timeout = LocalViewConfiguration.current.longPressTimeoutMillis
             // A slide can settle into a hold. Restart the timer on each new
             // letter, including when a wide word pans beneath the thumb.
@@ -185,7 +197,7 @@ internal fun ArabicWord(
                 try { awaitCancellation() } finally { hint.release() }
             }
             fun pick(x: Float, act: (Int) -> Unit = select) {
-                if (boxes.isNotEmpty()) act(arabicLetterAt(boxes, x + scroll.value))
+                if (boxes.isNotEmpty()) act(letterAt(boxes, x + scroll.value, rtl))
             }
             // A word wider than the viewport pans while the thumb stays
             // near an edge. A quick tap still selects just that letter.
@@ -215,7 +227,7 @@ internal fun ArabicWord(
             val taps = when {
                 onInspect != null -> Modifier.combinedClickable(onClick = onInspect, onLongClick = onInspect, onLongClickLabel = "Inspect")
                 units.isEmpty() -> Modifier
-                else -> Modifier.followLetter(onTap = { pick(it, hear) }) { x ->
+                else -> Modifier.followLetter(onTap = { pick(it, hear) }, onHeld = onHeld) { x ->
                     finger = x
                     if (x != null) pick(x)
                 }.semantics {
@@ -223,7 +235,11 @@ internal fun ArabicWord(
                         stateDescription = "${index + 1} / ${units.size}"
                         onClick("Hear letter") { hear(index); true }
                     }
-                    if (hint != null && name.isNotEmpty()) onLongClick("Letter name") { hint.show(name); true }
+                    if (hint != null && name.isNotEmpty()) onLongClick(if (rtl) "Letter name" else "Reading") {
+                        hint.show(name)
+                        onHeld()
+                        true
+                    }
                     customActions = buildList {
                         if (index < units.lastIndex) add(CustomAccessibilityAction("Next letter") { select(index + 1); true })
                         if (index > 0) add(CustomAccessibilityAction("Previous letter") { select(index - 1); true })
@@ -240,19 +256,22 @@ internal fun ArabicWord(
 }
 
 @Composable
-internal fun ColumnScope.ArabicInspector(
-    word: String, units: List<Piece>, strip: Strip, close: () -> Unit,
+internal fun ColumnScope.ScriptInspector(
+    lang: String, word: String, units: List<Piece>, strip: Strip, close: () -> Unit,
 ) {
+    val rtl = lang == "ar"
+    val text = remember(lang, word) { inspectSpelling(lang, word) }
     // Playback has its own highlight. A new selection takes over immediately,
     // even if a previous request is still waiting for the voice.
     var selected by remember { mutableIntStateOf(0) }
+    var comparison by remember { mutableStateOf(emptyList<Piece>()) }
     var playback by remember { mutableStateOf<SpeechPlayback?>(null) }
     var spoken by remember(playback) { mutableIntStateOf(-1) }
     LaunchedEffect(playback, units.size) {
         playback?.durationMs?.collectLatest { duration ->
             spoken = -1
             if (duration == null) return@collectLatest
-            val interval = arabicLetterMs(duration, units.size)
+            val interval = highlightIntervalMs(duration, units.size)
             for (i in units.indices) {
                 spoken = i
                 if (i < units.lastIndex) delay(interval)
@@ -261,25 +280,83 @@ internal fun ColumnScope.ArabicInspector(
     }
     fun select(i: Int) {
         playback = null
+        comparison = emptyList()
         selected = i
     }
     fun hear(i: Int) {
         select(i)
-        strip.pronounce(arabicSound(units, i), "ar", Speech.Letter)
+        val sound = if (rtl) arabicSound(units, i) else hindiSound(units, i)
+        strip.pronounce(sound, lang, Speech.Letter)
     }
     val scope = rememberCoroutineScope()
-    val hint = remember(selected) { ArabicHint(scope) }
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-        WordAudio {
-            selected = -1
-            val signal = SpeechPlayback()
-            playback = signal
-            strip.pronounce(word, "ar", Speech.Button, signal)
-        }
-        ArabicWord(word, Modifier.weight(1f), units = units, index = if (selected >= 0) selected else spoken,
-            select = ::select, hint = hint, onBack = close, hear = ::hear)
+    val hint = remember(selected) { LetterHint(scope) }
+    val play = {
+        select(-1)
+        val signal = SpeechPlayback()
+        playback = signal
+        strip.pronounce(word, lang, Speech.Button, signal)
     }
-    val letter = units.getOrNull(selected) ?: return
+    val letter = units.getOrNull(selected)
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+        if (rtl) WordAudio(play = play)
+        JoinedWord(text, Modifier.weight(1f), rtl, units = units, index = if (selected >= 0) selected else spoken,
+            select = ::select, hint = hint, onBack = close, hear = ::hear, onHeld = {
+                // Single letters have no separate parts row to hold.
+                if (!rtl && letter != null) letter.parts.singleOrNull()?.let { comparison = hindiComparisons(letter, it) }
+            })
+        if (!rtl) WordAudio(play = play)
+    }
+    if (letter == null) return
+    if (rtl) ArabicForms(letter, hint)
+    else HindiParts(letter, hint, comparison, compare = { comparison = it }) { strip.pronounce(it, lang, Speech.Letter) }
+}
+
+@Composable
+private fun ColumnScope.HindiParts(
+    unit: Piece, hint: LetterHint, comparison: List<Piece>, compare: (List<Piece>) -> Unit, hear: (String) -> Unit,
+) {
+    val comparing = comparison.isNotEmpty()
+    val parts = comparison.ifEmpty { unit.parts }
+    if (parts.size < 2) return
+    var chosen by remember(unit, comparison) { mutableIntStateOf(0) }
+    BoxWithConstraints(Modifier.fillMaxWidth().weight(1f, fill = false).verticalScroll(rememberScrollState())) {
+        val columns = (maxWidth / 76.dp).toInt().coerceAtLeast(1)
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            parts.chunked(columns).forEachIndexed { row, blocks ->
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    blocks.forEachIndexed { col, part ->
+                        if (!comparing && col > 0) Text("+", color = Secondary, fontSize = 17.sp)
+                        val i = row * columns + col
+                        val active = comparing && chosen == i
+                        val mark = part.glyph.startsWith("◌")
+                        val tiles = when {
+                            active -> Modifier.background(Highlight).semantics { selected = true }
+                            mark -> Modifier.border(1.dp, Peach.copy(alpha = .4f), Tile)
+                            else -> Modifier.background(Well)
+                        }
+                        val label = if (comparing) part.reading else hindiPartHint(part)
+                        val alternatives = remember(unit, part, comparing) {
+                            if (comparing) emptyList() else hindiComparisons(unit, part)
+                        }
+                        Box(
+                            Modifier.weight(1f).heightIn(min = 62.dp).clip(Tile).then(tiles)
+                                .explain(hint, label, tapLabel = "Hear sound", onTap = {
+                                    if (comparing) chosen = i
+                                    hear(part.say)
+                                }, onCompare = if (alternatives.isEmpty()) null else ({ compare(alternatives) })),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(part.glyph, color = if (active || mark) Peach else Ink, fontSize = 30.sp)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ColumnScope.ArabicForms(letter: Piece, hint: LetterHint) {
     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
         BoxWithConstraints(Modifier.fillMaxWidth().weight(1f, fill = false).verticalScroll(rememberScrollState())) {
             val formWidth = with(LocalDensity.current) { 44.sp.toDp().coerceAtLeast(48.dp) }
@@ -296,26 +373,33 @@ internal fun ColumnScope.ArabicInspector(
     }
 }
 
-private fun Modifier.explain(hint: ArabicHint, name: String, sound: String? = null): Modifier {
+private fun Modifier.explain(
+    hint: LetterHint, name: String, tapLabel: String? = null,
+    onTap: (() -> Unit)? = null, onCompare: (() -> Unit)? = null,
+): Modifier {
     if (name.isEmpty()) return this
     return semantics {
-        if (sound != null) {
+        if (onTap != null) {
             contentDescription = name
             role = Role.Button
-            onClick("Show sound") { hint.show(sound); true }
+            onClick(tapLabel) { onTap(); true }
         }
-        onLongClick(if (sound == null) "Letter name" else "Mark name") { hint.show(name); true }
-    }.pointerInput(hint, name, sound) {
+        onLongClick(if (onCompare != null) "Compare" else "Name") { hint.show(name); onCompare?.invoke(); true }
+    }.pointerInput(hint, name, onCompare != null) {
+        var held = false
         detectTapGestures(
-            onPress = { try { tryAwaitRelease() } finally { hint.release() } },
-            onLongPress = { hint.show(name, held = true) },
-            onTap = { if (sound != null) hint.show(sound) },
+            onPress = {
+                held = false
+                try { if (tryAwaitRelease() && held) onCompare?.invoke() } finally { hint.release() }
+            },
+            onLongPress = { held = true; hint.show(name, held = true) },
+            onTap = { onTap?.invoke() },
         )
     }
 }
 
 @Composable
-private fun RowScope.FormTile(form: Piece, used: Boolean, name: String, hint: ArabicHint) {
+private fun RowScope.FormTile(form: Piece, used: Boolean, name: String, hint: LetterHint) {
     Column(
         Modifier.weight(1f).clip(Tile).background(if (used) Highlight else Well).explain(hint, name)
             .semantics { selected = used }.heightIn(min = 62.dp).padding(vertical = 4.dp),
@@ -327,12 +411,12 @@ private fun RowScope.FormTile(form: Piece, used: Boolean, name: String, hint: Ar
 }
 
 @Composable
-private fun MarkButtons(marks: List<Piece>, hint: ArabicHint, modifier: Modifier) {
+private fun MarkButtons(marks: List<Piece>, hint: LetterHint, modifier: Modifier) {
     Row(modifier, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
         for (mark in marks) {
             Box(
                 Modifier.size(46.dp, 62.dp).clip(Tile).border(1.dp, Peach.copy(alpha = .4f), Tile)
-                    .explain(hint, mark.meaning, mark.reading),
+                    .explain(hint, mark.meaning, "Show sound", onTap = { hint.show(mark.reading) }),
                 contentAlignment = Alignment.Center,
             ) {
                 Text(mark.glyph, color = Peach, fontSize = 30.sp)

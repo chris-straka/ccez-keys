@@ -19,15 +19,24 @@ internal data class Piece(
 
 internal fun arabicSpelling(word: String): String = Normalizer.normalize(word, Normalizer.Form.NFKC)
 
+internal fun inspectSpelling(lang: String, word: String): String =
+    if (lang == "ar") arabicSpelling(word) else Normalizer.normalize(word, Normalizer.Form.NFC)
+
 internal fun inspectWord(lang: String, word: String): List<Piece> {
-    val text = Normalizer.normalize(word, Normalizer.Form.NFC)
+    val text = inspectSpelling(lang, word)
     return when (lang) {
         "zh" -> text.filter { it in '㐀'..'䶿' || it in '一'..'鿿' }.map { Piece(it.toString()) }
         "ko" -> text.filter { it in '가'..'힣' }.map(::hangul)
-        "ar" -> arabic(arabicSpelling(text))
+        "ar" -> arabic(text)
         "hi" -> {
             val syllables = clusters(text, 'ऀ'..'ॿ', virama = '्')
-            syllables.mapIndexed { i, syllable -> hindi(syllable, i > 0 && i == syllables.lastIndex) }
+            val starts = clusterStarts(text, syllables)
+            syllables.mapIndexed { i, syllable ->
+                val span = starts[i] until starts[i] + syllable.length
+                val last = i > 0 && starts[i - 1] + syllables[i - 1].length == span.first &&
+                    starts.getOrNull(i + 1) != span.last + 1
+                hindi(syllable, last).copy(span = span)
+            }
         }
         else -> emptyList()
     }
@@ -129,7 +138,7 @@ internal fun arabicSound(units: List<Piece>, index: Int): String {
 /** Neither voice exposes phoneme boundaries. Spread the highlights over
  * the recording, excluding the paired voice's roughly 200 ms of silence
  * at the end. The live phone voice only reports start and stop. */
-internal fun arabicLetterMs(durationMs: Int, count: Int): Long {
+internal fun highlightIntervalMs(durationMs: Int, count: Int): Long {
     if (durationMs <= 0) return 145L
     val speech = durationMs - minOf(200, durationMs / 3)
     return (speech / count).coerceAtLeast(1).toLong()
@@ -155,12 +164,16 @@ private val arabicMarks = mapOf(
     'ّ' to ("double" to "شَدَّة"), 'ْ' to ("no vowel" to "سُكُون"), 'ٰ' to ("ā" to "أَلِف خَنْجَرِيَّة"),
 )
 
-private fun arabic(text: String): List<Piece> {
-    val letters = clusters(text, '؀'..'ۿ')
+private fun clusterStarts(text: String, letters: List<String>): List<Int> {
     var offset = 0
-    val starts = letters.map { letter ->
+    return letters.map { letter ->
         text.indexOf(letter, offset).also { offset = it + letter.length }
     }
+}
+
+private fun arabic(text: String): List<Piece> {
+    val letters = clusters(text, '؀'..'ۿ')
+    val starts = clusterStarts(text, letters)
     return letters.mapIndexed { i, unit ->
         val c = unit.take(1)
         val base = Piece(c)
@@ -198,6 +211,49 @@ private val signs = mapOf(
     'ः' to ("ḥ" to "विसर्ग"), '़' to ("nukta" to "नुक्ता"),
 )
 
+// A bare ending like ब in किताब needs its preceding vowel to sound
+// like the end of the word.
+internal fun hindiSound(units: List<Piece>, index: Int): String {
+    val piece = units[index]
+    val previous = units.getOrNull(index - 1)
+    val bare = piece.glyph.first() in consonants && piece.glyph.drop(1).all { it == '़' }
+    val final = units.getOrNull(index + 1)?.span?.first != piece.span.last + 1
+    return if (bare && final && previous != null && previous.span.last + 1 == piece.span.first)
+        previous.glyph + piece.glyph else piece.say
+}
+
+// A vowel is easier to compare on the same consonant. Keep the rest
+// of the cluster, including the half letters in a conjunct, unchanged.
+private val hindiSigns = listOf("िी", "ुू", "ेै", "ोौ", "ंँ")
+private val hindiLetters = listOf(
+    "बव", "पफ", "डढ", "दध", "टठ", "नत", "थध", "भम", "शषस", "घध", "रव", "ङड",
+    "अआ", "इई", "उऊ", "एऐ", "ओऔ",
+)
+
+internal fun hindiComparisons(unit: Piece, part: Piece): List<Piece> {
+    val c = part.glyph.last()
+    val group = hindiSigns.firstOrNull { c in it }
+    val base = if (c == '़') unit.glyph.substringBefore('़').lastOrNull() else c
+    val choices = when {
+        c == 'ा' -> listOf(unit.glyph, unit.glyph.replace("ा", ""))
+        group != null -> group.map { unit.glyph.replace(c, it) }
+        base in nukta && (c == '़' || c in "कखगज") -> listOf("$base", "${base}़")
+        else -> hindiLetters.firstOrNull { c in it }?.map { it.toString() }.orEmpty()
+    }
+    val current = when {
+        group != null || c == 'ा' -> unit.glyph
+        c == '़' -> "${base}़"
+        else -> part.glyph
+    }
+    return choices.sortedBy { it != current }.map { hindi(it, last = false) }
+}
+
+internal fun hindiPartHint(part: Piece): String = when {
+    part.glyph.last() in vowelSigns -> "${part.say} की मात्रा · ${part.reading}"
+    part.glyph.first() in consonants -> part.reading + "a"
+    else -> part.meaning.ifEmpty { part.reading }
+}
+
 private fun hindi(unit: String, last: Boolean): Piece {
     val parts = mutableListOf<Piece>()
     val reading = buildString {
@@ -231,5 +287,6 @@ private fun hindi(unit: String, last: Boolean): Piece {
         }
         if (inherent && !last) append("a")
     }
-    return Piece(unit, reading, note = "Devanagari", parts = parts)
+    // Without a separator the voice expands लि to "limited".
+    return Piece(unit, reading, note = "Devanagari", say = if (unit == "लि") "लि-" else unit, parts = parts)
 }

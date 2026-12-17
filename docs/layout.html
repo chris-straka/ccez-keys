@@ -103,19 +103,25 @@ svg.i { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-widt
 .card .forms span { height: 62px; flex-direction: column; gap: 0; }
 .card .forms .active { background: #452e29; color: #ffad93; }
 .card .forms .active small { color: inherit; }
-#inspect-arabic .joined { margin-left:auto; min-width:0; color:#faf8f8; text-align:right; font-weight:500; font-size:clamp(32px, 15vw, 56px); line-height:1.6; padding-inline:4px; white-space:nowrap; touch-action:none; user-select:none; cursor:pointer; }
-#inspect-arabic .joined .active { color:#ffad93; }
-#inspect-arabic .card { gap:10px; }
-#inspect-arabic .play { cursor:pointer; border:none; padding:0; }
-#inspect-arabic .forms:empty { display:none; }
-#inspect-arabic .forms { gap:5px; touch-action:none; user-select:none; }
-#inspect-arabic .forms span { cursor:pointer; }
-#inspect-arabic .mark { display:grid; place-items:center; padding:0; margin-right:6px; width:46px; height:62px; border:1px solid #745044; border-radius:12px; color:#ffad93; background:transparent; font:30px system-ui; cursor:pointer; touch-action:none; }
-#inspect-arabic .study { position:relative; touch-action:pan-y; -webkit-tap-highlight-color:transparent; }
-.wrap:has(#inspect-arabic:not([hidden]) output:not(:empty)) select { visibility:hidden; }
-#inspect-arabic output { position:absolute; z-index:1; bottom:100%; left:50%; transform:translateX(-50%); pointer-events:none; white-space:nowrap; text-align:center; color:#ffad93; font-size:22px; padding:2px 14px; border-radius:12px; background:#302e34; box-shadow:0 2px 9px #1118; }
-#inspect-arabic output:empty { display:none; }
-#inspect-arabic .forms .active { color:#ffad93; background:#452e29; }
+#inspect-arabic .joined { margin-left:auto; text-align:right; }
+#inspect-hindi .joined { margin-right:auto; }
+.touch-word .joined { min-width:0; color:#faf8f8; font-weight:500; font-size:clamp(32px, 15vw, 56px); line-height:1.6; padding-inline:4px; white-space:nowrap; touch-action:none; user-select:none; cursor:pointer; }
+.touch-word .joined .active { color:#ffad93; }
+.touch-word .card { gap:10px; }
+.touch-word .play { cursor:pointer; border:none; padding:0; }
+.touch-word .forms:empty { display:none; }
+.touch-word .forms { gap:5px; touch-action:none; user-select:none; }
+.touch-word .forms span { cursor:pointer; }
+.touch-word .mark { display:grid; place-items:center; padding:0; margin-right:6px; width:46px; height:62px; border:1px solid #745044; border-radius:12px; color:#ffad93; background:transparent; font:30px system-ui; cursor:pointer; touch-action:none; }
+.touch-word .study { position:relative; touch-action:pan-y; -webkit-tap-highlight-color:transparent; }
+.wrap:has(.touch-word:not([hidden]) output:not(:empty)) select { visibility:hidden; }
+.touch-word output { position:absolute; z-index:1; bottom:100%; left:50%; transform:translateX(-50%); pointer-events:none; white-space:nowrap; text-align:center; color:#ffad93; font-size:22px; padding:2px 14px; border-radius:12px; background:#302e34; box-shadow:0 2px 9px #1118; }
+.touch-word output:empty { display:none; }
+.touch-word .forms .active { color:#ffad93; background:#452e29; }
+#inspect-hindi .forms button { flex:1; padding:0; margin:0; height:62px; font:30px system-ui; cursor:pointer; border-radius:12px; }
+#inspect-hindi .forms .base { color:#faf8f8; border:0; background:#302e34; }
+#inspect-hindi .forms .base.active { color:#ffad93; background:#452e29; }
+#inspect-hindi .forms { gap:10px; color:#c1bcc4; font:20px system-ui; }
 /* AI note */
 .note { background: var(--k-aibg); border-bottom: 1px solid #2f2650; padding: 8px 10px 9px 12px; display: flex; gap: 10px; align-items: flex-start; }
 .note .body { flex: 1; min-width: 0; display: grid; gap: 2px; }
@@ -303,7 +309,31 @@ svg.i { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-widt
       </div></div>
       <figcaption><b>Inspect · Korean</b>Pick a syllable to see its letters.</figcaption>
     </figure>
-    <figure id="inspect-arabic">
+    <figure id="word-hindi">
+      <div class="study"><div class="card">
+        <div class="top">
+          <a class="word" lang="hi" href="#inspect-hindi">किताब</a>
+          <span class="action play"><svg class="i"><use href="#spk"/></svg></span>
+          <span class="action"><svg class="i"><use href="#dup"/></svg></span>
+          <a class="action look" href="#inspect-hindi">Inspect<svg class="i"><use href="#look"/></svg></a>
+        </div>
+        <div class="mean">book<br><small>noun</small></div>
+        <div class="acts"><span>Learning</span><span>Known</span><span><svg class="i"><use href="#book"/></svg></span><span class="ai"><svg class="i"><use href="#spark"/></svg></span></div>
+      </div></div>
+      <figcaption hidden><b>Word card · Hindi</b></figcaption>
+    </figure>
+    <figure id="inspect-hindi" class="touch-word">
+      <div class="study"><div class="card">
+        <div class="top">
+          <div class="joined" lang="hi" tabindex="0" role="slider" aria-label="किताब" aria-valuemin="0" aria-valuemax="3"><span>कि</span><span>ता</span><span>ब</span></div>
+          <button class="action play" aria-label="Hear word"><svg class="i"><use href="#spk"/></svg></button>
+        </div>
+        <div class="pieces forms" lang="hi"></div>
+        <output aria-live="polite" dir="auto"></output>
+      </div></div>
+      <figcaption hidden><b>Inspect · Hindi</b></figcaption>
+    </figure>
+    <figure id="inspect-arabic" class="touch-word">
       <div class="study"><div class="card">
         <div class="top"><button class="action play" aria-label="Hear word"><svg class="i"><use href="#spk"/></svg></button><div class="joined" lang="ar" dir="rtl" tabindex="0" role="slider" aria-label="سُؤَال" aria-valuemin="0" aria-valuemax="4"><span>سُ</span><span>ؤَ</span><span>ا</span><span>ل</span></div></div>
         <div class="pieces forms" dir="rtl"></div>
@@ -822,112 +852,165 @@ picker.onchange = () => { location.hash = picker.value; };
 window.addEventListener('hashchange', showPreview);
 showPreview();
 
-const arabic = document.getElementById('inspect-arabic');
-const joined = arabic.querySelector('.joined');
-const letters = [...joined.children];
-const formsRow = arabic.querySelector('.forms');
-const hint = arabic.querySelector('output');
-const names = ['سِين', 'هَمْزَة عَلَى وَاو', 'أَلِف', 'لَام'];
-const vowels = [['u', 'ضَمَّة'], ['a', 'فَتْحَة']];
-let selected, hold, hide, playback;
-function highlight(index) {
-  letters.forEach((el, i) => el.classList.toggle('active', i === index));
-}
-// Silent timing preview. The phone starts the highlight with the audio.
-arabic.querySelector('.play').onclick = () => {
-  clearTimeout(playback);
-  reveal();
-  selected = -1;
-  joined.setAttribute('aria-valuenow', 0);
-  formsRow.replaceChildren();
-  function step(index) {
-    highlight(index);
-    if (index < letters.length) playback = setTimeout(() => step(index + 1), 190);
+for (const panel of document.querySelectorAll('.touch-word')) {
+  const hindi = panel.id === 'inspect-hindi';
+  const back = hindi ? 'word-hindi' : 'word-arabic';
+  const joined = panel.querySelector('.joined');
+  const letters = [...joined.children];
+  const formsRow = panel.querySelector('.forms');
+  const hint = panel.querySelector('output');
+  const names = hindi ? ['ki', 'tā', 'b'] : ['سِين', 'هَمْزَة عَلَى وَاو', 'أَلِف', 'لَام'];
+  const vowels = [['u', 'ضَمَّة'], ['a', 'فَتْحَة']];
+  const pairs = {
+    '◌ि': [['कि', 'ki'], ['की', 'kī']],
+    '◌ा': [['ता', 'tā'], ['त', 'ta']],
+    'क': [['क', 'ka'], ['क़', 'qa']],
+    'त': [['त', 'ta'], ['न', 'na']],
+    'ब': [['ब', 'ba'], ['व', 'va']]
+  };
+  function compare(pair) {
+    formsRow.replaceChildren();
+    for (const [glyph, reading] of pair) {
+      const tile = document.createElement('button');
+      tile.className = 'base choice';
+      tile.classList.toggle('active', !formsRow.childElementCount);
+      tile.textContent = glyph;
+      tile.setAttribute('aria-label', reading);
+      tile.onclick = () => {
+        if (!held) for (const item of formsRow.children) item.classList.toggle('active', item === tile);
+      };
+      formsRow.append(tile);
+    }
   }
-  step(0);
-};
-function reveal(value = '') {
-  clearTimeout(hide);
-  hint.textContent = value;
-  if (value && !held) hide = setTimeout(() => hint.textContent = '', 1800);
-}
-function showLetter(index) {
-  if (!letters[index] || selected === index) return;
-  clearTimeout(playback);
-  selected = index;
-  clearTimeout(hold);
-  reveal();
-  joined.setAttribute('aria-valuenow', index + 1);
-  const letter = letters[index].textContent[0];
-  const forms = {isolated: letter, initial: letter+'ـ', medial: 'ـ'+letter+'ـ', final: 'ـ'+letter};
-  const active = ['initial', 'final', 'isolated', 'isolated'][index];
-  if ('ؤا'.includes(letter)) { delete forms.initial; delete forms.medial; }
-  highlight(index);
-  formsRow.innerHTML = Object.entries(forms).map(([name, glyph]) =>
-    `<span class="${name === active ? 'active' : ''}">${glyph}<small>${name}</small></span>`).join('');
-  if (vowels[index]) {
-    const button = document.createElement('button');
-    button.className = 'mark';
-    button.textContent = '◌' + letters[index].textContent[1];
-    button.setAttribute('aria-label', vowels[index][1]);
-    button.onclick = event => { if (!held || event.detail === 0) reveal(vowels[index][0]); };
-    formsRow.append(button);
+  let selected, hold, hide, playback;
+  function highlight(index) {
+    letters.forEach((el, i) => el.classList.toggle('active', i === index));
   }
-}
-function pointAtLetter(event) {
-  const index = letters.findIndex(el => event.clientX >= el.getBoundingClientRect().left);
-  showLetter(index < 0 ? letters.length - 1 : index);
-}
-let held = false;
-for (const area of [joined, formsRow]) {
-  area.onpointerdown = event => {
-    const mark = event.target.closest('.mark');
-    (mark || area).setPointerCapture(event.pointerId);
-    held = false;
+  // Silent timing preview. The phone starts the highlight with the audio.
+  panel.querySelector('.play').onclick = () => {
+    clearTimeout(playback);
     reveal();
-    if (area === joined) pointAtLetter(event);
-    hold = setTimeout(() => {
-      held = true;
-      reveal(mark ? vowels[selected][1] : names[selected]);
-    }, 500);
+    selected = -1;
+    joined.setAttribute('aria-valuenow', 0);
+    formsRow.replaceChildren();
+    function step(index) {
+      highlight(index);
+      if (index < letters.length) playback = setTimeout(() => step(index + 1), 190);
+    }
+    step(0);
   };
-  area.onpointermove = event => {
-    if (area === joined && area.hasPointerCapture(event.pointerId)) pointAtLetter(event);
-  };
-  area.onpointerup = area.onpointercancel = () => {
+  function reveal(value = '') {
+    clearTimeout(hide);
+    hint.textContent = value;
+    if (value && !held) hide = setTimeout(() => hint.textContent = '', 1800);
+  }
+  function showLetter(index) {
+    if (!letters[index] || (selected === index && !formsRow.querySelector('.choice'))) return;
+    clearTimeout(playback);
+    selected = index;
     clearTimeout(hold);
-    if (held) reveal();
-  };
-  area.oncontextmenu = event => event.preventDefault();
-}
-joined.onkeydown = event => {
-  const index = Number(joined.getAttribute('aria-valuenow')) - 1;
-  if (event.key === 'ArrowLeft') showLetter(index + 1);
-  if (event.key === 'ArrowRight') showLetter(index < 0 ? 0 : index - 1);
-};
-// Sliding on the word stays in Inspect. Swipe elsewhere to go back.
-let start;
-arabic.onpointerdown = event => {
-  if (!event.isPrimary || joined.contains(event.target)) return;
-  start = event;
-  event.target.setPointerCapture(event.pointerId);
-};
-arabic.onpointercancel = () => { start = null; };
-arabic.onpointerup = event => {
-  if (start?.pointerId !== event.pointerId) return;
-  const dx = event.clientX - start.clientX;
-  const dy = event.clientY - start.clientY;
-  start = null;
-  if (dx >= 48 && dx > Math.abs(dy)) {
-    held = true;
     reveal();
-    location.hash = 'word-arabic';
+    joined.setAttribute('aria-valuenow', index + 1);
+    highlight(index);
+    if (hindi) {
+      formsRow.replaceChildren();
+      const pieces = [
+        [['क', 'ka'], ['◌ि', 'इ की मात्रा · i']],
+        [['त', 'ta'], ['◌ा', 'आ की मात्रा · ā']],
+        []
+      ][index];
+      for (const [glyph, label] of pieces) {
+        if (formsRow.childElementCount) formsRow.append('+');
+        const tile = document.createElement('button');
+        tile.className = glyph.startsWith('◌') ? 'mark' : 'base';
+        tile.textContent = glyph;
+        tile.setAttribute('aria-label', label);
+        formsRow.append(tile);
+      }
+      return;
+    }
+    const letter = letters[index].textContent[0];
+    const forms = {isolated: letter, initial: letter+'ـ', medial: 'ـ'+letter+'ـ', final: 'ـ'+letter};
+    const active = ['initial', 'final', 'isolated', 'isolated'][index];
+    if ('ؤا'.includes(letter)) { delete forms.initial; delete forms.medial; }
+    formsRow.innerHTML = Object.entries(forms).map(([name, glyph]) =>
+      `<span class="${name === active ? 'active' : ''}">${glyph}<small>${name}</small></span>`).join('');
+    if (vowels[index]) {
+      const button = document.createElement('button');
+      button.className = 'mark';
+      button.textContent = '◌' + letters[index].textContent[1];
+      button.setAttribute('aria-label', vowels[index][1]);
+      button.onclick = event => { if (!held || event.detail === 0) reveal(vowels[index][0]); };
+      formsRow.append(button);
+    }
   }
-};
-arabic.onkeydown = event => {
-  if (event.key === 'Escape') location.hash = 'word-arabic';
-};
-showLetter(0);
+  function pointAtLetter(event) {
+    const index = letters.findIndex(el => hindi ? event.clientX < el.getBoundingClientRect().right : event.clientX >= el.getBoundingClientRect().left);
+    showLetter(index < 0 ? letters.length - 1 : index);
+  }
+  let held = false;
+  for (const area of [joined, formsRow]) {
+    area.onpointerdown = event => {
+      const mark = event.target.closest('button');
+      (mark || area).setPointerCapture(event.pointerId);
+      held = false;
+      reveal();
+      if (area === joined) pointAtLetter(event);
+      hold = setTimeout(() => {
+        held = true;
+        reveal(mark?.getAttribute('aria-label') || names[selected]);
+      }, 500);
+    };
+    area.onpointermove = event => {
+      if (area === joined && area.hasPointerCapture(event.pointerId)) pointAtLetter(event);
+    };
+    area.onpointerup = area.onpointercancel = event => {
+      clearTimeout(hold);
+      if (held) reveal();
+      if (hindi && held && event.type === 'pointerup' && !event.target.closest('.choice')) {
+        const key = area === joined ? letters[selected].textContent : event.target.textContent;
+        if (pairs[key]) compare(pairs[key]);
+      }
+    };
+    area.oncontextmenu = event => event.preventDefault();
+  }
+  joined.onkeydown = event => {
+    const index = Number(joined.getAttribute('aria-valuenow')) - 1;
+    if (event.key === (hindi ? 'ArrowRight' : 'ArrowLeft')) showLetter(index + 1);
+    if (event.key === (hindi ? 'ArrowLeft' : 'ArrowRight')) showLetter(index < 0 ? 0 : index - 1);
+  };
+  // Sliding on the word stays in Inspect. Swipe elsewhere to go back.
+  let start;
+  panel.onpointerdown = event => {
+    if (!event.isPrimary || joined.contains(event.target)) return;
+    start = event;
+    event.target.setPointerCapture(event.pointerId);
+  };
+  panel.onpointercancel = () => { start = null; };
+  panel.onpointerup = event => {
+    if (start?.pointerId !== event.pointerId) return;
+    const dx = event.clientX - start.clientX;
+    const dy = event.clientY - start.clientY;
+    start = null;
+    if (dx >= 48 && dx > Math.abs(dy)) {
+      held = true;
+      reveal();
+      location.hash = back;
+    }
+  };
+  panel.onkeydown = event => {
+    if (event.key === 'Escape') location.hash = back;
+  };
+  window.addEventListener('hashchange', () => {
+    if (panel.hidden) {
+      clearTimeout(playback);
+      clearTimeout(hold);
+      reveal();
+      showLetter(0);
+    }
+  });
+  showLetter(0);
+}
 
 // Local demo only. It never changes the reader's vocabulary.
 function wordDemo(id, definition) {

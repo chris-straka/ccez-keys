@@ -7,12 +7,16 @@ import org.junit.Test
 import uk.ccez.keys.learn.HanBook
 import uk.ccez.keys.learn.Speech
 import uk.ccez.keys.learn.arabicCardWord
-import uk.ccez.keys.learn.arabicLetterMs
+import uk.ccez.keys.learn.highlightIntervalMs
+import uk.ccez.keys.learn.hindiComparisons
+import uk.ccez.keys.learn.hindiPartHint
+import uk.ccez.keys.learn.hindiSound
+import uk.ccez.keys.learn.inspectSpelling
 import uk.ccez.keys.learn.arabicSound
 import uk.ccez.keys.learn.inspectWord
 import uk.ccez.keys.learn.tashkeel
 import uk.ccez.keys.learn.wordGloss
-import uk.ccez.keys.ui.arabicLetterAt
+import uk.ccez.keys.ui.letterAt
 
 class InspectTest {
     @Test fun quietPhoneOnlyForAutomaticSpeech() {
@@ -46,9 +50,9 @@ class InspectTest {
     @Test fun wordPlaybackGivesEachLetterOneTurnIncludingItsMarks() {
         val count = inspectWord("ar", "سُؤَال").size
         assertEquals(4, count)
-        assertEquals(175L, arabicLetterMs(900, count))
-        assertTrue(arabicLetterMs(0, count) > 0)
-        assertTrue(arabicLetterMs(40, 60) > 0)
+        assertEquals(175L, highlightIntervalMs(900, count))
+        assertTrue(highlightIntervalMs(0, count) > 0)
+        assertTrue(highlightIntervalMs(40, 60) > 0)
     }
 
     @Test fun onlyShowInspectForSupportedLetters() {
@@ -167,11 +171,11 @@ class InspectTest {
         // سُؤَال
         val boxes = listOf(box(73, 120), box(45, 73), box(37, 45), box(0, 37))
         assertEquals(listOf(0, 0, 1, 2, 3, 3, 2, 1, 0),
-            listOf(133, 74, 72, 44, 35, -8, 40, 51, 105).map { arabicLetterAt(boxes, it.toFloat()) })
+            listOf(133, 74, 72, 44, 35, -8, 40, 51, 105).map { letterAt(boxes, it.toFloat(), rtl = true) })
         for (second in listOf(box(0, 0), box(0, 50))) {
             val pair = listOf(box(0, 50), second)
-            assertEquals(0, arabicLetterAt(pair, 35f))
-            assertEquals(1, arabicLetterAt(pair, 10f))
+            assertEquals(0, letterAt(pair, 35f, rtl = true))
+            assertEquals(1, letterAt(pair, 10f, rtl = true))
         }
     }
 
@@ -199,6 +203,46 @@ class InspectTest {
         assertEquals("kṣi", inspectWord("hi", "क्षि").single().reading)
         assertEquals("fī", inspectWord("hi", "फ़ी").single().reading)
         assertEquals("r", inspectWord("hi", "घर").last().reading)
+    }
+
+    @Test fun devanagariHitTargetsIncludeVowelSignsAndConjuncts() {
+        val book = inspectWord("hi", "किताब")
+        assertEquals(listOf(0..1, 2..3, 4..4), book.map { it.span })
+        val boxes = listOf(0f to 44f, 44f to 91f, 91f to 118f).map { Rect(it.first, 0f, it.second, 52f) }
+        assertEquals(listOf(0, 0, 0, 1, 1, 2, 2), listOf(-5, 2, 42, 44, 76, 100, 142).map { letterAt(boxes, it.toFloat(), rtl = false) })
+        for (word in listOf("क्षि", "हिन्दी", "शिक्षार्थी", "क़िला", "क्‍षि", "क्‌ष", "कि-कि", "हिंदी", "किताबें")) {
+            val text = inspectSpelling("hi", word)
+            val parts = inspectWord("hi", word)
+            assertTrue(parts.isNotEmpty())
+            assertTrue(parts.all { it.glyph == text.substring(it.span) })
+            assertTrue(parts.zipWithNext().all { (a,b) -> a.span.last < b.span.first })
+        }
+    }
+
+    @Test fun hindiSoundKeepsClosingConsonantsInContext() {
+        fun sounds(word: String) = inspectWord("hi", word).let { parts -> parts.indices.map { hindiSound(parts, it) } }
+        assertEquals(listOf("कि", "ता", "ताब"), sounds("किताब"))
+        assertEquals(listOf("का", "नू", "नून"), sounds("कानून"))
+        assertEquals("लि-", sounds("चलिए")[1])
+        assertEquals("लि", inspectWord("hi", "चलिए")[1].glyph)
+        assertEquals(listOf("क", "ब"), sounds("क-ब"))
+    }
+
+    @Test fun hindiComparisonChangesOnePartAndLeavesTheWordAlone() {
+        fun pairs(word: String, part: Int) = inspectWord("hi", word).first().let { hindiComparisons(it, it.parts[part]) }
+        assertEquals(listOf("कि", "की"), pairs("किताब", 1).map { it.say })
+        assertEquals(listOf("kī", "ki"), pairs("की", 1).map { it.reading })
+        assertEquals(listOf("ति", "ती"), pairs("ति", 1).map { it.glyph })
+        assertEquals(listOf("नू", "नु"), pairs("नू", 1).map { it.say })
+        assertEquals(listOf("ता", "त"), pairs("ता", 1).map { it.glyph })
+        assertEquals(listOf("क्षि", "क्षी"), pairs("क्षि", 3).map { it.glyph })
+        assertEquals(listOf("ब", "व"), pairs("ब", 0).map { it.say })
+        assertEquals(listOf("श", "ष", "स"), pairs("श", 0).map { it.say })
+        assertEquals(listOf("क़", "क"), pairs("क़", 1).map { it.glyph })
+        assertTrue(pairs("क्ष", 1).isEmpty())
+        val parts = inspectWord("hi", "किताब").first().parts
+        assertEquals(listOf("ka", "इ की मात्रा · i"), parts.map { hindiPartHint(it) })
+        assertEquals(listOf("क", "इ"), parts.map { it.say })
     }
 
     @Test fun koreanLettersKeepTheirRoleAndName() {

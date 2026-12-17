@@ -85,7 +85,7 @@ fun BoxScope.CardOverlay(c: CardView, ui: UiState, typist: Typist) = key(c.openi
                     onDragEnd = {
                         val open = ui.card
                         if (distance >= threshold && open?.lang == c.lang && open.word == c.word) {
-                            if (inspecting && c.lang == "ar") inspecting = false else ui.card = null
+                            if (inspecting && usesJoinedWord(c.lang)) inspecting = false else ui.card = null
                             typist.tick()
                         }
                     },
@@ -112,7 +112,7 @@ fun BoxScope.CardOverlay(c: CardView, ui: UiState, typist: Typist) = key(c.openi
                 CompositionLocalProvider(LocalLayoutDirection provides if (c.lang == "ar") LayoutDirection.Rtl else LayoutDirection.Ltr) {
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                         if (c.lang == "ar") {
-                            ArabicWord(heading, Modifier.weight(1f), onInspect = inspect)
+                            JoinedWord(heading, Modifier.weight(1f), rtl = true, onInspect = inspect)
                         } else Column(
                             Modifier.weight(1f).then(if (inspect == null) Modifier else Modifier.combinedClickable(
                                 onClick = inspect, onLongClick = inspect, onLongClickLabel = "Inspect",

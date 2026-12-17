@@ -23,8 +23,17 @@ Tap **Inspect** or hold the heading on [a word card](docs/layout.html#word-cards
 Choose a Chinese character for its reading, meaning, radical and parts.
 Tap the large character to replay its strokes where available. Follow
 parts down and use the arrow to go back. Korean syllables show their
-jamo. Hindi keeps vowel signs and conjuncts together. In these three
-languages, hold the speaker to hear the selection.
+jamo. In both languages hold the speaker to hear the selection.
+
+In [Hindi Inspect](docs/layout.html#inspect-hindi), slide across the word
+to see its parts. In किताब, tap कि to hear it or hold to see *ki*.
+Tap क or ◌ि separately to hear each one. Hold ◌ि and lift to compare
+कि and की. Tap either sound, then touch the word to return to its parts.
+On a single letter like ब, hold the letter itself to compare ब and व.
+Only parts with a close match open a comparison. A final consonant plays
+with the preceding vowel, so tapping ब in किताब plays ताब.
+The speaker reads the word once with an approximate left-to-right
+highlight. Swipe right to return to the translation.
 
 The [Arabic word card](docs/layout.html#word-arabic) shows the plain
 word. Inspect keeps it joined and shows tashkeel when available from

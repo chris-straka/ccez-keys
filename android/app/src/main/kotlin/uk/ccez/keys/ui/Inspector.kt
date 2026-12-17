@@ -38,10 +38,12 @@ import uk.ccez.keys.learn.HanBook
 import uk.ccez.keys.learn.Piece
 import uk.ccez.keys.learn.Speech
 
+internal fun usesJoinedWord(lang: String) = lang == "ar" || lang == "hi"
+
 @Composable
 internal fun ColumnScope.Inspector(c: CardView, units: List<Piece>, typist: Typist, close: () -> Unit) {
-    if (c.lang == "ar") {
-        ArabicInspector(c.pronunciation, units, typist.strip, close)
+    if (usesJoinedWord(c.lang)) {
+        ScriptInspector(c.lang, c.pronunciation, units, typist.strip, close)
         return
     }
     var index by remember { mutableIntStateOf(0) }
