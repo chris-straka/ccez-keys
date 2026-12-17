@@ -36,7 +36,7 @@ def write_pages(name, notice, rows):
         pages[ord(char) >> 12].append("\t".join([char, *cleaned]))
     for number, lines in pages.items():
         data = "\n".join(["# " + notice, *lines, ""]).encode()
-        with (OUT / f"{name}{number}.gz").open("wb") as out:
+        with (OUT / f"{name}{number}.bin").open("wb") as out:
             with gzip.GzipFile(filename="", fileobj=out, mode="wb", mtime=0) as z:
                 z.write(data)
     print(name, len(rows))

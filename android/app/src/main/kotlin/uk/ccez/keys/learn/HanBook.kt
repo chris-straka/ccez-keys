@@ -11,7 +11,7 @@ internal class HanBook(private val open: (String) -> InputStream) {
     }
 
     private fun row(table: String, c: Char): List<String> {
-        val file = "inspect/$table${c.code shr 12}.gz"
+        val file = "inspect/$table${c.code shr 12}.bin"
         val page = pages.getOrPut(file) {
             GZIPInputStream(open(file)).bufferedReader().useLines { lines ->
                 lines.filter { it.getOrNull(1) == '\t' }.associate { it.first() to it.substring(2) }

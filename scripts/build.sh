@@ -15,6 +15,11 @@ export CCEZ_KEYS_VERSION_NAME="0.1.$CCEZ_KEYS_VERSION_CODE"
 export CCEZ_KEYS_ABIS="${CCEZ_KEYS_ABIS:-arm64-v8a}"
 (cd android && ./gradlew --console=plain -q assembleRelease)
 APK=android/app/build/outputs/apk/release/app-release.apk
+# aapt expands and renames .gz assets. Make sure every page still opens
+# at the path HanBook uses and the bytes survived packaging unchanged.
+for page in android/app/src/main/assets/inspect/*.bin; do
+  unzip -p "$APK" "assets/inspect/${page##*/}" | cmp - "$page"
+done
 echo "built $APK ($CCEZ_KEYS_VERSION_NAME)"
 [ "${NO_INSTALL:-}" = 1 ] && exit 0
 SERIAL="${KEYS_SERIAL:-$(adb devices | awk 'NR>1 && $2=="device" {print $1; exit}')}"
