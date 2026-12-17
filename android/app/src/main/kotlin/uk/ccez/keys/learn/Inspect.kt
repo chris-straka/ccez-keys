@@ -109,6 +109,24 @@ internal fun tashkeel(word: String, candidate: String?): String? {
 
 private const val NO_NEXT_JOIN = "ءآأؤإاةدذرزوىٱ"
 
+// Names are only revealed on hold. A hamza stays part of its letter.
+private val arabicNames = mapOf(
+    'ء' to "hamza", 'آ' to "alif madda", 'أ' to "hamza above alif", 'إ' to "hamza below alif",
+    'ؤ' to "hamza on wāw", 'ئ' to "hamza on yāʾ", 'ٱ' to "alif waṣla",
+    'ا' to "alif", 'ب' to "bāʾ", 'ة' to "tāʾ marbūṭa", 'ت' to "tāʾ", 'ث' to "thāʾ",
+    'ج' to "jīm", 'ح' to "ḥāʾ", 'خ' to "khāʾ", 'د' to "dāl", 'ذ' to "dhāl",
+    'ر' to "rāʾ", 'ز' to "zāy", 'س' to "sīn", 'ش' to "shīn", 'ص' to "ṣād", 'ض' to "ḍād",
+    'ط' to "ṭāʾ", 'ظ' to "ẓāʾ", 'ع' to "ʿayn", 'غ' to "ghayn", 'ف' to "fāʾ", 'ق' to "qāf",
+    'ك' to "kāf", 'ل' to "lām", 'م' to "mīm", 'ن' to "nūn", 'ه' to "hāʾ",
+    'و' to "wāw", 'ى' to "alif maqṣūra", 'ي' to "yāʾ",
+)
+
+private val arabicMarks = mapOf(
+    'َ' to ("a" to "fatḥa"), 'ِ' to ("i" to "kasra"), 'ُ' to ("u" to "ḍamma"),
+    'ً' to ("an" to "fatḥatān"), 'ٍ' to ("in" to "kasratān"), 'ٌ' to ("un" to "ḍammatān"),
+    'ّ' to ("double" to "shadda"), 'ْ' to ("no vowel" to "sukūn"), 'ٰ' to ("ā" to "dagger alif"),
+)
+
 private fun arabic(text: String): List<Piece> {
     val letters = clusters(text, '؀'..'ۿ')
     var offset = 0
@@ -134,7 +152,11 @@ private fun arabic(text: String): List<Piece> {
             }
             if (c != "ء") add(base.copy(glyph = "ـ$c", note = "final"))
         }
-        Piece(shape, note = position, say = unit, forms = forms, span = starts[i] until starts[i] + unit.length)
+        val marks = unit.drop(1).mapNotNull { mark ->
+            arabicMarks[mark]?.let { (sound, name) -> Piece("◌$mark", reading = sound, meaning = name) }
+        }
+        Piece(shape, meaning = arabicNames[unit.first()].orEmpty(), note = position, say = unit,
+            parts = marks, forms = forms, span = starts[i] until starts[i] + unit.length)
     }
 }
 

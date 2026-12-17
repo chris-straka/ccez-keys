@@ -51,14 +51,15 @@ class InspectTest {
         assertEquals(listOf("initial", "medial", "final", "isolated"), units.map { it.note })
         assertEquals("كِـ", units.first().glyph)
         assertEquals("كِ", units.first().say)
-        assertTrue(units.first().parts.isEmpty())
+        assertEquals("kasra", units.first().parts.single().meaning)
         assertEquals("ب", units.last().say)
         assertEquals(listOf("isolated", "initial", "medial", "final"), units.last().forms.map { it.note })
         assertEquals(2, units[2].forms.size)
         val day = inspectWord("ar", "يوم")
         assertEquals(listOf("يـ", "ـو", "م"), day.map { it.glyph })
         for (unit in day) assertEquals(unit.glyph, unit.forms.single { it.note == unit.note }.glyph)
-        assertTrue(day.all { it.meaning.isEmpty() && it.reading.isEmpty() })
+        assertTrue(day.all { it.parts.isEmpty() && it.reading.isEmpty() })
+        assertEquals(listOf("yāʾ", "wāw", "mīm"), day.map { it.meaning })
         assertEquals(3, inspectWord("ar", "شَّ").single().span.count())
         assertEquals(4, units.first().forms.size)
         val word = "الكهرومغناطيسية"
@@ -76,7 +77,30 @@ class InspectTest {
         val word = "يَوْم"
         val pieces = inspectWord("ar", word)
         assertEquals(listOf("يَ", "وْ", "م"), pieces.map { word.substring(it.span) })
-        assertTrue(pieces.all { it.reading.isEmpty() && it.parts.isEmpty() })
+        assertTrue(pieces.all { it.reading.isEmpty() })
+        assertEquals(listOf("◌َ", "◌ْ"), pieces.flatMap { it.parts }.map { it.glyph })
+    }
+
+    @Test fun namesAndMarkReadingsAreSeparateFromTheJoinedSpelling() {
+        val hamza = inspectWord("ar", "سُؤَال")[1]
+        assertEquals("hamza on wāw", hamza.meaning)
+        assertEquals("ؤَ", hamza.say)
+        assertEquals(listOf("isolated", "final"), hamza.forms.map { it.note })
+        val sign = hamza.parts.single()
+        assertEquals("◌َ", sign.glyph)
+        assertEquals("a", sign.reading)
+        assertEquals("fatḥa", sign.meaning)
+        assertTrue(inspectWord("ar", "سؤال")[1].parts.isEmpty())
+        val doubled = inspectWord("ar", "السُّؤَال")[2]
+        assertEquals("sīn", doubled.meaning)
+        assertEquals(mapOf("ḍamma" to "u", "shadda" to "double"), doubled.parts.associate { it.meaning to it.reading })
+        for (base in "ءآأؤإئابتةثجحخدذرزسشصضطظعغفقكلمنهويىٱ") {
+            val letter = inspectWord("ar", "$base").single()
+            assertTrue(letter.meaning.isNotEmpty())
+            assertTrue(letter.parts.isEmpty())
+        }
+        assertEquals(listOf("an", "un", "in", "a", "u", "i", "double", "no vowel", "ā"),
+            "ًٌٍَُِّْٰ".map { inspectWord("ar", "ب$it").single().parts.single().reading })
     }
 
     @Test fun marksCanOnlyAddToTheOriginalLetters() {

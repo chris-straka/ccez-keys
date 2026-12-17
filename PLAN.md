@@ -12,7 +12,9 @@
   joined word in Inspect. Tashkeel comes back with the meaning for that
   sentence. Check the letters and existing marks before using it in
   Inspect and speech. Keep the original for copying and vocabulary.
-  The speaker reads the whole word. No letter names.
+  The speaker reads the whole word. Hold a letter or one of its forms
+  for its name. Each mark has its own button. Tap for the sound or hold
+  for the name. Both hints are brief and silent.
 - Touch the enlarged Arabic word to select a letter. Sliding over it
   updates the forms and keeps hamza and vowel marks with their letter.
   The card can still be dismissed with a swipe outside the word.

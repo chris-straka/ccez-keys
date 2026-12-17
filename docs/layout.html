@@ -106,7 +106,11 @@ svg.i { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-widt
 #inspect-arabic .joined { flex:1; min-width:0; color:#faf8f8; text-align:right; font-weight:500; font-size:clamp(32px, 15vw, 56px); line-height:1.6; padding-inline:4px; white-space:nowrap; touch-action:none; user-select:none; cursor:pointer; }
 #inspect-arabic .joined .active { color:#ffad93; }
 #inspect-arabic .card { gap:10px; }
-#inspect-arabic .forms { gap:5px; }
+#inspect-arabic .forms { gap:5px; touch-action:none; user-select:none; }
+#inspect-arabic .forms span { cursor:pointer; }
+#inspect-arabic .mark { display:grid; place-items:center; padding:0; margin-right:6px; width:46px; height:62px; border:1px solid #745044; border-radius:12px; color:#ffad93; background:transparent; font:30px system-ui; cursor:pointer; touch-action:none; }
+#inspect-arabic output { text-align:center; color:#ffad93; font-size:18px; }
+#inspect-arabic output:empty { display:none; }
 #inspect-arabic .forms .active { color:#ffad93; background:#452e29; }
 /* AI note */
 .note { background: var(--k-aibg); border-bottom: 1px solid #2f2650; padding: 8px 10px 9px 12px; display: flex; gap: 10px; align-items: flex-start; }
@@ -299,8 +303,9 @@ svg.i { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-widt
       <div class="study"><div class="card">
         <div class="top"><span class="action play"><svg class="i"><use href="#spk"/></svg></span><div class="joined" lang="ar" dir="rtl" tabindex="0" role="slider" aria-label="سُؤَال" aria-valuemin="1" aria-valuemax="4"><span>سُ</span><span>ؤَ</span><span>ا</span><span>ل</span></div><a href="#word-arabic" class="action" aria-label="Back to card"><svg class="i" style="transform:rotate(180deg)"><use href="#prev"/></svg></a></div>
         <div class="pieces forms" dir="rtl"></div>
+        <output aria-live="polite"></output>
       </div></div>
-      <figcaption><b>Inspect · Arabic</b>Tap or slide across the word.</figcaption>
+      <figcaption><b>Inspect · Arabic</b>Tap a mark for its sound. Hold a mark or letter for its name.</figcaption>
     </figure>
 
     <figure id="preview">
@@ -816,28 +821,61 @@ showPreview();
 const arabic = document.getElementById('inspect-arabic');
 const joined = arabic.querySelector('.joined');
 const letters = [...joined.children];
+const formsRow = arabic.querySelector('.forms');
+const hint = arabic.querySelector('output');
+const names = ['sīn', 'hamza on wāw', 'alif', 'lām'];
+const vowels = [['u', 'ḍamma'], ['a', 'fatḥa']];
+let selected, hold, hide;
+function reveal(value = '') {
+  clearTimeout(hide);
+  hint.textContent = value;
+  if (value) hide = setTimeout(() => hint.textContent = '', 2500);
+}
 function showLetter(index) {
-  if (!letters[index] || joined.getAttribute('aria-valuenow') === String(index + 1)) return;
+  if (!letters[index] || selected === index) return;
+  selected = index;
+  clearTimeout(hold);
+  reveal();
   joined.setAttribute('aria-valuenow', index + 1);
   const letter = letters[index].textContent[0];
   const forms = {isolated: letter, initial: letter+'ـ', medial: 'ـ'+letter+'ـ', final: 'ـ'+letter};
   const active = ['initial', 'final', 'isolated', 'isolated'][index];
   if ('ؤا'.includes(letter)) { delete forms.initial; delete forms.medial; }
   letters.forEach((el, i) => el.classList.toggle('active', i === index));
-  arabic.querySelector('.forms').innerHTML = Object.entries(forms).map(([name, glyph]) =>
+  formsRow.innerHTML = Object.entries(forms).map(([name, glyph]) =>
     `<span class="${name === active ? 'active' : ''}">${glyph}<small>${name}</small></span>`).join('');
+  if (vowels[index]) {
+    const button = document.createElement('button');
+    button.className = 'mark';
+    button.textContent = '◌' + letters[index].textContent[1];
+    button.setAttribute('aria-label', vowels[index][1]);
+    button.onclick = () => { if (!held) reveal(vowels[index][0]); };
+    formsRow.append(button);
+  }
 }
 function pointAtLetter(event) {
   const index = letters.findIndex(el => event.clientX >= el.getBoundingClientRect().left);
   showLetter(index < 0 ? letters.length - 1 : index);
 }
-joined.onpointerdown = event => {
-  joined.setPointerCapture(event.pointerId);
-  pointAtLetter(event);
-};
-joined.onpointermove = event => {
-  if (joined.hasPointerCapture(event.pointerId)) pointAtLetter(event);
-};
+let held = false;
+for (const area of [joined, formsRow]) {
+  area.onpointerdown = event => {
+    const mark = event.target.closest('.mark');
+    (mark || area).setPointerCapture(event.pointerId);
+    held = false;
+    reveal();
+    if (area === joined) pointAtLetter(event);
+    hold = setTimeout(() => {
+      held = true;
+      reveal(mark ? vowels[selected][1] : names[selected]);
+    }, 500);
+  };
+  area.onpointermove = event => {
+    if (area === joined && area.hasPointerCapture(event.pointerId)) pointAtLetter(event);
+  };
+  area.onpointerup = area.onpointercancel = () => clearTimeout(hold);
+  area.oncontextmenu = event => event.preventDefault();
+}
 joined.onkeydown = event => {
   const index = Number(joined.getAttribute('aria-valuenow')) - 1;
   if (event.key === 'ArrowLeft') showLetter(index + 1);
