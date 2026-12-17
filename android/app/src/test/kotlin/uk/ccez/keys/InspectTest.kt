@@ -1,5 +1,6 @@
 package uk.ccez.keys
 
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import java.io.File
 import org.junit.Assert.*
@@ -17,9 +18,32 @@ import uk.ccez.keys.learn.arabicSound
 import uk.ccez.keys.learn.inspectWord
 import uk.ccez.keys.learn.tashkeel
 import uk.ccez.keys.learn.wordGloss
+import uk.ccez.keys.ui.cardSwipe
 import uk.ccez.keys.ui.letterAt
 
 class InspectTest {
+    @Test fun aSwipeOffEitherEndOfTheWordGoesBackButSlidingBetweenLettersStays() {
+        val first = Offset(40f, 25f)
+        val last = Offset(270f, 25f)
+        fun swipe(from: Offset, to: Offset) = cardSwipe(from, to, density = 2f, wordWidth = 300)
+        assertTrue(swipe(first, Offset(330f, 30f)))
+        assertTrue(swipe(last, Offset(-30f, 25f)))
+        assertFalse(swipe(first, last))
+        assertFalse(swipe(last, first))
+        assertFalse(swipe(first, Offset(307f, 25f)))
+        assertFalse(swipe(last, Offset(-8f, 25f)))
+        assertFalse(swipe(last, Offset(330f, 25f)))
+    }
+
+    @Test fun cardAndTileSwipesUseTheFullHorizontalDistanceInEitherDirection() {
+        val start = Offset(180f, 100f)
+        assertTrue(cardSwipe(start, Offset(324f, 112f), 3f))
+        assertTrue(cardSwipe(start, Offset(36f, 90f), 3f))
+        assertFalse(cardSwipe(start, Offset(323f, 100f), 3f))
+        assertFalse(cardSwipe(start, Offset(340f, 320f), 3f))
+        assertFalse(cardSwipe(start, start, 3f))
+    }
+
     @Test fun onlyRecentKeysPlaybackCanTriggerASecondAudioCheck() {
         val voice = SpeechPlayback()
         assertFalse(voice.recentlyPlaying(0L))

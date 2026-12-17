@@ -80,13 +80,15 @@ internal fun letterAt(boxes: List<Rect>, x: Float, rtl: Boolean): Int {
     return i
 }
 
-/** A slide over the word selects letters. Only swipes starting outside
- * it can go back to the card. Keep the pointer across a late tashkeel update. */
+/** Keep tracking the same finger across letter changes and late tashkeel. */
 @Composable
-private fun Modifier.followLetter(onTap: (Float) -> Unit, onHeld: () -> Unit, onPoint: (Float?) -> Unit): Modifier {
+private fun Modifier.followLetter(
+    onTap: (Float) -> Unit, onHeld: () -> Unit, onBack: (() -> Unit)?, onPoint: (Float?) -> Unit,
+): Modifier {
     val point by rememberUpdatedState(onPoint)
     val tap by rememberUpdatedState(onTap)
     val held by rememberUpdatedState(onHeld)
+    val back by rememberUpdatedState(onBack)
     return pointerInput(Unit) {
         awaitEachGesture {
             val down = awaitFirstDown(pass = PointerEventPass.Initial)
@@ -101,7 +103,9 @@ private fun Modifier.followLetter(onTap: (Float) -> Unit, onHeld: () -> Unit, on
                     if ((change.position - down.position).getDistance() > viewConfiguration.touchSlop) moved = true
                     point(change.position.x)
                     if (!change.pressed) {
-                        if (!moved) {
+                        if (cardSwipe(down.position, change.position, density, size.width)) {
+                            back?.invoke()
+                        } else if (!moved) {
                             if (change.uptimeMillis - down.uptimeMillis < viewConfiguration.longPressTimeoutMillis) tap(change.position.x)
                             else held()
                         }
@@ -227,7 +231,7 @@ internal fun JoinedWord(
             val taps = when {
                 onInspect != null -> Modifier.combinedClickable(onClick = onInspect, onLongClick = onInspect, onLongClickLabel = "Inspect")
                 units.isEmpty() -> Modifier
-                else -> Modifier.followLetter(onTap = { pick(it, hear) }, onHeld = onHeld) { x ->
+                else -> Modifier.followLetter(onTap = { pick(it, hear) }, onHeld = onHeld, onBack = onBack) { x ->
                     finger = x
                     if (x != null) pick(x)
                 }.semantics {
@@ -249,7 +253,7 @@ internal fun JoinedWord(
             }
             Text(
                 annotated, color = Ink, style = style.copy(fontSize = size.sp), maxLines = 1, softWrap = false,
-                modifier = taps.horizontalScroll(scroll, enabled = units.isEmpty()), onTextLayout = { layout = it },
+                modifier = taps.horizontalScroll(scroll, enabled = units.isEmpty() && scroll.maxValue > 0), onTextLayout = { layout = it },
             )
         }
     }

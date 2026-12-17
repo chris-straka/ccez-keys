@@ -17,7 +17,7 @@ Scroll up for earlier turns, or use the book to continue in ccez-llm.
 Tap a preview or review word to open its dictionary card. Hold a preview
 word for speech and a Japanese or Chinese reading above your thumb. Keys
 speaks the word automatically when the phone is quiet. During playback
-or a call, tap the peach speaker to hear it. Swipe right to close the card.
+or a call, tap the peach speaker to hear it. Swipe left or right to close the card.
 
 Tap **Inspect** or hold the heading on [a word card](docs/layout.html#word-cards).
 Choose a Chinese character for its reading, meaning, radical and parts.
@@ -36,7 +36,8 @@ with the preceding vowel, so tapping ब in किताब plays ताब.
 Comparisons use the phone's offline voice when ready so you can switch
 quickly between the sounds. During other playback only the speaker plays.
 The speaker reads the word once with an approximate left-to-right
-highlight. Swipe right to return to the translation.
+highlight. Slide between letters to select them. Swipe past either end
+of the word or across the tiles to return to the translation.
 
 The [Arabic word card](docs/layout.html#word-arabic) shows the plain
 word. Inspect keeps it joined and shows tashkeel when available from
@@ -47,8 +48,8 @@ Hold a letter, a form or a mark to see its Arabic name above the word
 until you lift your finger. Tap a mark for its sound. In سُؤَال, for
 example, tap ◌َ for *a* or hold it for فَتْحَة.
 For a long word, keep your thumb near an edge to scroll.
-Swipe right across the forms to return to the meaning. Swipe right
-again to close the card, or tap outside to close both at once.
+Swipe past either end of the word or across the forms to return to the
+meaning. Swipe again to close the card, or tap outside to close both at once.
 On either screen the speaker reads the whole word. In Inspect the
 highlight follows the voice from right to left, then clears. Timing is
 approximate. Tap a letter again to bring back its forms.

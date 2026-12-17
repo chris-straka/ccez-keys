@@ -987,20 +987,23 @@ for (const panel of document.querySelectorAll('.touch-word')) {
     if (event.key === (hindi ? 'ArrowRight' : 'ArrowLeft')) showLetter(index + 1);
     if (event.key === (hindi ? 'ArrowLeft' : 'ArrowRight')) showLetter(index < 0 ? 0 : index - 1);
   };
-  // Sliding on the word stays in Inspect. Swipe elsewhere to go back.
+  // Finish on a letter to select it, or swipe past the word to go back.
   let start;
   panel.onpointerdown = event => {
-    if (!event.isPrimary || joined.contains(event.target)) return;
+    if (!event.isPrimary) return;
     start = event;
-    event.target.setPointerCapture(event.pointerId);
+    if (!joined.contains(event.target)) event.target.setPointerCapture(event.pointerId);
   };
   panel.onpointercancel = () => { start = null; };
   panel.onpointerup = event => {
     if (start?.pointerId !== event.pointerId) return;
-    const dx = event.clientX - start.clientX;
-    const dy = event.clientY - start.clientY;
+    const dx = Math.abs(event.clientX - start.clientX);
+    const dy = Math.abs(event.clientY - start.clientY);
+    const onWord = joined.contains(start.target);
     start = null;
-    if (dx >= 48 && dx > Math.abs(dy)) {
+    const {left, right} = joined.getBoundingClientRect();
+    if (onWord && event.clientX > left - 12 && event.clientX < right + 12) return;
+    if (dx >= 48 && dx > dy) {
       held = true;
       reveal();
       location.hash = back;

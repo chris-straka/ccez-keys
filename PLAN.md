@@ -28,8 +28,9 @@
   reads the word once. Follow the right-to-left spelling with an
   approximate highlight from playback start to finish. A new touch
   takes over immediately. Keep hamza and vowel marks with their letter.
-  In Arabic Inspect a right swipe outside the word returns to the
-  card. Swipe right again to close it. Tapping outside closes both.
+- In Arabic and Hindi Inspect, finish a slide on the word to select a
+  letter. Swipe past either end or across the tiles to return to the card.
+  A sideways swipe closes the card. Tapping outside closes both.
 
 # Android preview, 2026-12-15
 

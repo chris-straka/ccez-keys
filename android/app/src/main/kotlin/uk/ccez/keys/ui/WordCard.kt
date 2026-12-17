@@ -6,7 +6,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -18,6 +19,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
@@ -30,6 +32,7 @@ import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
+import kotlin.math.abs
 import uk.ccez.keys.Typist
 import uk.ccez.keys.UiState
 import uk.ccez.keys.core.WordStatus
@@ -47,6 +50,22 @@ internal val Tile = RoundedCornerShape(12.dp)
 private val Edge = Color(0xFF39373E)
 private val Accent = Color(0xFFCFC4FB)
 internal val Highlight = Color(0xFF452E29)
+
+// A swipe on the word must travel past its edge. Sliding from one letter
+// to another, including near either edge of a scrolling word, still selects.
+internal fun cardSwipe(start: Offset, end: Offset, density: Float, wordWidth: Int? = null): Boolean {
+    val dx = abs(end.x - start.x)
+    if (dx < 48f * density || dx <= abs(end.y - start.y)) return false
+    val margin = 12f * density
+    return wordWidth == null || end.x <= -margin || end.x >= wordWidth + margin
+}
+
+// Let the card receive the swipe when the header already fits.
+@Composable
+internal fun Modifier.scrollWideHeading(): Modifier {
+    val scroll = rememberScrollState()
+    return horizontalScroll(scroll, enabled = scroll.maxValue > 0)
+}
 
 @Composable
 internal fun CardAction(
@@ -77,14 +96,13 @@ fun BoxScope.CardOverlay(c: CardView, ui: UiState, typist: Typist) = key(c.openi
     Box(
         Modifier.matchParentSize().background(Color(0xE6111113))
             .pointerInput(Unit) {
-                val threshold = 48.dp.toPx()
-                var distance = 0f
-                detectHorizontalDragGestures(
-                    onDragStart = { distance = 0f },
-                    onHorizontalDrag = { _, dx -> distance += dx },
-                    onDragEnd = {
-                        val open = ui.card
-                        if (distance >= threshold && open?.lang == c.lang && open.word == c.word) {
+                var start = Offset.Zero
+                detectDragGestures(
+                    orientationLock = Orientation.Horizontal,
+                    onDragStart = { down, _, _ -> start = down.position },
+                    onDrag = { _, _ -> },
+                    onDragEnd = { up ->
+                        if (ui.card?.opening === c.opening && cardSwipe(start, up.position, density)) {
                             if (inspecting && usesJoinedWord(c.lang)) inspecting = false else ui.card = null
                             typist.tick()
                         }
@@ -116,7 +134,7 @@ fun BoxScope.CardOverlay(c: CardView, ui: UiState, typist: Typist) = key(c.openi
                         } else Column(
                             Modifier.weight(1f).then(if (inspect == null) Modifier else Modifier.combinedClickable(
                                 onClick = inspect, onLongClick = inspect, onLongClickLabel = "Inspect",
-                            )).horizontalScroll(rememberScrollState()),
+                            )).scrollWideHeading(),
                         ) {
                             if (reading.isNotEmpty() && reading != head) Text(reading, color = Peach, fontSize = 15.sp)
                             Row {

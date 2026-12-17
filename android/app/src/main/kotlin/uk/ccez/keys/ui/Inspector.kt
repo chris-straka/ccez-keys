@@ -6,7 +6,6 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -56,7 +55,7 @@ internal fun ColumnScope.Inspector(c: CardView, units: List<Piece>, typist: Typi
         CardAction(Icons.back, if (path.isEmpty()) "Back to card" else "Back to character") {
             if (path.isEmpty()) close() else path = path.dropLast(1)
         }
-        Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(Modifier.weight(1f).scrollWideHeading(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             units.forEachIndexed { i, unit ->
                 val on = index == i
                 Box(
