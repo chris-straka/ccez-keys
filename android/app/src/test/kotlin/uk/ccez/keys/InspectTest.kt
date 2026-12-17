@@ -5,6 +5,7 @@ import org.junit.Assert.*
 import org.junit.Test
 import uk.ccez.keys.learn.HanBook
 import uk.ccez.keys.learn.Speech
+import uk.ccez.keys.learn.arabicCardWord
 import uk.ccez.keys.learn.inspectWord
 import uk.ccez.keys.learn.tashkeel
 import uk.ccez.keys.learn.wordGloss
@@ -48,7 +49,7 @@ class InspectTest {
         assertEquals(listOf("initial", "medial", "final", "isolated"), units.map { it.note })
         assertEquals("كِـ", units.first().glyph)
         assertEquals("كِ", units.first().say)
-        assertEquals("i", units.first().parts.last().reading)
+        assertTrue(units.first().parts.isEmpty())
         assertEquals("ب", units.last().say)
         assertEquals(listOf("isolated", "initial", "medial", "final"), units.last().forms.map { it.note })
         assertEquals(2, units[2].forms.size)
@@ -56,12 +57,24 @@ class InspectTest {
         assertEquals(listOf("يـ", "ـو", "م"), day.map { it.glyph })
         for (unit in day) assertEquals(unit.glyph, unit.forms.single { it.note == unit.note }.glyph)
         assertTrue(day.all { it.meaning.isEmpty() && it.reading.isEmpty() })
-        assertEquals(2, inspectWord("ar", "شَّ").single().parts.size)
+        assertEquals(3, inspectWord("ar", "شَّ").single().span.count())
         assertEquals(4, units.first().forms.size)
         val word = "الكهرومغناطيسية"
         val long = inspectWord("ar", word)
         assertEquals(word, long.joinToString("") { word.substring(it.span) })
         assertEquals("كِ", "كِتَاب".substring(units.first().span))
+    }
+
+    @Test fun theCardIsPlainButInspectKeepsTheVowelsOnTheirLetters() {
+        assertEquals("يوم", arabicCardWord("يَوْم"))
+        assertEquals("أمل", arabicCardWord("أَمَلٌ"))
+        assertEquals("آثار", arabicCardWord("آثَار"))
+        assertEquals("إلى", arabicCardWord("ا\u0655ِلَى"))
+        assertEquals("هذا", arabicCardWord("هَٰذَا"))
+        val word = "يَوْم"
+        val pieces = inspectWord("ar", word)
+        assertEquals(listOf("يَ", "وْ", "م"), pieces.map { word.substring(it.span) })
+        assertTrue(pieces.all { it.reading.isEmpty() && it.parts.isEmpty() })
     }
 
     @Test fun marksCanOnlyAddToTheOriginalLetters() {

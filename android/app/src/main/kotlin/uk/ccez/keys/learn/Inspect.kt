@@ -75,10 +75,11 @@ private fun clusters(text: String, script: CharRange, virama: Char? = null): Lis
     return result
 }
 
-private val arabicMarks = mapOf(
-    'َ' to "a", 'ِ' to "i", 'ُ' to "u", 'ً' to "an", 'ٍ' to "in", 'ٌ' to "un",
-    'ّ' to "double", 'ْ' to "no vowel", 'ٰ' to "ā",
-)
+// Tanwin, short vowels, shadda, sukun and superscript alif. Hamza and
+// madda are part of the spelling, including in their decomposed forms.
+private fun Char.isTashkeel() = this in '\u064b'..'\u0652' || this == '\u0670'
+
+internal fun arabicCardWord(word: String) = arabicSpelling(word).filterNot { it.isTashkeel() }
 
 /** Only additions to the exact spelling are allowed. Compare each letter
  * with its own marks, including when the same letter occurs twice. */
@@ -86,7 +87,7 @@ internal fun tashkeel(word: String, candidate: String?): String? {
     if (candidate.isNullOrEmpty() || candidate.length > word.length * 4) return null
     val source = arabicSpelling(word)
     val marked = Normalizer.normalize(candidate, Normalizer.Form.NFC)
-    if (marked.none { it in arabicMarks }) return null
+    if (marked.none { it.isTashkeel() }) return null
     var i = 0
     var j = 0
     while (i < source.length) {
@@ -94,12 +95,12 @@ internal fun tashkeel(word: String, candidate: String?): String? {
         if (base !in 'ء'..'غ' && base !in 'ف'..'ي' && base != 'ٱ') return null
         if (marked.getOrNull(j++) != base) return null
         val start = j
-        while (j < marked.length && marked[j] in arabicMarks) j++
+        while (j < marked.length && marked[j].isTashkeel()) j++
         val marks = marked.substring(start, j)
         if (marks.toSet().size != marks.length || marks.count { it != 'ّ' && it != 'ٰ' } > 1) return null
         if ('ٰ' in marks && marks.any { it !in "َّٰ" }) return null
         if ('ْ' in marks && 'ّ' in marks) return null
-        while (i < source.length && source[i] in arabicMarks) {
+        while (i < source.length && source[i].isTashkeel()) {
             if (source[i++] !in marks) return null
         }
     }
@@ -117,9 +118,6 @@ private fun arabic(text: String): List<Piece> {
     return letters.mapIndexed { i, unit ->
         val c = unit.take(1)
         val base = Piece(c)
-        val marks = unit.drop(1).mapNotNull { m ->
-            arabicMarks[m]?.let { Piece("◌$m", reading = it, note = "mark") }
-        }
         fun joins(k: Int) = k in 0 until letters.lastIndex && letters[k].first() !in NO_NEXT_JOIN &&
             letters[k + 1].first() != 'ء' && starts[k] + letters[k].length == starts[k + 1]
         val before = joins(i - 1)
@@ -136,8 +134,7 @@ private fun arabic(text: String): List<Piece> {
             }
             if (c != "ء") add(base.copy(glyph = "ـ$c", note = "final"))
         }
-        Piece(shape, note = position, say = unit,
-            parts = marks, forms = forms, span = starts[i] until starts[i] + unit.length)
+        Piece(shape, note = position, say = unit, forms = forms, span = starts[i] until starts[i] + unit.length)
     }
 }
 

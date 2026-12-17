@@ -8,9 +8,10 @@
   speaker button overrides playback. Skipped words never queue.
 - Hanzi tables are built by `scripts/inspect-data.py`. Other scripts split
   on the device. No lookup sends typed text to another service.
-- Arabic keeps one joined word. Tashkeel comes back with the meaning
-  for that sentence. Check the letters and existing marks before using
-  it for display and speech. Keep the original for copying and vocabulary.
+- Arabic shows the plain word on the card and keeps the marks on the
+  joined word in Inspect. Tashkeel comes back with the meaning for that
+  sentence. Check the letters and existing marks before using it in
+  Inspect and speech. Keep the original for copying and vocabulary.
   The speaker reads the whole word. No letter names.
 
 # Android preview, 2026-12-15

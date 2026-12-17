@@ -93,28 +93,20 @@ internal fun ColumnScope.ArabicInspector(
         ArabicWord(word, Modifier.weight(1f), units = units, index = index, select = select)
         CardAction(Icons.backRtl, "Back to card", tap = close)
     }
-    if (units.size > 1 || letter.parts.isNotEmpty()) Row(
-        Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically,
+    if (units.size > 1) Row(
+        Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        if (units.size > 1) {
-            for (delta in listOf(1, -1)) {
-                if (delta == -1) Text("${index + 1} / ${units.size}", color = Secondary, fontSize = 13.sp)
-                val enabled = index + delta in units.indices
-                Box(
-                    Modifier.size(44.dp).clip(Tile).background(Well)
-                        .clickable(enabled = enabled, role = Role.Button) { select(index + delta) },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(if (delta > 0) Icons.next else Icons.previous, if (delta > 0) "Next letter" else "Previous letter",
-                        tint = if (enabled) Ink else Secondary.copy(alpha = .4f), modifier = Modifier.size(19.dp))
-                }
-            }
-        }
-        Box(Modifier.weight(1f).padding(end = 8.dp), contentAlignment = Alignment.CenterEnd) {
-            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                for (mark in letter.parts) {
-                    Text("${mark.glyph}  ${mark.reading}", color = Peach, fontSize = 18.sp, maxLines = 1)
-                }
+        for (delta in listOf(1, -1)) {
+            if (delta == -1) Text("${index + 1} / ${units.size}", color = Secondary, fontSize = 13.sp)
+            val enabled = index + delta in units.indices
+            Box(
+                Modifier.size(44.dp).clip(Tile).background(Well)
+                    .clickable(enabled = enabled, role = Role.Button) { select(index + delta) },
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(if (delta > 0) Icons.next else Icons.previous, if (delta > 0) "Next letter" else "Previous letter",
+                    tint = if (enabled) Ink else Secondary.copy(alpha = .4f), modifier = Modifier.size(19.dp))
             }
         }
     }

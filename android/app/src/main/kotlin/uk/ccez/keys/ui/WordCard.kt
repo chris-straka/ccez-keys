@@ -35,6 +35,7 @@ import uk.ccez.keys.UiState
 import uk.ccez.keys.core.WordStatus
 import uk.ccez.keys.learn.CardView
 import uk.ccez.keys.learn.Speech
+import uk.ccez.keys.learn.arabicCardWord
 import uk.ccez.keys.learn.inspectWord
 
 internal val Ink = Color(0xFFFAF8F8)
@@ -104,13 +105,14 @@ fun BoxScope.CardOverlay(c: CardView, ui: UiState, typist: Typist) = key(c.openi
                 val card = c.card
                 val lemma = card?.lemma?.ifEmpty { null } ?: c.lemma.ifEmpty { c.word }
                 val head = if (units.isEmpty()) lemma else c.word
+                val heading = if (c.lang == "ar") arabicCardWord(head) else head
                 val reading = card?.reading?.takeIf { it.isNotBlank() && it != head && head == lemma } ?: c.reading
                 val article = c.article ?: card?.article.orEmpty()
                 val inspect: (() -> Unit)? = if (units.isEmpty()) null else ({ inspecting = true })
                 CompositionLocalProvider(LocalLayoutDirection provides if (c.lang == "ar") LayoutDirection.Rtl else LayoutDirection.Ltr) {
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                         if (c.lang == "ar") {
-                            ArabicWord(c.marked ?: head, Modifier.weight(1f), onInspect = inspect)
+                            ArabicWord(heading, Modifier.weight(1f), onInspect = inspect)
                         } else Column(
                             Modifier.weight(1f).then(if (inspect == null) Modifier else Modifier.combinedClickable(
                                 onClick = inspect, onLongClick = inspect, onLongClickLabel = "Inspect",
@@ -143,7 +145,8 @@ fun BoxScope.CardOverlay(c: CardView, ui: UiState, typist: Typist) = key(c.openi
                 }
                 val meanings = card?.meanings.orEmpty().ifEmpty { listOfNotNull(c.meaning) }
                 val rest = if (c.here != null) meanings else meanings.drop(1)
-                val meta = listOfNotNull(lemma.takeIf { it != head }) + card?.pos.orEmpty().take(2)
+                val base = if (c.lang == "ar") arabicCardWord(lemma) else lemma
+                val meta = listOfNotNull(base.takeIf { it != heading }) + card?.pos.orEmpty().take(2)
                 // Keep actions reachable while definitions and contextual notes scroll.
                 Column(
                     Modifier.weight(1f, fill = false).fillMaxWidth().verticalScroll(rememberScrollState()),

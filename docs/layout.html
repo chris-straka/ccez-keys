@@ -83,6 +83,8 @@ svg.i { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-widt
 .card { background: #1f1e21; border: 1px solid #39373e; border-radius: 18px; padding: 12px; display: grid; gap: 10px; color: #faf8f8; }
 .card .top, .card .acts, .card .pieces, .card .units, .card .detail { display: flex; gap: 6px; align-items: center; }
 .card .word { margin-right: auto; display: grid; font-size: 26px; line-height: 1.25; font-weight: 600; }
+.card a { color: inherit; text-decoration: none; }
+#word-arabic .word { margin: 0 0 0 auto; padding-right: 8px; font-weight: 500; }
 .card small, .card .pronunciation { color: #c1bcc4; font-size: 13px; font-weight: 400; }
 .card .pronunciation { color: #ffad93; font-size: 15px; }
 .card .mean { font-size: 17px; line-height: 1.35; }
@@ -102,12 +104,13 @@ svg.i { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-widt
 .card .forms .active { background: #452e29; color: #ffad93; }
 .card .forms .active small { color: inherit; }
 #inspect-arabic .joined { flex:1; color:#faf8f8; text-align:right; font-weight:500; font-size:32px; line-height:44px; padding-inline:8px; white-space:nowrap; overflow-x:auto; }
-#inspect-arabic .joined em { color:#ffad93; font-style:normal; }
+#inspect-arabic .joined span { cursor:pointer; }
+#inspect-arabic .joined .active { color:#ffad93; }
 #inspect-arabic .card { gap:10px; }
-#inspect-arabic .detail { gap:6px; }
-#inspect-arabic .detail .action { margin:0; font-size:22px; }
+#inspect-arabic .detail { gap:12px; justify-content:center; }
+#inspect-arabic .detail .action { margin:0; font-size:22px; border:0; cursor:pointer; }
+#inspect-arabic .detail .action:disabled { opacity:.45; cursor:default; }
 #inspect-arabic .forms { gap:5px; }
-#inspect-arabic .marks { margin-left:auto; padding-right:8px; color:#ffad93; font-size:19px; }
 #inspect-arabic .forms .active { color:#ffad93; background:#452e29; }
 /* AI note */
 .note { background: var(--k-aibg); border-bottom: 1px solid #2f2650; padding: 8px 10px 9px 12px; display: flex; gap: 10px; align-items: flex-start; }
@@ -259,13 +262,26 @@ svg.i { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-widt
 
 <div class="wrap">
   <select aria-label="Keyboard preview"></select>
+    <figure id="word-arabic">
+      <div class="study"><div class="card">
+        <div class="top">
+          <a class="action look" href="#inspect-arabic"><svg class="i"><use href="#look"/></svg>Inspect</a>
+          <span class="action"><svg class="i"><use href="#dup"/></svg></span>
+          <span class="action play"><svg class="i"><use href="#spk"/></svg></span>
+          <a class="word" lang="ar" dir="rtl" href="#inspect-arabic">يوم</a>
+        </div>
+        <div class="mean">day<br><small>noun</small></div>
+        <div class="acts"><span>Learning</span><span>Known</span><span><svg class="i"><use href="#book"/></svg></span><span class="ai"><svg class="i"><use href="#spark"/></svg></span></div>
+      </div></div>
+      <figcaption><b>Word card · Arabic</b>Tap Inspect to see the vowels.</figcaption>
+    </figure>
     <figure id="word-cards">
       <div class="study"><div class="card">
         <div class="top"><span class="word"><small class="pronunciation">míng tiān</small>明天</span><span class="action play"><svg class="i"><use href="#spk"/></svg></span><span class="action "><svg class="i"><use href="#dup"/></svg></span><span class="action look"><svg class="i"><use href="#look"/></svg>Inspect</span></div>
         <div class="mean">tomorrow<br><small>noun</small></div>
         <div class="acts"><span>Learning</span><span>Known</span><span><svg class="i"><use href="#book"/></svg></span><span class="ai"><svg class="i"><use href="#spark"/></svg></span></div>
       </div></div>
-      <figcaption><b>Word card</b>Tap Inspect to explore. If audio is playing, tap the speaker to hear the word.</figcaption>
+      <figcaption><b>Word card · Chinese</b>Tap Inspect to explore. If audio is playing, tap the speaker to hear the word.</figcaption>
     </figure>
     <figure id="inspect-chinese">
       <div class="study"><div class="card">
@@ -285,11 +301,11 @@ svg.i { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-widt
     </figure>
     <figure id="inspect-arabic">
       <div class="study"><div class="card">
-        <div class="top"><span class="action play"><svg class="i"><use href="#spk"/></svg></span><div class="joined" dir="rtl"><em>يَ</em>وْم</div><span class="action"><svg class="i" style="transform:rotate(180deg)"><use href="#prev"/></svg></span></div>
-        <div class="detail"><span class="action">‹</span><small>1 / 3</small><span class="action" style="opacity:.45">›</span><div class="marks">◌َ &nbsp; a</div></div>
-        <div class="pieces forms" dir="rtl"><span>ي<small>isolated</small></span><span class="active">يـ<small>initial</small></span><span>ـيـ<small>medial</small></span><span>ـي<small>final</small></span></div>
+        <div class="top"><span class="action play"><svg class="i"><use href="#spk"/></svg></span><div class="joined" lang="ar" dir="rtl"><span>يَ</span><span>وْ</span><span>م</span></div><a href="#word-arabic" class="action" aria-label="Back to card"><svg class="i" style="transform:rotate(180deg)"><use href="#prev"/></svg></a></div>
+        <div class="detail"><button class="action" aria-label="Next letter">‹</button><small></small><button class="action" aria-label="Previous letter">›</button></div>
+        <div class="pieces forms" dir="rtl"></div>
       </div></div>
-      <figcaption><b>Inspect · Arabic</b>Tap a letter or step through from the right. See its vowel marks and how it joins. The speaker reads the whole word.</figcaption>
+      <figcaption><b>Inspect · Arabic</b>Tap a letter to see its form. The speaker reads the word.</figcaption>
     </figure>
 
     <figure id="preview">
@@ -801,6 +817,26 @@ function showPreview() {
 picker.onchange = () => { location.hash = picker.value; };
 window.addEventListener('hashchange', showPreview);
 showPreview();
+
+const arabic = document.getElementById('inspect-arabic');
+const letters = [...arabic.querySelectorAll('.joined span')];
+const [next, previous] = arabic.querySelectorAll('button');
+function showLetter(index) {
+  const letter = letters[index].textContent[0];
+  const forms = {isolated: letter, initial: letter+'ـ', medial: 'ـ'+letter+'ـ', final: 'ـ'+letter};
+  const active = ['initial', 'final', 'isolated'][index];
+  if (letter === 'و') { delete forms.initial; delete forms.medial; }
+  letters.forEach((el, i) => el.classList.toggle('active', i === index));
+  arabic.querySelector('.forms').innerHTML = Object.entries(forms).map(([name, glyph]) =>
+    `<span class="${name === active ? 'active' : ''}">${glyph}<small>${name}</small></span>`).join('');
+  arabic.querySelector('.detail small').textContent = `${index + 1} / ${letters.length}`;
+  next.disabled = index === letters.length - 1;
+  previous.disabled = index === 0;
+  next.onclick = () => showLetter(index + 1);
+  previous.onclick = () => showLetter(index - 1);
+}
+letters.forEach((el, i) => el.onclick = () => showLetter(i));
+showLetter(0);
 
 // Local demo only. It never changes the reader's vocabulary.
 function wordDemo(id, definition) {
