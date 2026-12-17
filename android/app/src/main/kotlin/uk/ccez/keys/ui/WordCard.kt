@@ -35,15 +35,15 @@ import uk.ccez.keys.learn.CardView
 import uk.ccez.keys.learn.Speech
 import uk.ccez.keys.learn.inspectWord
 
-internal val Ink = Color(0xFFF3F7F8)
-internal val Secondary = Color(0xFFADC0CC)
-internal val Mint = Color(0xFF8BE3CE)
-internal val OnMint = Color(0xFF102C2A)
-internal val Well = Color(0xFF27333C)
+internal val Ink = Color(0xFFFAF8F8)
+internal val Secondary = Color(0xFFC1BCC4)
+internal val Peach = Color(0xFFFFAD93)
+internal val OnPeach = Color(0xFF3D201A)
+internal val Well = Color(0xFF302E34)
 internal val Tile = RoundedCornerShape(12.dp)
-private val Edge = Color(0xFF35434A)
-private val Accent = Color(0xFFC7BCFF)
-private val Highlight = Color(0xFF203D3D)
+private val Edge = Color(0xFF39373E)
+private val Accent = Color(0xFFCFC4FB)
+private val Highlight = Color(0xFF452E29)
 
 @Composable
 internal fun CardAction(
@@ -56,7 +56,7 @@ internal fun CardAction(
 }
 
 @Composable
-internal fun WordAudio(play: () -> Unit) = CardAction(Icons.sound, "Hear word", Mint, OnMint, play)
+internal fun WordAudio(play: () -> Unit) = CardAction(Icons.sound, "Hear word", Peach, OnPeach, play)
 
 @Composable
 fun BoxScope.CardOverlay(c: CardView, ui: UiState, typist: Typist) = key(c.opening) {
@@ -65,7 +65,7 @@ fun BoxScope.CardOverlay(c: CardView, ui: UiState, typist: Typist) = key(c.openi
     var more by remember { mutableStateOf(false) }
     val shape = RoundedCornerShape(18.dp)
     Box(
-        Modifier.matchParentSize().background(Color(0xE60C1014))
+        Modifier.matchParentSize().background(Color(0xE6111113))
             .pointerInput(Unit) {
                 val threshold = 48.dp.toPx()
                 var distance = 0f
@@ -84,7 +84,7 @@ fun BoxScope.CardOverlay(c: CardView, ui: UiState, typist: Typist) = key(c.openi
         contentAlignment = Alignment.TopCenter,
     ) {
         Column(
-            Modifier.padding(8.dp).fillMaxWidth().clip(shape).background(Color(0xFF192128))
+            Modifier.padding(8.dp).fillMaxWidth().clip(shape).background(Color(0xFF1F1E21))
                 .border(1.dp, Edge, shape).clickable(indication = null, interactionSource = null) {}
                 .padding(12.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -104,7 +104,7 @@ fun BoxScope.CardOverlay(c: CardView, ui: UiState, typist: Typist) = key(c.openi
                             onClick = inspect, onLongClick = inspect, onLongClickLabel = "Inspect",
                         )).horizontalScroll(rememberScrollState()),
                     ) {
-                        if (reading.isNotEmpty() && reading != head) Text(reading, color = Mint, fontSize = 15.sp)
+                        if (reading.isNotEmpty() && reading != head) Text(reading, color = Peach, fontSize = 15.sp)
                         Row {
                             if (article.isNotEmpty()) Text(
                                 if (article.endsWith("'")) article else "$article ",
@@ -116,7 +116,7 @@ fun BoxScope.CardOverlay(c: CardView, ui: UiState, typist: Typist) = key(c.openi
                     WordAudio { typist.strip.pronounce(c.word, c.lang, Speech.Button) }
                     var copied by remember { mutableStateOf(false) }
                     LaunchedEffect(copied) { if (copied) { delay(1200); copied = false } }
-                    CardAction(if (copied) Icons.check else Icons.copy, "Copy", tint = if (copied) Mint else Ink) {
+                    CardAction(if (copied) Icons.check else Icons.copy, "Copy", tint = if (copied) Peach else Ink) {
                         if (typist.copyText(head)) copied = true
                     }
                     if (inspect != null) Row(
@@ -124,8 +124,8 @@ fun BoxScope.CardOverlay(c: CardView, ui: UiState, typist: Typist) = key(c.openi
                             .padding(horizontal = 10.dp),
                         horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Icon(Icons.inspect, null, tint = Mint, modifier = Modifier.size(18.dp))
-                        Text("Inspect", color = Mint, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                        Icon(Icons.inspect, null, tint = Peach, modifier = Modifier.size(18.dp))
+                        Text("Inspect", color = Peach, fontSize = 14.sp, fontWeight = FontWeight.Medium)
                     }
                 }
                 val meanings = card?.meanings.orEmpty().ifEmpty { listOfNotNull(c.meaning) }
@@ -156,7 +156,7 @@ fun BoxScope.CardOverlay(c: CardView, ui: UiState, typist: Typist) = key(c.openi
                     for (choice in listOf(WordStatus.LEARNING, WordStatus.KNOWN)) {
                         val active = choice == status
                         Box(
-                            Modifier.weight(1f).height(44.dp).clip(Tile).background(if (active) Mint else Well)
+                            Modifier.weight(1f).height(44.dp).clip(Tile).background(if (active) Peach else Well)
                                 .semantics { selected = active }.clickable(role = Role.Button) {
                                     typist.setStatus(c.lang, lemma, if (active) WordStatus.NEW else choice)
                                     ui.card = null
@@ -164,10 +164,10 @@ fun BoxScope.CardOverlay(c: CardView, ui: UiState, typist: Typist) = key(c.openi
                             contentAlignment = Alignment.Center,
                         ) {
                             Text(if (choice == WordStatus.LEARNING) "Learning" else "Known",
-                                color = if (active) OnMint else Ink, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                                color = if (active) OnPeach else Ink, fontSize = 14.sp, fontWeight = FontWeight.Medium)
                         }
                     }
-                    if (rest.isNotEmpty()) CardAction(Icons.book, "Dictionary", tint = if (more) Mint else Ink) { more = !more }
+                    if (rest.isNotEmpty()) CardAction(Icons.book, "Dictionary", tint = if (more) Peach else Ink) { more = !more }
                     CardAction(Icons.spark, "Ask", tint = Accent) {
                         val hint = card?.reading?.takeIf { it.isNotBlank() } ?: c.reading.takeIf { lemma == c.word }
                         typist.openAsk(askAbout(lemma, ui.strip?.text), lemma, hint.orEmpty())

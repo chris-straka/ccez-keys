@@ -58,11 +58,11 @@ internal fun ColumnScope.Inspector(c: CardView, units: List<Piece>, typist: Typi
                 units.forEachIndexed { i, unit ->
                     val on = index == i
                     Box(
-                        Modifier.height(44.dp).widthIn(min = 44.dp).clip(Tile).background(if (on) Mint else Well)
+                        Modifier.height(44.dp).widthIn(min = 44.dp).clip(Tile).background(if (on) Peach else Well)
                             .semantics { selected = on }.clickable(role = Role.Button) { index = i; path = emptyList() }
                             .padding(horizontal = 6.dp),
                         contentAlignment = Alignment.Center,
-                    ) { Text(unit.glyph, color = if (on) OnMint else Ink, fontSize = 22.sp) }
+                    ) { Text(unit.glyph, color = if (on) OnPeach else Ink, fontSize = 22.sp) }
                 }
             }
         }
@@ -87,7 +87,7 @@ internal fun ColumnScope.Inspector(c: CardView, units: List<Piece>, typist: Typi
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 Glyph(piece)
                 Column(Modifier.weight(1f)) {
-                    if (piece.reading.isNotEmpty()) Text(piece.reading, color = Mint, fontSize = 17.sp, fontWeight = FontWeight.Medium)
+                    if (piece.reading.isNotEmpty()) Text(piece.reading, color = Peach, fontSize = 17.sp, fontWeight = FontWeight.Medium)
                     if (piece.meaning.isNotEmpty()) Text(piece.meaning, color = Ink, fontSize = 16.sp, lineHeight = 20.sp)
                     if (piece.note.isNotEmpty()) Text(piece.note, color = Secondary, fontSize = 13.sp)
                 }
@@ -166,7 +166,7 @@ private fun Glyph(piece: Piece) {
                             measure.setPath(path, false)
                             partial.reset()
                             measure.getSegment(0f, measure.length * fraction, partial, true)
-                            drawPath(partial, Mint, style = brush)
+                            drawPath(partial, Peach, style = brush)
                         }
                     }
                 }
