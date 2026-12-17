@@ -123,7 +123,7 @@ fun KeyboardUi(ui: UiState, typist: Typist) {
         if (ask == null && ui.panel == Panel.KEYS && !ui.password && stripOn) StripBand(ui, typist)
     Box(Modifier.fillMaxWidth()) {
         Column(Modifier.fillMaxWidth()) {
-            if (ui.ask == null) BarArea(ui, typist, version)
+            if (ui.ask == null) BarRow(ui, typist, version)
             AnimatedContent(ui.panel, transitionSpec = { fadeIn(tween(120)) togetherWith fadeOut(tween(90)) }, label = "panel") { panel ->
                 when (panel) {
                     Panel.KEYS -> AndroidView(
@@ -168,11 +168,6 @@ private fun StripBand(ui: UiState, typist: Typist) {
             }
         }
     }
-}
-
-@Composable
-private fun BarArea(ui: UiState, typist: Typist, version: Int) {
-    Crossfade(ui.bar is Bar.Words && ui.panel == Panel.KEYS, animationSpec = tween(90), label = "bar") { _ -> BarRow(ui, typist, version) }
 }
 
 @Composable

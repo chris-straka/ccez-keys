@@ -10,6 +10,7 @@ import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
+import android.os.Build
 import android.provider.MediaStore
 import android.util.Size
 import android.view.inputmethod.EditorInfo
@@ -64,9 +65,23 @@ object Shots {
     }
 
     /** The picture big enough to fill the keyboard. */
-    fun large(ctx: Context, uri: Uri): Bitmap? = runCatching { ctx.contentResolver.loadThumbnail(uri, Size(1440, 2560), null) }.getOrNull()
+    fun large(ctx: Context, uri: Uri): Bitmap? = preview(ctx, uri, 1440, 2560)
 
-    fun thumb(ctx: Context, uri: Uri): Bitmap? = runCatching { ctx.contentResolver.loadThumbnail(uri, Size(240, 480), null) }.getOrNull()
+    fun thumb(ctx: Context, uri: Uri): Bitmap? = preview(ctx, uri, 240, 480)
+
+    private fun preview(ctx: Context, uri: Uri, width: Int, height: Int): Bitmap? = runCatching {
+        val resolver = ctx.contentResolver
+        if (Build.VERSION.SDK_INT >= 29) return@runCatching resolver.loadThumbnail(uri, Size(width, height), null)
+        // Shared images also arrive on Android 8 and 9. Decode only the pixels the panel needs.
+        val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        fun decode() = resolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, options) }
+        decode()
+        if (options.outWidth <= 0 || options.outHeight <= 0) return@runCatching null
+        options.inJustDecodeBounds = false
+        val scale = maxOf(options.outWidth / width, options.outHeight / height, 1)
+        options.inSampleSize = Integer.highestOneBit(scale)
+        decode()
+    }.getOrNull()
 
     /** Hand over the real format. Samsung screenshots, for instance, can be JPEG. */
     internal fun send(ctx: Context, ic: InputConnection, editor: EditorInfo, uri: Uri): ImageDelivery {

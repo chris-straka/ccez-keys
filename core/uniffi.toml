@@ -1,3 +1,4 @@
 [bindings.kotlin]
 package_name = "uk.ccez.keys.core"
 cdylib_name = "ccez_keys_core"
+android_cleaner = true

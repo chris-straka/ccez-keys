@@ -4,6 +4,7 @@ import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageInfo
 import android.content.pm.PackageInstaller
 import android.content.pm.PackageManager
 import android.os.Build
@@ -107,12 +108,15 @@ object Updater {
         App.instance.scope.launch { placeWhenHidden(ctx, apk) }
     }
 
+    @Suppress("DEPRECATION") // Android 8 only exposes GET_SIGNATURES.
     private fun sameSigner(ctx: Context, apk: File): Boolean {
         val pm = ctx.packageManager
-        val flag = PackageManager.GET_SIGNING_CERTIFICATES
-        val theirs = pm.getPackageArchiveInfo(apk.path, flag)?.signingInfo?.apkContentsSigners?.map { it.toByteArray().contentHashCode() } ?: return false
-        val ours = pm.getPackageInfo(ctx.packageName, flag).signingInfo?.apkContentsSigners?.map { it.toByteArray().contentHashCode() } ?: return false
-        return theirs.toSet() == ours.toSet()
+        val flag = if (Build.VERSION.SDK_INT >= 28) PackageManager.GET_SIGNING_CERTIFICATES else PackageManager.GET_SIGNATURES
+        fun PackageInfo.signers() = if (Build.VERSION.SDK_INT >= 28) signingInfo?.apkContentsSigners else signatures
+        val candidate = pm.getPackageArchiveInfo(apk.path, flag) ?: return false
+        if (candidate.packageName != ctx.packageName) return false
+        val ours = pm.getPackageInfo(ctx.packageName, flag).signers()
+        return !ours.isNullOrEmpty() && ours.toSet() == candidate.signers()?.toSet()
     }
 
     private fun install(ctx: Context, apk: File) {

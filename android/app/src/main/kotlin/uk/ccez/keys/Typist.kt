@@ -412,8 +412,10 @@ class Typist(private val service: KeysService, private val ui: UiState) : Keyboa
         }
         val effect = if (Build.VERSION.SDK_INT >= 30 && v.areAllPrimitivesSupported(primitive)) {
             VibrationEffect.startComposition().addPrimitive(primitive, scale).compose()
-        } else {
+        } else if (Build.VERSION.SDK_INT >= 29) {
             VibrationEffect.createPredefined(fallback)
+        } else {
+            VibrationEffect.createOneShot(if (fallback == VibrationEffect.EFFECT_TICK) 8L else 16L, VibrationEffect.DEFAULT_AMPLITUDE)
         }
         runCatching { v.vibrate(effect) }
     }
