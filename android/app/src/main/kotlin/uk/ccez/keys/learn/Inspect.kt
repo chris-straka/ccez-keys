@@ -111,20 +111,20 @@ private const val NO_NEXT_JOIN = "ءآأؤإاةدذرزوىٱ"
 
 // Names are only revealed on hold. A hamza stays part of its letter.
 private val arabicNames = mapOf(
-    'ء' to "hamza", 'آ' to "alif madda", 'أ' to "hamza above alif", 'إ' to "hamza below alif",
-    'ؤ' to "hamza on wāw", 'ئ' to "hamza on yāʾ", 'ٱ' to "alif waṣla",
-    'ا' to "alif", 'ب' to "bāʾ", 'ة' to "tāʾ marbūṭa", 'ت' to "tāʾ", 'ث' to "thāʾ",
-    'ج' to "jīm", 'ح' to "ḥāʾ", 'خ' to "khāʾ", 'د' to "dāl", 'ذ' to "dhāl",
-    'ر' to "rāʾ", 'ز' to "zāy", 'س' to "sīn", 'ش' to "shīn", 'ص' to "ṣād", 'ض' to "ḍād",
-    'ط' to "ṭāʾ", 'ظ' to "ẓāʾ", 'ع' to "ʿayn", 'غ' to "ghayn", 'ف' to "fāʾ", 'ق' to "qāf",
-    'ك' to "kāf", 'ل' to "lām", 'م' to "mīm", 'ن' to "nūn", 'ه' to "hāʾ",
-    'و' to "wāw", 'ى' to "alif maqṣūra", 'ي' to "yāʾ",
+    'ء' to "هَمْزَة", 'آ' to "أَلِف مَمْدُودَة", 'أ' to "هَمْزَة فَوْقَ أَلِف", 'إ' to "هَمْزَة تَحْتَ أَلِف",
+    'ؤ' to "هَمْزَة عَلَى وَاو", 'ئ' to "هَمْزَة عَلَى يَاء", 'ٱ' to "هَمْزَة الْوَصْل",
+    'ا' to "أَلِف", 'ب' to "بَاء", 'ة' to "تَاء مَرْبُوطَة", 'ت' to "تَاء", 'ث' to "ثَاء",
+    'ج' to "جِيم", 'ح' to "حَاء", 'خ' to "خَاء", 'د' to "دَال", 'ذ' to "ذَال",
+    'ر' to "رَاء", 'ز' to "زَاي", 'س' to "سِين", 'ش' to "شِين", 'ص' to "صَاد", 'ض' to "ضَاد",
+    'ط' to "طَاء", 'ظ' to "ظَاء", 'ع' to "عَيْن", 'غ' to "غَيْن", 'ف' to "فَاء", 'ق' to "قَاف",
+    'ك' to "كَاف", 'ل' to "لَام", 'م' to "مِيم", 'ن' to "نُون", 'ه' to "هَاء",
+    'و' to "وَاو", 'ى' to "أَلِف مَقْصُورَة", 'ي' to "يَاء",
 )
 
 private val arabicMarks = mapOf(
-    'َ' to ("a" to "fatḥa"), 'ِ' to ("i" to "kasra"), 'ُ' to ("u" to "ḍamma"),
-    'ً' to ("an" to "fatḥatān"), 'ٍ' to ("in" to "kasratān"), 'ٌ' to ("un" to "ḍammatān"),
-    'ّ' to ("double" to "shadda"), 'ْ' to ("no vowel" to "sukūn"), 'ٰ' to ("ā" to "dagger alif"),
+    'َ' to ("a" to "فَتْحَة"), 'ِ' to ("i" to "كَسْرَة"), 'ُ' to ("u" to "ضَمَّة"),
+    'ً' to ("an" to "تَنْوِين الْفَتْح"), 'ٍ' to ("in" to "تَنْوِين الْكَسْر"), 'ٌ' to ("un" to "تَنْوِين الضَّمّ"),
+    'ّ' to ("double" to "شَدَّة"), 'ْ' to ("no vowel" to "سُكُون"), 'ٰ' to ("ā" to "أَلِف خَنْجَرِيَّة"),
 )
 
 private fun arabic(text: String): List<Piece> {

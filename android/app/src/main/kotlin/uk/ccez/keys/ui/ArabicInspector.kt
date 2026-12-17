@@ -28,7 +28,9 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.onLongClick
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
@@ -41,7 +43,11 @@ import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Popup
+import androidx.compose.ui.window.PopupProperties
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import uk.ccez.keys.learn.Piece
@@ -88,6 +94,39 @@ private fun Modifier.followLetter(onPoint: (Float?) -> Unit): Modifier {
     }
 }
 
+/** A tap gives a brief reading. A held name lasts only for that press. */
+internal class ArabicHint(private val scope: CoroutineScope) {
+    var text by mutableStateOf("")
+        private set
+    private var hide: Job? = null
+
+    fun show(value: String, held: Boolean = false) {
+        hide?.cancel()
+        text = value
+        hide = if (held) null else scope.launch {
+            delay(1800)
+            text = ""
+        }
+    }
+
+    fun release() {
+        if (hide == null) text = ""
+    }
+}
+
+@Composable
+private fun HintBubble(text: String, width: Int) {
+    val margin = with(LocalDensity.current) { 12.dp.roundToPx() }
+    Popup(
+        popupPositionProvider = remember(width, margin) { AboveThumb(width / 2, margin) },
+        properties = PopupProperties(focusable = false, clippingEnabled = false, dismissOnClickOutside = false),
+    ) {
+        Text(text, color = Peach, fontSize = 22.sp, maxLines = 1,
+            modifier = Modifier.clip(Tile).background(Well).padding(horizontal = 14.dp, vertical = 3.dp)
+                .semantics { liveRegion = LiveRegionMode.Polite })
+    }
+}
+
 /** A single shaped run. Only the colour changes at the selected letter.
  * Keep the viewport in physical coordinates so glyph bounds and scroll
  * positions use the same origin, even when the card itself is RTL. */
@@ -95,7 +134,7 @@ private fun Modifier.followLetter(onPoint: (Float?) -> Unit): Modifier {
 internal fun ArabicWord(
     word: String, modifier: Modifier, onInspect: (() -> Unit)? = null,
     units: List<Piece> = emptyList(), index: Int = 0, select: (Int) -> Unit = {},
-    onLetterHold: (() -> Unit)? = null,
+    hint: ArabicHint? = null,
 ) {
     val text = remember(word) { arabicSpelling(word) }
     val range = units.getOrNull(index)?.span
@@ -119,15 +158,16 @@ internal fun ArabicWord(
                 layout?.let { result -> units.map { result.getBoundingBox(it.span.first) } }.orEmpty()
             }
             var finger by remember { mutableStateOf<Float?>(null) }
-            val holdNow by rememberUpdatedState(onLetterHold)
+            if (hint != null && hint.text.isNotEmpty()) HintBubble(hint.text, width)
+            val name = units.getOrNull(index)?.meaning.orEmpty()
             val timeout = LocalViewConfiguration.current.longPressTimeoutMillis
             // A slide can settle into a hold. Restart the timer on each new
             // letter, including when a wide word pans beneath the thumb.
-            LaunchedEffect(index, finger != null) {
-                if (finger != null) {
-                    delay(timeout)
-                    holdNow?.invoke()
-                }
+            LaunchedEffect(hint, finger != null) {
+                if (finger == null || hint == null || name.isEmpty()) return@LaunchedEffect
+                delay(timeout)
+                hint.show(name, held = true)
+                try { awaitCancellation() } finally { hint.release() }
             }
             fun pick(x: Float) {
                 if (boxes.isNotEmpty()) select(arabicLetterAt(boxes, x + scroll.value))
@@ -165,7 +205,7 @@ internal fun ArabicWord(
                     if (x != null) pick(x)
                 }.semantics {
                     stateDescription = "${index + 1} / ${units.size}"
-                    if (onLetterHold != null) onLongClick("Letter name") { onLetterHold(); true }
+                    if (hint != null && name.isNotEmpty()) onLongClick("Letter name") { hint.show(name); true }
                     customActions = buildList {
                         if (index < units.lastIndex) add(CustomAccessibilityAction("Next letter") { select(index + 1); true })
                         if (index > 0) add(CustomAccessibilityAction("Previous letter") { select(index - 1); true })
@@ -186,52 +226,50 @@ internal fun ColumnScope.ArabicInspector(
 ) {
     val letter = units[index]
     val scope = rememberCoroutineScope()
-    var dismiss by remember { mutableStateOf<Job?>(null) }
-    var hint by remember(index) { mutableStateOf("") }
-    fun reveal(value: String) {
-        dismiss?.cancel()
-        hint = value
-        dismiss = scope.launch {
-            delay(2500)
-            hint = ""
-        }
-    }
-    val showName: (() -> Unit)? = if (letter.meaning.isEmpty()) null else ({ reveal(letter.meaning) })
+    val hint = remember(index) { ArabicHint(scope) }
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
         WordAudio { speak(word) }
-        ArabicWord(word, Modifier.weight(1f), units = units, index = index, select = select, onLetterHold = showName)
+        ArabicWord(word, Modifier.weight(1f), units = units, index = index, select = select, hint = hint)
         CardAction(Icons.backRtl, "Back to card", tap = close)
     }
-    Column(Modifier.fillMaxWidth().weight(1f, fill = false), horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        // Keep the hint visible even if a narrow keyboard has to scroll the tiles.
-        CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
-            BoxWithConstraints(Modifier.fillMaxWidth().weight(1f, fill = false).verticalScroll(rememberScrollState())) {
-                val formWidth = with(LocalDensity.current) { 44.sp.toDp().coerceAtLeast(48.dp) }
-                val formsWidth = (formWidth + 5.dp) * letter.forms.size
-                val stacked = formsWidth + 51.dp * letter.parts.size + 6.dp > maxWidth
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                        for (form in letter.forms) FormTile(form, form.note == letter.note, showName)
-                        if (!stacked && letter.parts.isNotEmpty()) MarkButtons(letter.parts, ::reveal, Modifier.padding(start = 6.dp))
-                    }
-                    if (stacked && letter.parts.isNotEmpty()) MarkButtons(letter.parts, ::reveal, Modifier.align(Alignment.CenterHorizontally))
+    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+        BoxWithConstraints(Modifier.fillMaxWidth().weight(1f, fill = false).verticalScroll(rememberScrollState())) {
+            val formWidth = with(LocalDensity.current) { 44.sp.toDp().coerceAtLeast(48.dp) }
+            val formsWidth = (formWidth + 5.dp) * letter.forms.size
+            val stacked = formsWidth + 51.dp * letter.parts.size + 6.dp > maxWidth
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                    for (form in letter.forms) FormTile(form, form.note == letter.note, letter.meaning, hint)
+                    if (!stacked && letter.parts.isNotEmpty()) MarkButtons(letter.parts, hint, Modifier.padding(start = 6.dp))
                 }
+                if (stacked && letter.parts.isNotEmpty()) MarkButtons(letter.parts, hint, Modifier.align(Alignment.CenterHorizontally))
             }
         }
-        if (hint.isNotEmpty()) Text(hint, color = Peach, fontSize = 18.sp,
-            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+    }
+}
+
+private fun Modifier.explain(hint: ArabicHint, name: String, sound: String? = null): Modifier {
+    if (name.isEmpty()) return this
+    return semantics {
+        if (sound != null) {
+            contentDescription = name
+            role = Role.Button
+            onClick("Show sound") { hint.show(sound); true }
+        }
+        onLongClick(if (sound == null) "Letter name" else "Mark name") { hint.show(name); true }
+    }.pointerInput(hint, name, sound) {
+        detectTapGestures(
+            onPress = { try { tryAwaitRelease() } finally { hint.release() } },
+            onLongPress = { hint.show(name, held = true) },
+            onTap = { if (sound != null) hint.show(sound) },
+        )
     }
 }
 
 @Composable
-private fun RowScope.FormTile(form: Piece, used: Boolean, showName: (() -> Unit)?) {
-    val currentName by rememberUpdatedState(showName)
-    val hold = if (showName == null) Modifier else Modifier
-        .pointerInput(form.glyph) { detectTapGestures(onLongPress = { currentName?.invoke() }) }
-        .semantics { onLongClick("Letter name") { showName(); true } }
+private fun RowScope.FormTile(form: Piece, used: Boolean, name: String, hint: ArabicHint) {
     Column(
-        Modifier.weight(1f).clip(Tile).background(if (used) Highlight else Well).then(hold)
+        Modifier.weight(1f).clip(Tile).background(if (used) Highlight else Well).explain(hint, name)
             .semantics { selected = used }.heightIn(min = 62.dp).padding(vertical = 4.dp),
         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center,
     ) {
@@ -241,15 +279,12 @@ private fun RowScope.FormTile(form: Piece, used: Boolean, showName: (() -> Unit)
 }
 
 @Composable
-private fun MarkButtons(marks: List<Piece>, reveal: (String) -> Unit, modifier: Modifier) {
+private fun MarkButtons(marks: List<Piece>, hint: ArabicHint, modifier: Modifier) {
     Row(modifier, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
         for (mark in marks) {
             Box(
                 Modifier.size(46.dp, 62.dp).clip(Tile).border(1.dp, Peach.copy(alpha = .4f), Tile)
-                    .semantics { contentDescription = mark.meaning }
-                    .combinedClickable(role = Role.Button,
-                        onClickLabel = "Show sound", onClick = { reveal(mark.reading) },
-                        onLongClickLabel = "Mark name", onLongClick = { reveal(mark.meaning) }),
+                    .explain(hint, mark.meaning, mark.reading),
                 contentAlignment = Alignment.Center,
             ) {
                 Text(mark.glyph, color = Peach, fontSize = 30.sp)

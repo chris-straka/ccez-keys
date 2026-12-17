@@ -109,7 +109,9 @@ svg.i { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-widt
 #inspect-arabic .forms { gap:5px; touch-action:none; user-select:none; }
 #inspect-arabic .forms span { cursor:pointer; }
 #inspect-arabic .mark { display:grid; place-items:center; padding:0; margin-right:6px; width:46px; height:62px; border:1px solid #745044; border-radius:12px; color:#ffad93; background:transparent; font:30px system-ui; cursor:pointer; touch-action:none; }
-#inspect-arabic output { text-align:center; color:#ffad93; font-size:18px; }
+#inspect-arabic .study { position:relative; -webkit-tap-highlight-color:transparent; }
+.wrap:has(#inspect-arabic:not([hidden]) output:not(:empty)) select { visibility:hidden; }
+#inspect-arabic output { position:absolute; z-index:1; bottom:100%; left:50%; transform:translateX(-50%); pointer-events:none; white-space:nowrap; text-align:center; color:#ffad93; font-size:22px; padding:2px 14px; border-radius:12px; background:#302e34; box-shadow:0 2px 9px #1118; }
 #inspect-arabic output:empty { display:none; }
 #inspect-arabic .forms .active { color:#ffad93; background:#452e29; }
 /* AI note */
@@ -273,7 +275,7 @@ svg.i { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-widt
         <div class="mean">question<br><small>noun</small></div>
         <div class="acts"><span>Learning</span><span>Known</span><span><svg class="i"><use href="#book"/></svg></span><span class="ai"><svg class="i"><use href="#spark"/></svg></span></div>
       </div></div>
-      <figcaption><b>Word card · Arabic</b>Tap Inspect to see the vowels.</figcaption>
+      <figcaption hidden><b>Word card · Arabic</b></figcaption>
     </figure>
     <figure id="word-cards">
       <div class="study"><div class="card">
@@ -303,9 +305,9 @@ svg.i { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-widt
       <div class="study"><div class="card">
         <div class="top"><span class="action play"><svg class="i"><use href="#spk"/></svg></span><div class="joined" lang="ar" dir="rtl" tabindex="0" role="slider" aria-label="سُؤَال" aria-valuemin="1" aria-valuemax="4"><span>سُ</span><span>ؤَ</span><span>ا</span><span>ل</span></div><a href="#word-arabic" class="action" aria-label="Back to card"><svg class="i" style="transform:rotate(180deg)"><use href="#prev"/></svg></a></div>
         <div class="pieces forms" dir="rtl"></div>
-        <output aria-live="polite"></output>
+        <output aria-live="polite" dir="auto"></output>
       </div></div>
-      <figcaption><b>Inspect · Arabic</b>Tap a mark for its sound. Hold a mark or letter for its name.</figcaption>
+      <figcaption hidden><b>Inspect · Arabic</b></figcaption>
     </figure>
 
     <figure id="preview">
@@ -823,13 +825,13 @@ const joined = arabic.querySelector('.joined');
 const letters = [...joined.children];
 const formsRow = arabic.querySelector('.forms');
 const hint = arabic.querySelector('output');
-const names = ['sīn', 'hamza on wāw', 'alif', 'lām'];
-const vowels = [['u', 'ḍamma'], ['a', 'fatḥa']];
+const names = ['سِين', 'هَمْزَة عَلَى وَاو', 'أَلِف', 'لَام'];
+const vowels = [['u', 'ضَمَّة'], ['a', 'فَتْحَة']];
 let selected, hold, hide;
 function reveal(value = '') {
   clearTimeout(hide);
   hint.textContent = value;
-  if (value) hide = setTimeout(() => hint.textContent = '', 2500);
+  if (value && !held) hide = setTimeout(() => hint.textContent = '', 1800);
 }
 function showLetter(index) {
   if (!letters[index] || selected === index) return;
@@ -849,7 +851,7 @@ function showLetter(index) {
     button.className = 'mark';
     button.textContent = '◌' + letters[index].textContent[1];
     button.setAttribute('aria-label', vowels[index][1]);
-    button.onclick = () => { if (!held) reveal(vowels[index][0]); };
+    button.onclick = event => { if (!held || event.detail === 0) reveal(vowels[index][0]); };
     formsRow.append(button);
   }
 }
@@ -873,7 +875,10 @@ for (const area of [joined, formsRow]) {
   area.onpointermove = event => {
     if (area === joined && area.hasPointerCapture(event.pointerId)) pointAtLetter(event);
   };
-  area.onpointerup = area.onpointercancel = () => clearTimeout(hold);
+  area.onpointerup = area.onpointercancel = () => {
+    clearTimeout(hold);
+    if (held) reveal();
+  };
   area.oncontextmenu = event => event.preventDefault();
 }
 joined.onkeydown = event => {

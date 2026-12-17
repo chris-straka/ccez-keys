@@ -30,9 +30,9 @@ The [Arabic word card](docs/layout.html#word-arabic) shows the plain
 word. Inspect keeps it joined and shows tashkeel when available from
 the original text or the sentence lookup. Tap a letter or slide across
 the word to see how each letter joins. Hamza stays visible on both screens.
-Hold a letter or one of its forms to see its name. Tap a separate mark
-to see its sound, or hold it for its name. For example, in سُؤَال the
-mark above ؤ is ◌َ. Tap it for *a* or hold it for *fatḥa*.
+Hold a letter, a form or a mark to see its Arabic name above the word
+until you lift your finger. Tap a mark for its sound. In سُؤَال, for
+example, tap ◌َ for *a* or hold it for فَتْحَة.
 For a long word, keep your thumb near an edge to scroll.
 On either screen the speaker reads the whole word.
 Copy keeps the original spelling. Exploring letters is silent and

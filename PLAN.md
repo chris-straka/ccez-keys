@@ -13,8 +13,9 @@
   sentence. Check the letters and existing marks before using it in
   Inspect and speech. Keep the original for copying and vocabulary.
   The speaker reads the whole word. Hold a letter or one of its forms
-  for its name. Each mark has its own button. Tap for the sound or hold
-  for the name. Both hints are brief and silent.
+  for its Arabic name. Each mark has its own button. Tap for the sound
+  or hold for the name. Names appear above the word only while held.
+  Keep the bottom of Inspect free of instructions and transliterations.
 - Touch the enlarged Arabic word to select a letter. Sliding over it
   updates the forms and keeps hamza and vowel marks with their letter.
   The card can still be dismissed with a swipe outside the word.
