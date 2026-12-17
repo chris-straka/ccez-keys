@@ -28,8 +28,10 @@ languages, hold the speaker to hear the selection.
 
 The [Arabic word card](docs/layout.html#word-arabic) shows the plain
 word. Inspect keeps it joined and shows tashkeel when available from
-the original text or the sentence lookup. Tap a letter or step through
-from the right. On either screen the speaker reads the whole word.
+the original text or the sentence lookup. Tap a letter or slide across
+the word to see how each letter joins. Hamza stays visible on both screens.
+For a long word, keep your thumb near an edge to scroll.
+On either screen the speaker reads the whole word.
 Copy keeps the original spelling. Exploring letters is silent and
 works offline with the marks already on the word.
 

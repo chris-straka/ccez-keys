@@ -103,13 +103,9 @@ svg.i { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-widt
 .card .forms span { height: 62px; flex-direction: column; gap: 0; }
 .card .forms .active { background: #452e29; color: #ffad93; }
 .card .forms .active small { color: inherit; }
-#inspect-arabic .joined { flex:1; color:#faf8f8; text-align:right; font-weight:500; font-size:32px; line-height:44px; padding-inline:8px; white-space:nowrap; overflow-x:auto; }
-#inspect-arabic .joined span { cursor:pointer; }
+#inspect-arabic .joined { flex:1; min-width:0; color:#faf8f8; text-align:right; font-weight:500; font-size:clamp(32px, 15vw, 56px); line-height:1.6; padding-inline:4px; white-space:nowrap; touch-action:none; user-select:none; cursor:pointer; }
 #inspect-arabic .joined .active { color:#ffad93; }
 #inspect-arabic .card { gap:10px; }
-#inspect-arabic .detail { gap:12px; justify-content:center; }
-#inspect-arabic .detail .action { margin:0; font-size:22px; border:0; cursor:pointer; }
-#inspect-arabic .detail .action:disabled { opacity:.45; cursor:default; }
 #inspect-arabic .forms { gap:5px; }
 #inspect-arabic .forms .active { color:#ffad93; background:#452e29; }
 /* AI note */
@@ -268,9 +264,9 @@ svg.i { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-widt
           <a class="action look" href="#inspect-arabic"><svg class="i"><use href="#look"/></svg>Inspect</a>
           <span class="action"><svg class="i"><use href="#dup"/></svg></span>
           <span class="action play"><svg class="i"><use href="#spk"/></svg></span>
-          <a class="word" lang="ar" dir="rtl" href="#inspect-arabic">يوم</a>
+          <a class="word" lang="ar" dir="rtl" href="#inspect-arabic">سؤال</a>
         </div>
-        <div class="mean">day<br><small>noun</small></div>
+        <div class="mean">question<br><small>noun</small></div>
         <div class="acts"><span>Learning</span><span>Known</span><span><svg class="i"><use href="#book"/></svg></span><span class="ai"><svg class="i"><use href="#spark"/></svg></span></div>
       </div></div>
       <figcaption><b>Word card · Arabic</b>Tap Inspect to see the vowels.</figcaption>
@@ -301,11 +297,10 @@ svg.i { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-widt
     </figure>
     <figure id="inspect-arabic">
       <div class="study"><div class="card">
-        <div class="top"><span class="action play"><svg class="i"><use href="#spk"/></svg></span><div class="joined" lang="ar" dir="rtl"><span>يَ</span><span>وْ</span><span>م</span></div><a href="#word-arabic" class="action" aria-label="Back to card"><svg class="i" style="transform:rotate(180deg)"><use href="#prev"/></svg></a></div>
-        <div class="detail"><button class="action" aria-label="Next letter">‹</button><small></small><button class="action" aria-label="Previous letter">›</button></div>
+        <div class="top"><span class="action play"><svg class="i"><use href="#spk"/></svg></span><div class="joined" lang="ar" dir="rtl" tabindex="0" role="slider" aria-label="سُؤَال" aria-valuemin="1" aria-valuemax="4"><span>سُ</span><span>ؤَ</span><span>ا</span><span>ل</span></div><a href="#word-arabic" class="action" aria-label="Back to card"><svg class="i" style="transform:rotate(180deg)"><use href="#prev"/></svg></a></div>
         <div class="pieces forms" dir="rtl"></div>
       </div></div>
-      <figcaption><b>Inspect · Arabic</b>Tap a letter to see its form. The speaker reads the word.</figcaption>
+      <figcaption><b>Inspect · Arabic</b>Tap or slide across the word.</figcaption>
     </figure>
 
     <figure id="preview">
@@ -819,23 +814,35 @@ window.addEventListener('hashchange', showPreview);
 showPreview();
 
 const arabic = document.getElementById('inspect-arabic');
-const letters = [...arabic.querySelectorAll('.joined span')];
-const [next, previous] = arabic.querySelectorAll('button');
+const joined = arabic.querySelector('.joined');
+const letters = [...joined.children];
 function showLetter(index) {
+  if (!letters[index] || joined.getAttribute('aria-valuenow') === String(index + 1)) return;
+  joined.setAttribute('aria-valuenow', index + 1);
   const letter = letters[index].textContent[0];
   const forms = {isolated: letter, initial: letter+'ـ', medial: 'ـ'+letter+'ـ', final: 'ـ'+letter};
-  const active = ['initial', 'final', 'isolated'][index];
-  if (letter === 'و') { delete forms.initial; delete forms.medial; }
+  const active = ['initial', 'final', 'isolated', 'isolated'][index];
+  if ('ؤا'.includes(letter)) { delete forms.initial; delete forms.medial; }
   letters.forEach((el, i) => el.classList.toggle('active', i === index));
   arabic.querySelector('.forms').innerHTML = Object.entries(forms).map(([name, glyph]) =>
     `<span class="${name === active ? 'active' : ''}">${glyph}<small>${name}</small></span>`).join('');
-  arabic.querySelector('.detail small').textContent = `${index + 1} / ${letters.length}`;
-  next.disabled = index === letters.length - 1;
-  previous.disabled = index === 0;
-  next.onclick = () => showLetter(index + 1);
-  previous.onclick = () => showLetter(index - 1);
 }
-letters.forEach((el, i) => el.onclick = () => showLetter(i));
+function pointAtLetter(event) {
+  const index = letters.findIndex(el => event.clientX >= el.getBoundingClientRect().left);
+  showLetter(index < 0 ? letters.length - 1 : index);
+}
+joined.onpointerdown = event => {
+  joined.setPointerCapture(event.pointerId);
+  pointAtLetter(event);
+};
+joined.onpointermove = event => {
+  if (joined.hasPointerCapture(event.pointerId)) pointAtLetter(event);
+};
+joined.onkeydown = event => {
+  const index = Number(joined.getAttribute('aria-valuenow')) - 1;
+  if (event.key === 'ArrowLeft') showLetter(index + 1);
+  if (event.key === 'ArrowRight') showLetter(index - 1);
+};
 showLetter(0);
 
 // Local demo only. It never changes the reader's vocabulary.

@@ -1,24 +1,29 @@
 package uk.ccez.keys.ui
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
-import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextStyle
@@ -28,8 +33,50 @@ import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.delay
 import uk.ccez.keys.learn.Piece
 import uk.ccez.keys.learn.arabicSpelling
+
+/** One box per base letter, in reading order. A ligature such as لا can
+ * share one box, leaving the second letter with zero advance. */
+internal fun arabicLetterAt(boxes: List<Rect>, x: Float): Int {
+    var i = 0
+    while (i < boxes.lastIndex) {
+        val box = boxes[i]
+        var end = i + 1
+        while (end < boxes.size && (boxes[end].width == 0f || boxes[end] == box)) end++
+        if (x >= box.left || end == boxes.size) {
+            val fraction = (box.right - x) / box.width.coerceAtLeast(1f)
+            return i + (fraction * (end - i)).toInt().coerceIn(0, end - i - 1)
+        }
+        i = end
+    }
+    return i
+}
+
+/** Consume the gesture before the surrounding card can treat it as a
+ * swipe to dismiss. Keep the pointer across a late tashkeel update. */
+@Composable
+private fun Modifier.followLetter(onPoint: (Float?) -> Unit): Modifier {
+    val point by rememberUpdatedState(onPoint)
+    return pointerInput(Unit) {
+        awaitEachGesture {
+            val down = awaitFirstDown(pass = PointerEventPass.Initial)
+            down.consume()
+            try {
+                point(down.position.x)
+                while (true) {
+                    val change = awaitPointerEvent(PointerEventPass.Initial).changes.firstOrNull { it.id == down.id } ?: break
+                    change.consume()
+                    point(change.position.x)
+                    if (!change.pressed) break
+                }
+            } finally {
+                point(null)
+            }
+        }
+    }
+}
 
 /** A single shaped run. Only the colour changes at the selected letter.
  * Keep the viewport in physical coordinates so glyph bounds and scroll
@@ -51,14 +98,40 @@ internal fun ArabicWord(
         BoxWithConstraints(modifier, contentAlignment = Alignment.CenterEnd) {
             val measurer = rememberTextMeasurer()
             val width = constraints.maxWidth
-            val base = if (units.isEmpty()) 26f else 32f
+            val base = if (units.isEmpty()) 26f else 56f
             val style = TextStyle(fontSize = base.sp, textDirection = TextDirection.Rtl)
             val natural = measurer.measure(text, style, softWrap = false).size.width.coerceAtLeast(1)
-            val size = (base * width / natural).coerceIn(22f, base)
+            val size = (base * width / natural).coerceIn(if (units.isEmpty()) 22f else 28f, base)
             val scroll = rememberScrollState(Int.MAX_VALUE)
             var layout by remember(text) { mutableStateOf<TextLayoutResult?>(null) }
-            LaunchedEffect(range, width, layout) {
-                val bounds = layout?.getBoundingBox(range?.first ?: return@LaunchedEffect) ?: return@LaunchedEffect
+            val boxes = remember(layout, units) {
+                layout?.let { result -> units.map { result.getBoundingBox(it.span.first) } }.orEmpty()
+            }
+            var finger by remember { mutableStateOf<Float?>(null) }
+            fun pick(x: Float) {
+                if (boxes.isNotEmpty()) select(arabicLetterAt(boxes, x + scroll.value))
+            }
+            // A word wider than the viewport pans while the thumb stays
+            // near an edge. A quick tap still selects just that letter.
+            val edge = with(LocalDensity.current) { 18.dp.toPx() }
+            val pan = when {
+                finger == null || scroll.maxValue == 0 -> 0
+                finger!! < edge -> -1
+                finger!! > width - edge -> 1
+                else -> 0
+            }
+            val pickNow by rememberUpdatedState(::pick)
+            LaunchedEffect(pan) {
+                if (pan == 0) return@LaunchedEffect
+                delay(220)
+                while (scroll.scrollBy(pan * edge / 5) != 0f) {
+                    pickNow(finger ?: break)
+                    delay(32)
+                }
+            }
+            LaunchedEffect(range, width, boxes, finger != null) {
+                if (finger != null) return@LaunchedEffect
+                val bounds = boxes.getOrNull(index) ?: return@LaunchedEffect
                 if (bounds.left < scroll.value || bounds.right > scroll.value + width) {
                     scroll.animateScrollTo((bounds.center.x - width / 2).toInt().coerceAtLeast(0))
                 }
@@ -66,18 +139,20 @@ internal fun ArabicWord(
             val taps = when {
                 onInspect != null -> Modifier.combinedClickable(onClick = onInspect, onLongClick = onInspect, onLongClickLabel = "Inspect")
                 range == null -> Modifier
-                else -> Modifier.pointerInput(units) {
-                    detectTapGestures { point ->
-                        val result = layout ?: return@detectTapGestures
-                        units.indices.minByOrNull { i ->
-                            kotlin.math.abs(result.getBoundingBox(units[i].span.first).center.x - point.x)
-                        }?.let(select)
+                else -> Modifier.followLetter { x ->
+                    finger = x
+                    if (x != null) pick(x)
+                }.semantics {
+                    stateDescription = "${index + 1} / ${units.size}"
+                    customActions = buildList {
+                        if (index < units.lastIndex) add(CustomAccessibilityAction("Next letter") { select(index + 1); true })
+                        if (index > 0) add(CustomAccessibilityAction("Previous letter") { select(index - 1); true })
                     }
                 }
             }
             Text(
                 annotated, color = Ink, style = style.copy(fontSize = size.sp), maxLines = 1, softWrap = false,
-                modifier = Modifier.horizontalScroll(scroll).then(taps), onTextLayout = { layout = it },
+                modifier = taps.horizontalScroll(scroll, enabled = units.isEmpty()), onTextLayout = { layout = it },
             )
         }
     }
@@ -92,23 +167,6 @@ internal fun ColumnScope.ArabicInspector(
         WordAudio { speak(word) }
         ArabicWord(word, Modifier.weight(1f), units = units, index = index, select = select)
         CardAction(Icons.backRtl, "Back to card", tap = close)
-    }
-    if (units.size > 1) Row(
-        Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        for (delta in listOf(1, -1)) {
-            if (delta == -1) Text("${index + 1} / ${units.size}", color = Secondary, fontSize = 13.sp)
-            val enabled = index + delta in units.indices
-            Box(
-                Modifier.size(44.dp).clip(Tile).background(Well)
-                    .clickable(enabled = enabled, role = Role.Button) { select(index + delta) },
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(if (delta > 0) Icons.next else Icons.previous, if (delta > 0) "Next letter" else "Previous letter",
-                    tint = if (enabled) Ink else Secondary.copy(alpha = .4f), modifier = Modifier.size(19.dp))
-            }
-        }
     }
     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
         Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {

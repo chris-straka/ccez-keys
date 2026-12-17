@@ -1,5 +1,6 @@
 package uk.ccez.keys
 
+import androidx.compose.ui.geometry.Rect
 import java.io.File
 import org.junit.Assert.*
 import org.junit.Test
@@ -9,6 +10,7 @@ import uk.ccez.keys.learn.arabicCardWord
 import uk.ccez.keys.learn.inspectWord
 import uk.ccez.keys.learn.tashkeel
 import uk.ccez.keys.learn.wordGloss
+import uk.ccez.keys.ui.arabicLetterAt
 
 class InspectTest {
     @Test fun quietPhoneOnlyForAutomaticSpeech() {
@@ -89,6 +91,36 @@ class InspectTest {
         assertNull(tashkeel("أمل", "اَمَل"))
         for (candidate in listOf("يوم", "يَوْ", "يَوْمًا", "يَوْم غَد", "يَوْم.", "َيوم", "يَُوم", "يََوم", "يّّوم", "يَـوم", "يَو\u202Eم")) {
             assertNull(candidate, tashkeel("يوم", candidate))
+        }
+    }
+
+    @Test fun hamzaStaysWithItsSeatAndKeepsTheVowel() {
+        for (letter in "ءأإؤئآ") {
+            val word = letter.toString()
+            assertEquals(word, arabicCardWord(word))
+            assertEquals(word, inspectWord("ar", word).single().forms.first().glyph)
+        }
+        val marked = tashkeel("سؤال", "سُؤَال")!!
+        val letters = inspectWord("ar", marked)
+        assertEquals(listOf("سُ", "ؤَ", "ا", "ل"), letters.map { marked.substring(it.span) })
+        assertEquals(listOf("initial", "final", "isolated", "isolated"), letters.map { it.note })
+        assertEquals(listOf("ؤ", "ـؤ"), letters[1].forms.map { it.glyph })
+        assertEquals("isolated", inspectWord("ar", "مَاء").last().note)
+        assertEquals("medial", inspectWord("ar", "بِئْر")[1].note)
+        assertEquals(letters, inspectWord("ar", "سُو\u0654َال"))
+        assertNull(tashkeel("سؤال", "سُوَال"))
+    }
+
+    @Test fun thumbTracksUnequalRtlGlyphsAndBothHalvesOfLamAlif() {
+        fun box(left: Int, right: Int) = Rect(left.toFloat(), 0f, right.toFloat(), 60f)
+        // سُؤَال
+        val boxes = listOf(box(73, 120), box(45, 73), box(37, 45), box(0, 37))
+        assertEquals(listOf(0, 0, 1, 2, 3, 3, 2, 1, 0),
+            listOf(133, 74, 72, 44, 35, -8, 40, 51, 105).map { arabicLetterAt(boxes, it.toFloat()) })
+        for (second in listOf(box(0, 0), box(0, 50))) {
+            val pair = listOf(box(0, 50), second)
+            assertEquals(0, arabicLetterAt(pair, 35f))
+            assertEquals(1, arabicLetterAt(pair, 10f))
         }
     }
 

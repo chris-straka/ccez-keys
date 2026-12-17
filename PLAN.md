@@ -1,4 +1,4 @@
-# Android word cards, 2026-12-16
+# Android word cards, 2026-12-17
 
 - The word card and Inspect share the keyboard space. Tap Inspect or hold
   the heading for Chinese, Korean, Arabic and Hindi. Inspect follows the
@@ -13,6 +13,9 @@
   sentence. Check the letters and existing marks before using it in
   Inspect and speech. Keep the original for copying and vocabulary.
   The speaker reads the whole word. No letter names.
+- Touch the enlarged Arabic word to select a letter. Sliding over it
+  updates the forms and keeps hamza and vowel marks with their letter.
+  The card can still be dismissed with a swipe outside the word.
 
 # Android preview, 2026-12-15
 
