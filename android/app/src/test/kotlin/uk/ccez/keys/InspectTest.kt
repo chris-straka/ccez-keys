@@ -25,7 +25,7 @@ class InspectTest {
     @Test fun aSwipeOffEitherEndOfTheWordGoesBackButSlidingBetweenLettersStays() {
         val first = Offset(40f, 25f)
         val last = Offset(270f, 25f)
-        fun swipe(from: Offset, to: Offset) = cardSwipe(from, to, density = 2f, wordWidth = 300)
+        fun swipe(from: Offset, to: Offset) = cardSwipe(from, to, density = 2f, elapsedMs = 400, wordWidth = 300)
         assertTrue(swipe(first, Offset(330f, 30f)))
         assertTrue(swipe(last, Offset(-30f, 25f)))
         assertFalse(swipe(first, last))
@@ -37,11 +37,36 @@ class InspectTest {
 
     @Test fun cardAndTileSwipesUseTheFullHorizontalDistanceInEitherDirection() {
         val start = Offset(180f, 100f)
-        assertTrue(cardSwipe(start, Offset(324f, 112f), 3f))
-        assertTrue(cardSwipe(start, Offset(36f, 90f), 3f))
-        assertFalse(cardSwipe(start, Offset(323f, 100f), 3f))
-        assertFalse(cardSwipe(start, Offset(340f, 320f), 3f))
-        assertFalse(cardSwipe(start, start, 3f))
+        assertTrue(cardSwipe(start, Offset(324f, 112f), 3f, 400))
+        assertTrue(cardSwipe(start, Offset(36f, 90f), 3f, 400))
+        assertFalse(cardSwipe(start, Offset(323f, 100f), 3f, 400))
+        assertFalse(cardSwipe(start, Offset(340f, 320f), 3f, 400))
+        assertFalse(cardSwipe(start, start, 3f, 50))
+    }
+
+    @Test fun shortHorizontalFlicksGoBackButSlowDragsAndTapJitterDoNot() {
+        for (density in listOf(1f, 2f, 3f)) {
+            fun swipe(dx: Int, dy: Int, ms: Long) =
+                cardSwipe(Offset.Zero, Offset(dx * density, dy * density), density, ms)
+            assertTrue(swipe(24, 4, 90))
+            assertTrue(swipe(-24, -4, 90))
+            assertTrue(swipe(16, 0, 80))
+            assertFalse(swipe(24, 4, 280))
+            assertFalse(swipe(-24, 4, 500))
+            assertFalse(swipe(15, 0, 25))
+            assertFalse(swipe(24, 20, 80))
+            assertFalse(swipe(24, 45, 80))
+        }
+    }
+
+    @Test fun aShortFlickMustLeaveTheWordToDismissInspect() {
+        fun flick(x: Int, to: Int) =
+            cardSwipe(Offset(x.toFloat(), 80f), Offset(to.toFloat(), 80f), 3f, 85, wordWidth = 360)
+        assertTrue(flick(332, 404))
+        assertTrue(flick(28, -44))
+        assertFalse(flick(152, 224))
+        assertFalse(flick(248, 176))
+        assertFalse(flick(302, 374))
     }
 
     @Test fun onlyRecentKeysPlaybackCanTriggerASecondAudioCheck() {

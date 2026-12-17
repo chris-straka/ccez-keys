@@ -103,10 +103,11 @@ private fun Modifier.followLetter(
                     if ((change.position - down.position).getDistance() > viewConfiguration.touchSlop) moved = true
                     point(change.position.x)
                     if (!change.pressed) {
-                        if (cardSwipe(down.position, change.position, density, size.width)) {
+                        val elapsedMs = change.uptimeMillis - down.uptimeMillis
+                        if (cardSwipe(down.position, change.position, density, elapsedMs, size.width)) {
                             back?.invoke()
                         } else if (!moved) {
-                            if (change.uptimeMillis - down.uptimeMillis < viewConfiguration.longPressTimeoutMillis) tap(change.position.x)
+                            if (elapsedMs < viewConfiguration.longPressTimeoutMillis) tap(change.position.x)
                             else held()
                         }
                         break

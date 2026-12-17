@@ -999,11 +999,13 @@ for (const panel of document.querySelectorAll('.touch-word')) {
     if (start?.pointerId !== event.pointerId) return;
     const dx = Math.abs(event.clientX - start.clientX);
     const dy = Math.abs(event.clientY - start.clientY);
+    const ms = event.timeStamp - start.timeStamp;
     const onWord = joined.contains(start.target);
     start = null;
     const {left, right} = joined.getBoundingClientRect();
     if (onWord && event.clientX > left - 12 && event.clientX < right + 12) return;
-    if (dx >= 48 && dx > dy) {
+    const flick = dx >= 16 && dx >= 1.5 * dy && ms > 0 && dx * 1000 >= 200 * ms;
+    if ((dx >= 48 && dx > dy) || flick) {
       held = true;
       reveal();
       location.hash = back;

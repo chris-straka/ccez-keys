@@ -17,7 +17,8 @@ Scroll up for earlier turns, or use the book to continue in ccez-llm.
 Tap a preview or review word to open its dictionary card. Hold a preview
 word for speech and a Japanese or Chinese reading above your thumb. Keys
 speaks the word automatically when the phone is quiet. During playback
-or a call, tap the peach speaker to hear it. Swipe left or right to close the card.
+or a call, tap the peach speaker to hear it. A short flick or a longer
+swipe in either direction closes the card.
 
 Tap **Inspect** or hold the heading on [a word card](docs/layout.html#word-cards).
 Choose a Chinese character for its reading, meaning, radical and parts.

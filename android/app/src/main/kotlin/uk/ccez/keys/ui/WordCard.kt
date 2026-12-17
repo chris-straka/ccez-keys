@@ -53,9 +53,13 @@ internal val Highlight = Color(0xFF452E29)
 
 // A swipe on the word must travel past its edge. Sliding from one letter
 // to another, including near either edge of a scrolling word, still selects.
-internal fun cardSwipe(start: Offset, end: Offset, density: Float, wordWidth: Int? = null): Boolean {
-    val dx = abs(end.x - start.x)
-    if (dx < 48f * density || dx <= abs(end.y - start.y)) return false
+internal fun cardSwipe(start: Offset, end: Offset, density: Float, elapsedMs: Long, wordWidth: Int? = null): Boolean {
+    val dx = abs(end.x - start.x) / density
+    val dy = abs(end.y - start.y) / density
+    // A short flick needs a clear horizontal direction and at least 200 dp/s.
+    // Measure from touch-down so a hold or a slow drift can't count as a flick.
+    val flick = dx >= 16f && dx >= 1.5f * dy && elapsedMs > 0 && dx * 1000 >= 200f * elapsedMs
+    if (!flick && (dx < 48f || dx <= dy)) return false
     val margin = 12f * density
     return wordWidth == null || end.x <= -margin || end.x >= wordWidth + margin
 }
@@ -97,12 +101,16 @@ fun BoxScope.CardOverlay(c: CardView, ui: UiState, typist: Typist) = key(c.openi
         Modifier.matchParentSize().background(Color(0xE6111113))
             .pointerInput(Unit) {
                 var start = Offset.Zero
+                var startMs = 0L
                 detectDragGestures(
                     orientationLock = Orientation.Horizontal,
-                    onDragStart = { down, _, _ -> start = down.position },
+                    onDragStart = { down, _, _ ->
+                        start = down.position
+                        startMs = down.uptimeMillis
+                    },
                     onDrag = { _, _ -> },
                     onDragEnd = { up ->
-                        if (ui.card?.opening === c.opening && cardSwipe(start, up.position, density)) {
+                        if (ui.card?.opening === c.opening && cardSwipe(start, up.position, density, up.uptimeMillis - startMs)) {
                             if (inspecting && usesJoinedWord(c.lang)) inspecting = false else ui.card = null
                             typist.tick()
                         }

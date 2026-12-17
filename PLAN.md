@@ -30,7 +30,8 @@
   takes over immediately. Keep hamza and vowel marks with their letter.
 - In Arabic and Hindi Inspect, finish a slide on the word to select a
   letter. Swipe past either end or across the tiles to return to the card.
-  A sideways swipe closes the card. Tapping outside closes both.
+  Accept a short, quick horizontal flick as well as a longer swipe in either
+  direction. The same gesture closes the card. Tapping outside closes both.
 
 # Android preview, 2026-12-15
 
