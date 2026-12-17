@@ -131,7 +131,7 @@ class KeysService : InputMethodService(), LifecycleOwner, SavedStateRegistryOwne
 
     override fun onUpdateSelection(oldSelStart: Int, oldSelEnd: Int, newSelStart: Int, newSelEnd: Int, candidatesStart: Int, candidatesEnd: Int) {
         super.onUpdateSelection(oldSelStart, oldSelEnd, newSelStart, newSelEnd, candidatesStart, candidatesEnd)
-        typist.onSelection(newSelStart, newSelEnd, candidatesStart, candidatesEnd)
+        typist.onSelection(oldSelStart, newSelStart, newSelEnd, candidatesStart, candidatesEnd)
     }
 
     override fun onDestroy() {

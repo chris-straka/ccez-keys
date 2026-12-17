@@ -1,3 +1,9 @@
+# Android corrections, 2026-12-17
+
+- Tap inside a word to see a dictionary spelling with an apostrophe or
+  hyphen at the cursor, even when the original spelling is valid. Picking
+  the suggestion replaces just that word. The lookup stays on the device.
+
 # Android word cards, 2026-12-17
 
 - The word card and Inspect share the keyboard space. Tap Inspect or hold
