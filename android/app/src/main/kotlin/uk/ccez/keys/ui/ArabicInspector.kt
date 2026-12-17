@@ -25,7 +25,6 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextDirection
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -57,7 +56,7 @@ internal fun ArabicWord(
             val natural = measurer.measure(text, style, softWrap = false).size.width.coerceAtLeast(1)
             val size = (base * width / natural).coerceIn(22f, base)
             val scroll = rememberScrollState(Int.MAX_VALUE)
-            var layout by remember { mutableStateOf<TextLayoutResult?>(null) }
+            var layout by remember(text) { mutableStateOf<TextLayoutResult?>(null) }
             LaunchedEffect(range, width, layout) {
                 val bounds = layout?.getBoundingBox(range?.first ?: return@LaunchedEffect) ?: return@LaunchedEffect
                 if (bounds.left < scroll.value || bounds.right > scroll.value + width) {
@@ -89,15 +88,17 @@ internal fun ColumnScope.ArabicInspector(
     word: String, units: List<Piece>, index: Int, select: (Int) -> Unit, speak: (String) -> Unit, close: () -> Unit,
 ) {
     val letter = units[index]
-    var mark by remember(index) { mutableStateOf<Piece?>(null) }
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-        WordAudio(selection = { speak((mark ?: letter).say) }) { speak(word) }
+        WordAudio { speak(word) }
         ArabicWord(word, Modifier.weight(1f), units = units, index = index, select = select)
         CardAction(Icons.backRtl, "Back to card", tap = close)
     }
-    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+    if (units.size > 1 || letter.parts.isNotEmpty()) Row(
+        Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically,
+    ) {
         if (units.size > 1) {
             for (delta in listOf(1, -1)) {
+                if (delta == -1) Text("${index + 1} / ${units.size}", color = Secondary, fontSize = 13.sp)
                 val enabled = index + delta in units.indices
                 Box(
                     Modifier.size(44.dp).clip(Tile).background(Well)
@@ -109,10 +110,12 @@ internal fun ColumnScope.ArabicInspector(
                 }
             }
         }
-        val detail = mark ?: letter
-        Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.End)) {
-            Text(detail.reading, color = Peach, fontSize = 16.sp, modifier = Modifier.alignByBaseline())
-            Text(detail.meaning, color = Ink, fontSize = 21.sp, modifier = Modifier.alignByBaseline())
+        Box(Modifier.weight(1f).padding(end = 8.dp), contentAlignment = Alignment.CenterEnd) {
+            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                for (mark in letter.parts) {
+                    Text("${mark.glyph}  ${mark.reading}", color = Peach, fontSize = 18.sp, maxLines = 1)
+                }
+            }
         }
     }
     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
@@ -128,15 +131,6 @@ internal fun ColumnScope.ArabicInspector(
                         Text(form.glyph, color = if (used) Peach else Ink, fontSize = 22.sp)
                         Text(form.note, color = if (used) Peach else Secondary, fontSize = 12.sp)
                     }
-                }
-            }
-            if (letter.parts.isNotEmpty()) Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                for (vowel in letter.parts) {
-                    Text("${vowel.glyph}  ${vowel.reading}", color = if (mark == vowel) Peach else Ink, fontSize = 16.sp,
-                        maxLines = 1, overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f).clip(Tile).background(Well).clickable {
-                            mark = if (mark == vowel) null else vowel
-                        }.padding(8.dp))
                 }
             }
         }

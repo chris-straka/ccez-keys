@@ -61,7 +61,7 @@ internal fun CardAction(
 internal fun WordAudio(selection: (() -> Unit)? = null, play: () -> Unit) {
     Box(
         Modifier.size(44.dp).clip(Tile).background(Peach).combinedClickable(
-            role = Role.Button, onClick = play, onLongClickLabel = "Hear selection", onLongClick = selection,
+            role = Role.Button, onClick = play, onLongClickLabel = selection?.let { "Hear selection" }, onLongClick = selection,
         ),
         contentAlignment = Alignment.Center,
     ) { Icon(Icons.sound, "Hear word", tint = OnPeach, modifier = Modifier.size(21.dp)) }
@@ -69,7 +69,7 @@ internal fun WordAudio(selection: (() -> Unit)? = null, play: () -> Unit) {
 
 @Composable
 fun BoxScope.CardOverlay(c: CardView, ui: UiState, typist: Typist) = key(c.opening) {
-    val units = remember { inspectWord(c.lang, c.word) }
+    val units = remember(c.pronunciation) { inspectWord(c.lang, c.pronunciation) }
     var inspecting by remember { mutableStateOf(false) }
     var more by remember { mutableStateOf(false) }
     val shape = RoundedCornerShape(18.dp)
@@ -110,7 +110,7 @@ fun BoxScope.CardOverlay(c: CardView, ui: UiState, typist: Typist) = key(c.openi
                 CompositionLocalProvider(LocalLayoutDirection provides if (c.lang == "ar") LayoutDirection.Rtl else LayoutDirection.Ltr) {
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                         if (c.lang == "ar") {
-                            ArabicWord(head, Modifier.weight(1f), onInspect = inspect)
+                            ArabicWord(c.marked ?: head, Modifier.weight(1f), onInspect = inspect)
                         } else Column(
                             Modifier.weight(1f).then(if (inspect == null) Modifier else Modifier.combinedClickable(
                                 onClick = inspect, onLongClick = inspect, onLongClickLabel = "Inspect",
@@ -125,7 +125,7 @@ fun BoxScope.CardOverlay(c: CardView, ui: UiState, typist: Typist) = key(c.openi
                                 Text(head, color = Ink, fontSize = 26.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.alignByBaseline())
                             }
                         }
-                        WordAudio { typist.strip.pronounce(c.word, c.lang, Speech.Button) }
+                        WordAudio { typist.strip.pronounce(c.pronunciation, c.lang, Speech.Button) }
                         var copied by remember { mutableStateOf(false) }
                         LaunchedEffect(copied) { if (copied) { delay(1200); copied = false } }
                         CardAction(if (copied) Icons.check else Icons.copy, "Copy", tint = if (copied) Peach else Ink) {

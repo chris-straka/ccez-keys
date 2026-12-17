@@ -828,9 +828,9 @@ impl Engine {
 
     /// What `word` means in `context` (the strip's sentence), as ccez-lang
     /// glosses a word: its English equivalent for this sense on the first
-    /// line, at most one short note on the next. Blocks: off the main thread.
-    pub fn gloss(&self, context: String, word: String, key: String) -> Result<String, KeysError> {
-        let m = ccez_lang_core::ai::ask_messages(&context, &word, None, false);
+    /// line, at most one short note, then tashkeel for Arabic. Blocks off the main thread.
+    pub fn gloss(&self, lang: String, context: String, word: String, key: String) -> Result<String, KeysError> {
+        let m = ai::gloss_messages(&lang, &context, &word);
         let started = std::time::Instant::now();
         // Thinking off: a card wants its line quickly.
         let r = self.quick(&key, &m);

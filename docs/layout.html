@@ -1,37 +1,21 @@
-<title>ccez-keys layout</title>
-<meta name="claude:viewport-fit-sides" content="cover">
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&family=Bricolage+Grotesque:opsz,wght@12..96,600;12..96,700&display=swap">
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Keys · Layout</title>
 <style>
-/* Layout: a strip of five phone screens, then four short sections a phone reader can scan. Page is dark-first, mockups are always dark (the keyboard is dark only). */
 :root {
-  --bg: #0e0f11; --fg: #ececec; --mut: #a2a4a8; --line: #26282c; --acc: #ff8a80; --panel: #16181b;
-  --f-display: "Bricolage Grotesque", "IBM Plex Sans", system-ui, sans-serif;
-  --f-body: "IBM Plex Sans", system-ui, -apple-system, sans-serif;
-  --f-mono: "IBM Plex Mono", ui-monospace, Menlo, monospace;
   color-scheme: dark;
   /* keyboard (fixed, dark only) */
   --k-bg: #121212; --k-key: #2c2c2e; --k-mod: #1f1f21; --k-fg: #ededed; --k-mut: #9a9a9a; --k-dim: #6c6c6c;
   --k-acc: #ff8a80; --k-ai: #b9a4ff; --k-aibg: #221b38; --k-app: #0b0b0c; --k-bub: #2a2a2d; --k-me: #3b4c7a; --k-strip: #181818;
 }
-@media (prefers-color-scheme: light) { :root:not([data-theme="dark"]) { --bg: #f4f4f2; --fg: #18191b; --mut: #5d5f63; --line: #dcdcd8; --acc: #c0392b; --panel: #ffffff; color-scheme: light } }
-:root[data-theme="light"] { --bg: #f4f4f2; --fg: #18191b; --mut: #5d5f63; --line: #dcdcd8; --acc: #c0392b; --panel: #ffffff; color-scheme: light }
-body { background: var(--bg); color: var(--fg); font: 15px/1.55 var(--f-body); }
-.wrap { max-width: 1200px; margin: 0 auto; padding-block: 28px 64px; padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); }
-h1 { font: 700 34px/1.1 var(--f-display); margin: 0 0 6px; letter-spacing: -.01em; }
-h2 { font: 600 21px/1.2 var(--f-display); margin: 0 0 10px; text-wrap: balance; }
-.lede { color: var(--mut); margin: 0 0 26px; max-width: 62ch; }
-.screens { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 28px 22px; align-items: start; }
+body { background: #151416; color: #faf8f8; font: 15px/1.5 system-ui, sans-serif; margin: 0; padding: 18px 10px; }
+.wrap { max-width: 980px; margin: auto; }
+select { display: block; margin: 0 auto 14px; width: min(356px, 100%); border: 1px solid #39373e; background: #211f23; color: #ffad93; font: inherit; padding: 8px 12px; border-radius: 10px; }
 figure { margin: 0; display: grid; gap: 10px; justify-items: center; }
-figcaption { width: min(340px, 100%); font-size: 14px; color: var(--mut); }
-figcaption b { color: var(--fg); font-weight: 600; display: block; font-size: 15px; }
-.sec { margin-top: 44px; display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 28px 40px; }
-.sec > div { min-width: 0; }
-ul.k, ol.k { margin: 0; padding-left: 1.2em; display: grid; gap: 7px; max-width: 62ch; }
-ul.k li::marker { color: var(--acc); }
-.tag { font: 500 11px/1 var(--f-mono); letter-spacing: .06em; text-transform: uppercase; color: var(--acc); margin-bottom: 8px; }
-code { font: 13px var(--f-mono); background: var(--panel); border: 1px solid var(--line); border-radius: 4px; padding: 0 4px; }
-.ask { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 18px 20px; }
-.ask ol { margin: 0; padding-left: 1.3em; display: grid; gap: 10px; }
+figcaption { width: min(340px, 100%); color: #c1bcc4; font-size: 14px; }
+figcaption b, [hidden] { display: none !important; }
+figure, section { scroll-margin-top: 80px; }
 
 /* ---------- phone mockups ---------- */
 .ph { width: min(340px, 100%); background: var(--k-app); border-radius: 26px; border: 1px solid #2a2a2a; overflow: hidden; font-family: Roboto, "Noto Sans", system-ui, sans-serif; color: var(--k-fg); box-shadow: 0 10px 30px rgba(0,0,0,.25); }
@@ -95,8 +79,7 @@ svg.i { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-widt
 .key.space .auto { width: 5px; height: 5px; border-radius: 50%; background: var(--k-acc); display: inline-block; margin-left: 4px; vertical-align: 2px; }
 .key.enter { background: #3d4c78; color: #dfe6ff; flex: 1.3; }
 /* Word cards cover the keys without resizing the app. */
-#word-cards { margin: 0 auto 36px; scroll-margin: 20px; }
-.study { font-family: system-ui, sans-serif; background: #111113; padding: 8px; width: min(356px, 100%); box-sizing: border-box; border-radius: 24px; min-height: 282px; }
+.study { font-family: system-ui, sans-serif; background: #111113; padding: 8px; width: min(356px, 100%); box-sizing: border-box; border-radius: 24px; }
 .card { background: #1f1e21; border: 1px solid #39373e; border-radius: 18px; padding: 12px; display: grid; gap: 10px; color: #faf8f8; }
 .card .top, .card .acts, .card .pieces, .card .units, .card .detail { display: flex; gap: 6px; align-items: center; }
 .card .word { margin-right: auto; display: grid; font-size: 26px; line-height: 1.25; font-weight: 600; }
@@ -124,8 +107,7 @@ svg.i { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-widt
 #inspect-arabic .detail { gap:6px; }
 #inspect-arabic .detail .action { margin:0; font-size:22px; }
 #inspect-arabic .forms { gap:5px; }
-#inspect-arabic .name { margin-left:auto; display:flex; gap:10px; align-items:baseline; padding-right:5px; font-size:21px; }
-#inspect-arabic .name small { font-size:16px; color:#ffad93; }
+#inspect-arabic .marks { margin-left:auto; padding-right:8px; color:#ffad93; font-size:19px; }
 #inspect-arabic .forms .active { color:#ffad93; background:#452e29; }
 /* AI note */
 .note { background: var(--k-aibg); border-bottom: 1px solid #2f2650; padding: 8px 10px 9px 12px; display: flex; gap: 10px; align-items: flex-start; }
@@ -204,7 +186,6 @@ svg.i { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-widt
 .chat .cin .go { border-radius: 50%; background: #c5b5ff; color: #231742; width: 32px; height: 32px; display: grid; place-items: center; }
 .chat .cin .go.empty { background: #35353d; color: #aaa9b4; }
 .chat .cin .t { flex: 1; min-width: 0; }
-#mac-preview { margin-top: 36px; scroll-margin: 24px; }
 .mac-chat { background: #191919; color: #f5f5f5; border-radius: 16px; padding: 32px 16px 18px; font: 17px/1.4 system-ui, sans-serif; }
 .mac-line { display: flex; gap: 6px; width: fit-content; max-width: min(880px, 94%); margin: 0 auto 6px; padding: 7px 12px; border: 1px solid #414143; border-radius: 9px; background: #202023; box-shadow: 0 4px 14px #0006; font-size: 14px; line-height: 18px; }
 .mac-line:is([lang="ja"],[lang="zh"]) { align-items: center; font-size: 16px; line-height: 21px; }
@@ -242,7 +223,6 @@ svg.i { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-widt
 .mac-draft .mac-files { margin: 0 0 10px; align-items: end; justify-content: start; gap: 8px; }
 .mac-files .mac-line { margin: 0; }
 .mac-files .mac-thumb { width: 120px; aspect-ratio: 1; border-radius: 14px; background: linear-gradient(145deg, transparent 50%, #45615e 50%), linear-gradient(40deg, #688987 46%, #b6cbd9 46%); }
-#mac-menu { margin: 32px auto; scroll-margin: 20px }
 .keys-menu { font: 14px/1.4 -apple-system, system-ui, sans-serif; width: min(100%, 304px); margin: auto; color: #f2f2f2 }
 .keys-menu .bar { text-align: right; background: #080808; padding: 6px 24px }
 .keys-menu .list { background: #29292b; padding: 6px; border: 1px solid #525254; border-radius: 14px }
@@ -278,44 +258,39 @@ svg.i { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-widt
 </svg>
 
 <div class="wrap">
-  <h1>ccez-keys</h1>
-  <p class="lede">The learning strip sits above the suggestions. Its height stays the same while you type and explore words.</p>
-
-  <div id="word-cards" class="screens">
-    <figure>
+  <select aria-label="Keyboard preview"></select>
+    <figure id="word-cards">
       <div class="study"><div class="card">
         <div class="top"><span class="word"><small class="pronunciation">míng tiān</small>明天</span><span class="action play"><svg class="i"><use href="#spk"/></svg></span><span class="action "><svg class="i"><use href="#dup"/></svg></span><span class="action look"><svg class="i"><use href="#look"/></svg>Inspect</span></div>
         <div class="mean">tomorrow<br><small>noun</small></div>
         <div class="acts"><span>Learning</span><span>Known</span><span><svg class="i"><use href="#book"/></svg></span><span class="ai"><svg class="i"><use href="#spark"/></svg></span></div>
       </div></div>
-      <figcaption><b>Word card</b>Tap a preview or review word. If audio is playing, only a speaker button starts speech. Hold the heading or tap Inspect to explore.</figcaption>
+      <figcaption><b>Word card</b>Tap Inspect to explore. If audio is playing, tap the speaker to hear the word.</figcaption>
     </figure>
-    <figure>
+    <figure id="inspect-chinese">
       <div class="study"><div class="card">
         <div class="top"><span class="action "><svg class="i"><use href="#prev"/></svg></span><div class="units"><span class="on">明</span><span>天</span></div><span class="action play"><svg class="i"><use href="#spk"/></svg></span></div>
         <div class="detail"><b>明</b><div><span class="pronunciation">míng</span><br>bright, clear<br><small>日 radical · 8 strokes</small></div></div>
         <div class="pieces"><span>日 <small>rì<br>sun</small></span><span>月 <small>yuè<br>moon</small></span></div>
       </div></div>
-      <figcaption><b>Inspect · Chinese</b>Pick a character, then explore its parts. Tap the large character to replay its strokes. Tap the speaker for the word or hold it for your selection.</figcaption>
+      <figcaption><b>Inspect · Chinese</b>Tap a character to see its parts. Tap the large character to replay its strokes.</figcaption>
     </figure>
-    <figure>
+    <figure id="inspect-korean">
       <div class="study"><div class="card">
         <div class="top"><span class="action "><svg class="i"><use href="#prev"/></svg></span><div class="units"><span class="on">한</span><span>국</span><span>어</span></div><span class="action play"><svg class="i"><use href="#spk"/></svg></span></div>
         <div class="detail"><b>한</b><div><span class="pronunciation">han</span><br><small>Hangul</small></div></div>
         <div class="pieces"><span>ㅎ <small>h<br>initial</small></span><span>ㅏ <small>a<br>vowel</small></span><span>ㄴ <small>n<br>final</small></span></div>
       </div></div>
-      <figcaption><b>Inspect · Korean</b>Pick a syllable to see its letters. Arabic shows joined letters and vowel marks, Hindi keeps conjuncts and vowel signs together.</figcaption>
+      <figcaption><b>Inspect · Korean</b>Pick a syllable to see its letters.</figcaption>
     </figure>
     <figure id="inspect-arabic">
       <div class="study"><div class="card">
-        <div class="top"><span class="action play"><svg class="i"><use href="#spk"/></svg></span><div class="joined" dir="rtl"><em>ي</em>وم</div><span class="action"><svg class="i" style="transform:rotate(180deg)"><use href="#prev"/></svg></span></div>
-        <div class="detail"><span class="action">‹</span><span class="action" style="opacity:.45">›</span><div class="name"><small>yāʾ</small> ياء</div></div>
+        <div class="top"><span class="action play"><svg class="i"><use href="#spk"/></svg></span><div class="joined" dir="rtl"><em>يَ</em>وْم</div><span class="action"><svg class="i" style="transform:rotate(180deg)"><use href="#prev"/></svg></span></div>
+        <div class="detail"><span class="action">‹</span><small>1 / 3</small><span class="action" style="opacity:.45">›</span><div class="marks">◌َ &nbsp; a</div></div>
         <div class="pieces forms" dir="rtl"><span>ي<small>isolated</small></span><span class="active">يـ<small>initial</small></span><span>ـيـ<small>medial</small></span><span>ـي<small>final</small></span></div>
       </div></div>
-      <figcaption><b>Inspect · Arabic</b>Read from the right. Tap a letter in the word or step through with the arrows. Peach marks its form in this word.</figcaption>
+      <figcaption><b>Inspect · Arabic</b>Tap a letter or step through from the right. See its vowel marks and how it joins. The speaker reads the whole word.</figcaption>
     </figure>
-  </div>
-  <div class="screens">
 
     <figure id="preview">
       <div class="ph">
@@ -337,7 +312,7 @@ svg.i { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-widt
       <figcaption><b>At rest</b>One centered row, including when Japanese or Chinese is offscreen.</figcaption>
     </figure>
 
-    <figure>
+    <figure id="pinyin">
       <div class="ph">
         <div class="app">
           <div class="appbar"><span class="av">M</span>Marie · Messages</div>
@@ -358,7 +333,7 @@ svg.i { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-widt
       <figcaption><b>Hold for pinyin</b>The reading appears above your thumb while the word plays.</figcaption>
     </figure>
 
-    <figure>
+    <figure id="japanese">
       <div class="ph">
         <div class="app">
           <div class="appbar"><span class="av">M</span>Marie · Messages</div>
@@ -380,7 +355,7 @@ svg.i { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-widt
     </figure>
 
     <!-- A: typing English, Japanese preview -->
-    <figure>
+    <figure id="typing">
       <div class="ph">
         <div class="app">
           <div class="appbar"><span class="av">M</span>Marie · Messages</div>
@@ -414,7 +389,7 @@ svg.i { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-widt
     </figure>
 
     <!-- C: typing French, AI tip -->
-    <figure>
+    <figure id="french">
       <div class="ph">
         <div class="app">
           <div class="appbar"><span class="av" style="background:#7a4a5a">L</span>Léa · Messages</div>
@@ -442,7 +417,7 @@ svg.i { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-widt
     </figure>
 
     <!-- J: typing Japanese -->
-    <figure>
+    <figure id="conversion">
       <div class="ph">
         <div class="app">
           <div class="appbar"><span class="av" style="background:#8a5a3a">K</span>Kenta · LINE</div>
@@ -467,7 +442,7 @@ svg.i { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-widt
     </figure>
 
     <!-- D: kaomoji in a chat app -->
-    <figure>
+    <figure id="kaomoji">
       <div class="ph">
         <div class="app">
           <div class="appbar"><span class="av" style="background:#3a7a5a">J</span>Jess · TextNow</div>
@@ -507,7 +482,7 @@ svg.i { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-widt
     </figure>
 
     <!-- F: just copied -->
-    <figure>
+    <figure id="clipboard">
       <div class="ph empty">
         <div class="app">
           <div class="appbar"><span class="av" style="background:#7a4a5a">L</span>Léa · Messages</div>
@@ -571,7 +546,7 @@ svg.i { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-widt
     </figure>
 
     <!-- H: camera text -->
-    <figure>
+    <figure id="camera">
       <div class="ph">
         <div class="camv">
           <div class="sign"><b>BOULANGERIE</b><span>Fermé le lundi</span><span>Ouvert du mardi au dimanche</span><span>7h – 19h</span></div>
@@ -592,7 +567,7 @@ svg.i { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-widt
     </figure>
 
     <!-- E: toolbar + settings -->
-    <figure>
+    <figure id="settings">
       <div class="ph empty">
         <div class="app">
           <div class="appbar"><span class="av">M</span>Marie · Messages</div>
@@ -639,8 +614,6 @@ svg.i { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-widt
       <figcaption><b>Empty field: buttons</b>With nothing typed, the suggestion row becomes the button row. ⚙ opens settings in place of the keys; any button can be turned off there. Drag the languages you're learning into the order the strip uses. Preview picks which of them the strip shows (all at first). Use Mac voices appears only after pairing with Connect and applies across the phone apps.</figcaption>
     </figure>
 
-  </div>
-
   <section id="mac-menu">
     <h2>Mac · Keyboard menu</h2>
     <div class="keys-menu">
@@ -663,7 +636,9 @@ svg.i { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-widt
         <div class="row">Quit Keys Translate</div>
       </div>
     </div>
-    <h2 id="mac-translation-settings">Mac · Translation settings</h2>
+  </section>
+  <section id="mac-translation-settings">
+    <h2>Mac · Translation settings</h2>
     <div class="keys-menu" style="width:min(100%, 356px)">
       <div class="list">
         <div class="row">Only after ⌘⌘</div>
@@ -690,7 +665,11 @@ svg.i { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-widt
       <div class="mac-draft" lang="de">Wenn das Wetter morgen so schön bleibt, könnten wir den ersten Zug an die Küste nehmen und vor dem Abendessen am Strand spazieren gehen.
         <div aria-hidden="true">＋ <b>↑</b></div>
       </div>
-      <div id="mac-attachments">
+    </div>
+  </section>
+  <section id="mac-attachments">
+    <h2>Mac · Attachments</h2>
+    <div class="mac-chat">
         <div class="mac-sample"><div class="mac-line" lang="fr"><span>Je teste.</span></div></div>
         <div class="mac-draft" lang="de">Ich teste.
           <div aria-hidden="true">＋ <b>↑</b></div>
@@ -704,6 +683,10 @@ svg.i { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-widt
           <div aria-hidden="true">＋ <b>↑</b></div>
         </div>
       </div>
+  </section>
+  <section id="mac-words">
+    <h2>Mac · Word cards</h2>
+    <div class="mac-chat">
       <div class="mac-sample mac-word" id="mac-word">
         <div class="mac-card" id="demo-card">
           <strong lang="fr">quelques <img src="../desktop/assets/grammar/plural.svg" alt="Plural" title="Plural"></strong>
@@ -739,6 +722,9 @@ svg.i { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-widt
         <div aria-hidden="true">＋ <b>↑</b></div>
       </div>
     </div>
+  </section>
+  <section id="mac-forms">
+    <h2>Mac · Grammar</h2>
     <div class="mac-numbers" id="mac-numbers">
       <span><img src="../desktop/assets/grammar/singular.svg" alt="">Singular</span>
       <span><img src="../desktop/assets/grammar/plural.svg" alt="">Plural</span>
@@ -795,56 +781,27 @@ svg.i { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-widt
     </div>
   </section>
 
-  <div class="sec">
-    <div>
-      <div class="tag">Gestures</div>
-      <h2>What each touch does</h2>
-      <ul class="k">
-        <li>Swipe the space bar: the next language you type in. Hold it: the list.</li>
-        <li>Two words in another language you type: it switches on its own (dot on the space bar).</li>
-        <li>Tap a word to hear it and open its card. Copy words controls copying on tap. Hold for a Japanese or Chinese reading above your thumb. Automatic speech waits for a quiet phone and never queues up for later. The card closes when its word leaves the strip.</li>
-        <li>The word to review: tap for its card, hold to copy it.</li>
-        <li>Swipe up or down to move through available translations. Missing or identical translations are skipped. The current preview stays until a replacement is ready. Drag sideways to scroll.</li>
-        <li>Hold ✦ to switch between casual and polite wording. Each app remembers its own choice.</li>
-        <li>Hold the first flag to replace what you typed with the translation.</li>
-        <li>✦ on a tip, card or copied message: chat with the AI about it.</li>
-        <li>Face key: kaomoji or emoji in place of the keys. ABC in the same spot: keys again.</li>
-        <li>Bar idle (an empty field, or after a full stop): the latest copies, newest on the left (words, phrases, a picture or screenshot), right of the clipboard button; the row scrolls. Tap: in it goes, with a tick. Hold a picture: it opens large.</li>
-        <li>Hold a suggestion: Remove takes it out of the suggestions. Hold the word as typed, when it's no word yet: saved to them.</li>
-        <li>Password fields: no strip, no AI, nothing learned or kept. Everywhere else the AI reads along.</li>
-      </ul>
-    </div>
-    <div>
-      <div class="tag">How it's built</div>
-      <h2>Rust underneath, a thin Android shell</h2>
-      <ul class="k">
-        <li>Swipe typing is in settings, off at first. No limit on languages (SwiftKey stops at six).</li>
-        <li>Kotlin keyboard service; keys drawn on one canvas so a tap shows in the same frame. Panels in Compose. No Tauri or web view: they lag, and Android closes heavy keyboards.</li>
-        <li>Rust core through UniFFI, like ccez-tube: autocorrect, next word, language detection, kaomoji ranking, settings, logs.</li>
-        <li>Dictionaries, furigana, pinyin, word statuses, ccez-words sync and the AI client move out of ccez-tube into one shared crate both apps use.</li>
-        <li>Live translation with ML Kit on the phone (instant, offline). DeepSeek for corrections, tips and Ask. Google's on-phone Gemini Nano can't help: the S24 isn't supported and it only runs for the app on screen, which a keyboard never is.</li>
-        <li>ML Kit on the phone: translation, language detection, camera text (no Arabic), handwriting for Japanese and Chinese.</li>
-        <li>Clipboard on ccez-clip's core, kept on the phone only. Dictation: Android's speech recogniser for live words, ccez-whisper for a cleaner pass when you stop.</li>
-        <li><code>keys</code> on the Mac, like <code>clip</code>: every setting, languages, buttons, words and logs, over USB or the tailnet.</li>
-      </ul>
-    </div>
-    <div>
-      <div class="tag">Order</div>
-      <h2>What gets built first</h2>
-      <ol class="k">
-        <li>A keyboard you can use every day: QWERTY with accents for English, French, German and Spanish, autocorrect, space-bar switching, the button row, the clipboard chip, settings, <code>keys</code>.</li>
-        <li>The learning strip: translation, furigana and pinyin, sound, cards, Learning and Known from ccez-words, words under suggestions.</li>
-        <li>Emoji, kaomoji that know the app, clipboard history, camera text.</li>
-        <li>Japanese (romaji to kana and kanji) and Chinese (pinyin to hanzi). The hardest piece: each needs a converter that picks the right characters.</li>
-        <li>Dictation, AI tips, Ask, switching language on its own.</li>
-        <li>Arabic, then any other layout a new language needs (Hangul, Hindi, AZERTY, QWERTZ).</li>
-        <li>Later: words you met in ccez-tube this week come first in the strip; a quick review card when the keyboard opens; send selected text to ccez-llm to annotate.</li>
-      </ol>
-    </div>
-  </div>
 </div>
 
 <script>
+const picker = document.querySelector('select');
+const previews = [...document.querySelectorAll('.wrap > figure, .wrap > section')];
+for (const preview of previews) {
+  const title = preview.querySelector('figcaption b, h2');
+  picker.add(new Option(title.textContent, preview.id));
+  title.hidden = true;
+}
+function showPreview() {
+  const target = document.getElementById(location.hash.slice(1));
+  const current = target?.closest('figure, section') || previews[0];
+  for (const preview of previews) preview.hidden = preview !== current;
+  picker.value = current.id;
+  window.scrollTo(0, 0);
+}
+picker.onchange = () => { location.hash = picker.value; };
+window.addEventListener('hashchange', showPreview);
+showPreview();
+
 // Local demo only. It never changes the reader's vocabulary.
 function wordDemo(id, definition) {
   const sampleWord = document.getElementById(id + '-word');

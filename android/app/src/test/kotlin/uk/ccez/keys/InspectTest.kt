@@ -6,6 +6,8 @@ import org.junit.Test
 import uk.ccez.keys.learn.HanBook
 import uk.ccez.keys.learn.Speech
 import uk.ccez.keys.learn.inspectWord
+import uk.ccez.keys.learn.tashkeel
+import uk.ccez.keys.learn.wordGloss
 
 class InspectTest {
     @Test fun quietPhoneOnlyForAutomaticSpeech() {
@@ -47,19 +49,48 @@ class InspectTest {
         assertEquals("كِـ", units.first().glyph)
         assertEquals("كِ", units.first().say)
         assertEquals("i", units.first().parts.last().reading)
-        assertEquals("باء", units.last().say)
+        assertEquals("ب", units.last().say)
         assertEquals(listOf("isolated", "initial", "medial", "final"), units.last().forms.map { it.note })
         assertEquals(2, units[2].forms.size)
         val day = inspectWord("ar", "يوم")
         assertEquals(listOf("يـ", "ـو", "م"), day.map { it.glyph })
         for (unit in day) assertEquals(unit.glyph, unit.forms.single { it.note == unit.note }.glyph)
-        assertEquals("yāʾ", inspectWord("ar", "ي").single().reading)
+        assertTrue(day.all { it.meaning.isEmpty() && it.reading.isEmpty() })
         assertEquals(2, inspectWord("ar", "شَّ").single().parts.size)
         assertEquals(4, units.first().forms.size)
         val word = "الكهرومغناطيسية"
         val long = inspectWord("ar", word)
         assertEquals(word, long.joinToString("") { word.substring(it.span) })
         assertEquals("كِ", "كِتَاب".substring(units.first().span))
+    }
+
+    @Test fun marksCanOnlyAddToTheOriginalLetters() {
+        assertEquals("يَوْم", tashkeel("يوم", "يَوْم"))
+        assertEquals("عَلَم", tashkeel("عَلم", "عَلَم"))
+        assertEquals("عِلْم", tashkeel("علم", "عِلْم"))
+        assertEquals("هَٰذَا", tashkeel("هذا", "هَٰذَا"))
+        assertNotNull(tashkeel("مدّ", "مَدَّ"))
+        assertNull(tashkeel("عَلم", "عِلْم"))
+        assertNull(tashkeel("مدّ", "مَدَ"))
+        assertNull(tashkeel("كتَب", "كَتب"))
+        assertNull(tashkeel("أمل", "اَمَل"))
+        for (candidate in listOf("يوم", "يَوْ", "يَوْمًا", "يَوْم غَد", "يَوْم.", "َيوم", "يَُوم", "يََوم", "يّّوم", "يَـوم", "يَو\u202Eم")) {
+            assertNull(candidate, tashkeel("يوم", candidate))
+        }
+    }
+
+    @Test fun extractMarksWithoutLeakingTheControlLineIntoTheCard() {
+        val gloss = wordGloss("ar", "يوم", "jour\n\nnom\nTASHKEEL=يَوْم")
+        assertEquals("jour", gloss.here)
+        assertEquals("nom", gloss.note)
+        assertEquals("يَوْم", gloss.marked)
+        val bad = wordGloss("ar", "يوم", "jour\nTASHKEEL=أَيَّام")
+        assertEquals("jour", bad.here)
+        assertNull(bad.marked)
+        assertNull(bad.note)
+        assertNull(wordGloss("ar", "يوم", "jour\nTASHKEEL=-").marked)
+        assertNull(wordGloss("ar", "يوم", null).marked)
+        assertEquals("nom", wordGloss("fr", "jour", "Tag\nnom").note)
     }
 
     @Test fun hindiSignsAndConjunctsStayTogether() {

@@ -8,6 +8,10 @@
   speaker button overrides playback. Skipped words never queue.
 - Hanzi tables are built by `scripts/inspect-data.py`. Other scripts split
   on the device. No lookup sends typed text to another service.
+- Arabic keeps one joined word. Tashkeel comes back with the meaning
+  for that sentence. Check the letters and existing marks before using
+  it for display and speech. Keep the original for copying and vocabulary.
+  The speaker reads the whole word. No letter names.
 
 # Android preview, 2026-12-15
 
@@ -244,12 +248,10 @@ the languages being learned, with TTS, furigana and pinyin; glosses under
 suggestions in languages where the word isn't known yet (ccez-words);
 add words to Learning by holding; Muse teaching on screen while typing.
 
-## Layout (proposed, waiting on the owner)
+## Layout
 
-`docs/layout.html`: five screens. Learning strip above the suggestions,
-shown only while typing; suggestion row becomes the button row when the
-field is empty; settings open in place of the keys. Gestures are listed
-on the page.
+`docs/layout.html` shows one screen at a time. Link directly to the
+screen being reviewed, e.g. `docs/layout.html#inspect-arabic`.
 
 ## Architecture
 

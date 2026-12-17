@@ -47,7 +47,7 @@ internal fun ColumnScope.Inspector(c: CardView, units: List<Piece>, typist: Typi
     fun say(text: String) = typist.strip.pronounce(text, c.lang, Speech.Button)
 
     if (c.lang == "ar") {
-        ArabicInspector(c.word, units, index, select = { index = it }, speak = ::say, close = close)
+        ArabicInspector(c.pronunciation, units, index, select = { index = it }, speak = ::say, close = close)
         return
     }
     Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {

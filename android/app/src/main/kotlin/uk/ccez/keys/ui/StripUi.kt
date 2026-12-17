@@ -76,7 +76,6 @@ import uk.ccez.keys.UiState
 import uk.ccez.keys.core.StripWord
 import uk.ccez.keys.core.WordStatus
 import uk.ccez.keys.learn.StripView
-import uk.ccez.keys.learn.Speech
 import uk.ccez.keys.learn.reading
 
 private val RTL = setOf("ar", "fa", "he", "ur")
@@ -154,7 +153,7 @@ fun StripRow(latest: StripView, typist: Typist) {
         ) { v ->
             Row(verticalAlignment = Alignment.CenterVertically) {
                 StripLine(v, typist) { lang, word ->
-                    typist.strip.pronounce(word.text, lang, Speech.Automatic)
+                    typist.strip.hearPreview(lang, word.text)
                     if (held != null && (lang == "ja" || lang == "zh")) {
                         val reading = word.reading(lang)
                         if (reading.isNotBlank()) bubble = Reading(word.text, reading)

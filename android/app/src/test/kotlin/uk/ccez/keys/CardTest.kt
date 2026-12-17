@@ -42,4 +42,16 @@ class CardTest {
         assertEquals("Je suis là.", withEnd(fix, "Je suis la.").text)
         assertEquals("Je suis là", withEnd(fix, "Je suis la").text)
     }
+
+    @Test fun aMarkedWordBelongsToItsSentenceAndKeepsItsOriginalSpelling() {
+        val line = StripView("ar", "", emptyList(), listOf(w("علم")), "علم البلاد")
+        val c = card("ar", "علم").copy(context = line.text)
+        val marked = c.copy(marked = "عَلَم")
+        assertEquals("علم", c.pronunciation)
+        assertEquals("علم", marked.word)
+        assertEquals("عَلَم", marked.pronunciation)
+        assertTrue(marked.opening === c.opening)
+        assertTrue(cardCurrent(marked, line, null))
+        assertFalse(cardCurrent(marked, line.copy(text = "علم الفلك"), null))
+    }
 }

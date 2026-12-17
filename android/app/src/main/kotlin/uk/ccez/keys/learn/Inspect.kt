@@ -75,32 +75,36 @@ private fun clusters(text: String, script: CharRange, virama: Char? = null): Lis
     return result
 }
 
-private val arabicLetters = mapOf(
-    "ء" to ("hamza" to "همزة"), "آ" to ("alif madda" to "ألف مَدّ"),
-    "أ" to ("alif hamza" to "ألف بهمزة"), "ؤ" to ("wāw hamza" to "واو بهمزة"),
-    "إ" to ("alif hamza" to "ألف بهمزة"), "ئ" to ("yāʾ hamza" to "ياء بهمزة"),
-    "ا" to ("alif" to "ألف"), "ب" to ("bāʾ" to "باء"),
-    "ة" to ("tāʾ marbūṭa" to "تاء مربوطة"), "ت" to ("tāʾ" to "تاء"),
-    "ث" to ("thāʾ" to "ثاء"), "ج" to ("jīm" to "جيم"),
-    "ح" to ("ḥāʾ" to "حاء"), "خ" to ("khāʾ" to "خاء"),
-    "د" to ("dāl" to "دال"), "ذ" to ("dhāl" to "ذال"),
-    "ر" to ("rāʾ" to "راء"), "ز" to ("zāy" to "زاي"),
-    "س" to ("sīn" to "سين"), "ش" to ("shīn" to "شين"),
-    "ص" to ("ṣād" to "صاد"), "ض" to ("ḍād" to "ضاد"),
-    "ط" to ("ṭāʾ" to "طاء"), "ظ" to ("ẓāʾ" to "ظاء"),
-    "ع" to ("ʿayn" to "عين"), "غ" to ("ghayn" to "غين"),
-    "ف" to ("fāʾ" to "فاء"), "ق" to ("qāf" to "قاف"),
-    "ك" to ("kāf" to "كاف"), "ل" to ("lām" to "لام"),
-    "م" to ("mīm" to "ميم"), "ن" to ("nūn" to "نون"),
-    "ه" to ("hāʾ" to "هاء"), "و" to ("wāw" to "واو"),
-    "ى" to ("alif maqṣūra" to "ألف مقصورة"), "ي" to ("yāʾ" to "ياء"),
-    "ٱ" to ("alif waṣla" to "ألف الوصل"),
-)
 private val arabicMarks = mapOf(
-    'َ' to ("a" to "فَتْحَة"), 'ِ' to ("i" to "كَسْرَة"), 'ُ' to ("u" to "ضَمَّة"),
-    'ً' to ("an" to "تنوين الفتح"), 'ٍ' to ("in" to "تنوين الكسر"), 'ٌ' to ("un" to "تنوين الضم"),
-    'ّ' to ("double" to "شَدَّة"), 'ْ' to ("no vowel" to "سُكُون"), 'ٰ' to ("ā" to "ألف خنجرية"),
+    'َ' to "a", 'ِ' to "i", 'ُ' to "u", 'ً' to "an", 'ٍ' to "in", 'ٌ' to "un",
+    'ّ' to "double", 'ْ' to "no vowel", 'ٰ' to "ā",
 )
+
+/** Only additions to the exact spelling are allowed. Compare each letter
+ * with its own marks, including when the same letter occurs twice. */
+internal fun tashkeel(word: String, candidate: String?): String? {
+    if (candidate.isNullOrEmpty() || candidate.length > word.length * 4) return null
+    val source = arabicSpelling(word)
+    val marked = Normalizer.normalize(candidate, Normalizer.Form.NFC)
+    if (marked.none { it in arabicMarks }) return null
+    var i = 0
+    var j = 0
+    while (i < source.length) {
+        val base = source[i++]
+        if (base !in 'ء'..'غ' && base !in 'ف'..'ي' && base != 'ٱ') return null
+        if (marked.getOrNull(j++) != base) return null
+        val start = j
+        while (j < marked.length && marked[j] in arabicMarks) j++
+        val marks = marked.substring(start, j)
+        if (marks.toSet().size != marks.length || marks.count { it != 'ّ' && it != 'ٰ' } > 1) return null
+        if ('ٰ' in marks && marks.any { it !in "َّٰ" }) return null
+        if ('ْ' in marks && 'ّ' in marks) return null
+        while (i < source.length && source[i] in arabicMarks) {
+            if (source[i++] !in marks) return null
+        }
+    }
+    return marked.takeIf { j == it.length }
+}
 
 private const val NO_NEXT_JOIN = "ءآأؤإاةدذرزوىٱ"
 
@@ -112,10 +116,9 @@ private fun arabic(text: String): List<Piece> {
     }
     return letters.mapIndexed { i, unit ->
         val c = unit.take(1)
-        val (reading, name) = arabicLetters[c] ?: ("" to c)
-        val base = Piece(c, reading, name, "letter", name)
+        val base = Piece(c)
         val marks = unit.drop(1).mapNotNull { m ->
-            arabicMarks[m]?.let { (sound, label) -> Piece("◌$m", sound, label, "mark", label) }
+            arabicMarks[m]?.let { Piece("◌$m", reading = it, note = "mark") }
         }
         fun joins(k: Int) = k in 0 until letters.lastIndex && letters[k].first() !in NO_NEXT_JOIN &&
             letters[k + 1].first() != 'ء' && starts[k] + letters[k].length == starts[k + 1]
@@ -133,7 +136,7 @@ private fun arabic(text: String): List<Piece> {
             }
             if (c != "ء") add(base.copy(glyph = "ـ$c", note = "final"))
         }
-        Piece(shape, reading, name, position, if (marks.isEmpty()) name else unit,
+        Piece(shape, note = position, say = unit,
             parts = marks, forms = forms, span = starts[i] until starts[i] + unit.length)
     }
 }

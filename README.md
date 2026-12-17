@@ -23,10 +23,14 @@ Tap **Inspect** or hold the heading on [a word card](docs/layout.html#word-cards
 Choose a Chinese character for its reading, meaning, radical and parts.
 Tap the large character to replay its strokes where available. Follow
 parts down and use the arrow to go back. Korean syllables show their
-jamo. Arabic stays joined and reads from the right. Tap a letter or use
-the arrows to see its form and vowel marks. Hindi keeps vowel signs
-and conjuncts together. Tap the peach speaker for the word or hold it
-for the selection. Exploring parts is silent and works offline.
+jamo. Hindi keeps vowel signs and conjuncts together. In these three
+languages, hold the speaker to hear the selection.
+
+In [Arabic Inspect](docs/layout.html#inspect-arabic), tap a letter in
+the joined word or step through it from the right. The speaker reads
+the whole word. The sentence lookup adds tashkeel when available.
+Copy keeps the original spelling. Exploring letters is silent and
+works offline with the marks already on the word.
 
 Drag sideways along the preview to scroll or swipe up and down to change
 languages. Keys skips missing translations and ones that repeat the original.

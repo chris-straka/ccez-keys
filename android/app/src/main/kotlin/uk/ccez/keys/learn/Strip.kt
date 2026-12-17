@@ -40,6 +40,20 @@ data class StripView(
 /** One language's translation of a single word, after the first. */
 data class Segment(val lang: String, val flag: String, val words: List<StripWord>, val text: String)
 
+private fun StripView.segment(language: String) =
+    if (lang == language) Segment(lang, flag, words, text) else more.firstOrNull { it.lang == language }
+
+internal data class WordGloss(val here: String?, val note: String?, val marked: String?)
+
+private val marksLine = Regex("""^TASHKEEL\s*[=:]\s*(.*)$""", RegexOption.IGNORE_CASE)
+
+internal fun wordGloss(lang: String, word: String, raw: String?): WordGloss {
+    val lines = raw.orEmpty().lines().map { it.trim() }.filter { it.isNotEmpty() }
+    val (marks, text) = lines.partition { lang == "ar" && marksLine.matches(it) }
+    val candidate = marks.singleOrNull()?.let { marksLine.matchEntire(it)?.groupValues?.get(1) }
+    return WordGloss(text.firstOrNull(), text.drop(1).joinToString(" ").ifEmpty { null }, tashkeel(word, candidate))
+}
+
 /** A katakana loanword can be the entire translation. Give it a hiragana reading, too. */
 internal fun withKanaReading(w: StripWord): StripWord {
     if (!w.word || w.ruby.any { it.rt.isNotEmpty() } ||
@@ -73,7 +87,12 @@ data class CardView(
     val review: Boolean = false,
     /** Shared by updates to this opening only, including an arriving AI gloss. */
     val opening: Any = Any(),
-)
+    /** Keep the reading tied to this sentence. Copy and vocabulary always use the original spelling. */
+    val context: String? = null,
+    val marked: String? = null,
+) {
+    val pronunciation get() = marked ?: word
+}
 
 /**
  * Whether the card is still about a word on show: the word to review it
@@ -85,10 +104,9 @@ internal fun cardCurrent(c: CardView, strip: StripView?, review: Review.Face?): 
     if (c.review) {
         review != null && review.lang == c.lang && review.word == c.word
     } else {
-        strip != null && (
-            (strip.lang == c.lang && strip.words.any { it.text == c.word }) ||
-                strip.more.any { seg -> seg.lang == c.lang && seg.words.any { it.text == c.word } }
-            )
+        strip?.segment(c.lang)?.let { segment ->
+            (c.lang != "ar" || c.context == null || segment.text == c.context) && segment.words.any { it.text == c.word }
+        } == true
     }
 
 /**
@@ -587,43 +605,60 @@ class Strip(private val ui: UiState) {
         Speaker.say(app, word, lang, speech, allowMac = !ui.password && (review || (ai && !uk.ccez.keys.core.looksSecret(source))))
     }
 
+    private fun glossKey(lang: String, word: String, context: String) =
+        if (lang == "ar") "gloss-ar-v2|$word|$context" else "gloss|$lang|$word|$context"
+
+    internal fun hearPreview(lang: String, word: String) {
+        val marked = if (lang == "ar") ui.strip?.segment(lang)?.let {
+            val key = glossKey(lang, word, it.text)
+            wordGloss(lang, word, synchronized(refined) { refined[key] }).marked
+        } else null
+        pronounce(marked ?: word, lang, Speech.Automatic)
+    }
+
     fun open(lang: String, w: StripWord) {
         // The same word again: its card closes.
         ui.card?.let { c -> if (c.lang == lang && c.word == w.text) { ui.card = null; return } }
-        // Heard as it opens.
-        pronounce(w.text, lang, Speech.Automatic)
+        val segment = ui.strip?.segment(lang) ?: return
+        val context = segment.text
+        val key = glossKey(lang, w.text, context)
+        val known = synchronized(refined) { refined[key] }
+        // Older Arabic glosses still work offline while the new format fills in.
+        val previous = if (known == null && lang == "ar") synchronized(refined) { refined["gloss|ar|${w.text}|$context"] } else null
+        val cached = wordGloss(lang, w.text, known ?: previous)
+        // Never replay when new marks arrive. The next tap can use them.
+        pronounce(cached.marked ?: w.text, lang, Speech.Automatic)
         val said = source
+        val openedIn = field
+        val canAsk = ai && context.isNotBlank() && app.flag("learning.refine")
         app.scope.launch {
             val card = engine.wordCard(lang, w.text, w.lemma)?.let { c -> c.copy(meanings = inContext(c.meanings, said)) }
             // The reading as a single line for the card.
             val reading = w.reading(lang)
-            // In this sentence: the AI's gloss (kept on disk), else asked now.
-            val context = ui.strip?.takeIf { it.lang == lang }?.text ?: ui.strip?.more?.firstOrNull { it.lang == lang }?.text.orEmpty()
-            val key = "gloss|$lang|${w.text}|$context"
-            val known = synchronized(refined) { refined[key] }
-            val aiKey = if (ai && context.isNotBlank() && app.flag("learning.refine")) Secrets.get(app) else null
-            fun split(t: String) = t.lines().map { it.trim() }.filter { it.isNotEmpty() }.let { it.firstOrNull() to it.drop(1).joinToString(" ").ifEmpty { null } }
-            val (here, note) = known?.let(::split) ?: (null to null)
+            val aiKey = if (known == null && canAsk && openedIn == field) Secrets.get(app) else null
             // The word before it in the line, for its article.
-            val line = ui.strip?.let { s -> if (s.lang == lang) s.words else s.more.firstOrNull { it.lang == lang }?.words }.orEmpty()
+            val line = segment.words
             val at = line.indexOfFirst { it === w }
             val before = (at - 1 downTo 0).map { line[it] }.firstOrNull { it.word }?.text.orEmpty()
             val article = articleFrom(lang, before, card?.lemma?.ifEmpty { null } ?: w.text)
-            val view = CardView(lang, w.text, w.lemma, card, null, reading, here, note, asking = known == null && aiKey != null, article = article)
+            val view = CardView(lang, w.text, w.lemma, card, null, reading, cached.here, cached.note,
+                asking = aiKey != null, article = article, context = context, marked = cached.marked)
             // Only if the word is still on the line (typing may have moved it on meanwhile).
-            val shown = withContext(Dispatchers.Main) { cardCurrent(view, ui.strip, null).also { if (it) ui.card = view } }
+            val shown = withContext(Dispatchers.Main) { (openedIn == field && cardCurrent(view, ui.strip, null)).also { if (it) ui.card = view } }
             if (!shown) return@launch
             fillMissingMeaning(view)
             // Asked once, even if the card is closed and opened again before the answer.
-            if (known != null || aiKey == null || !asking.add(key)) return@launch
+            if (aiKey == null || openedIn != field || !asking.add(key)) return@launch
             val got = try {
-                runCatching { uk.ccez.keys.Stats.ai.incrementAndGet(); engine.gloss(context, w.text, aiKey) }.getOrNull()?.takeIf { it.isNotBlank() }
+                synchronized(refined) { refined[key] } ?: runCatching {
+                    uk.ccez.keys.Stats.ai.incrementAndGet()
+                    engine.gloss(lang, context, w.text, aiKey)
+                }.getOrNull()?.takeIf { it.isNotBlank() }?.also { remember(key, it) }
             } finally { asking.remove(key) }
-            if (got != null) remember(key, got)
             withContext(Dispatchers.Main) {
-                ui.card?.takeIf { it.lang == lang && it.word == w.text }?.let { c ->
-                    val (h, n) = got?.let(::split) ?: (null to null)
-                    ui.card = c.copy(here = h, note = n, asking = false)
+                ui.card?.takeIf { it.lang == lang && it.word == w.text && it.context == context }?.let { c ->
+                    val gloss = if (got == null) cached else wordGloss(lang, w.text, got)
+                    ui.card = c.copy(here = gloss.here, note = gloss.note, marked = gloss.marked, asking = false)
                 }
             }
         }
