@@ -41,9 +41,12 @@ class InspectTest {
         fun ready() = Speech.Automatic.allowed { playing }
         assertTrue(ready())
         assertTrue(Speech.Letter.allowed { playing })
+        assertTrue(Speech.Comparison.allowed { playing })
+        assertTrue(Speech.Comparison.part)
         playing = true // e.g. music started before the paired voice arrived
         assertFalse(ready())
         assertFalse(Speech.Letter.allowed { playing })
+        assertFalse(Speech.Comparison.allowed { playing })
         assertTrue(Speech.Button.allowed { playing })
         playing = false
         assertTrue(ready())

@@ -238,8 +238,9 @@ object Dictionaries {
 
 /** Check at the gesture and again when an asynchronous voice becomes ready. */
 internal enum class Speech {
-    Automatic, Letter, Button;
+    Automatic, Letter, Comparison, Button;
 
+    val part get() = this == Letter || this == Comparison
     inline fun allowed(busy: () -> Boolean) = this == Button || !busy()
 }
 
@@ -314,7 +315,7 @@ object Speaker {
     ) {
         val app = ctx.applicationContext
         fun allowed() = speech.allowed { app.playingAudio() }
-        if (speech != Speech.Letter && !allowed()) return
+        if (!speech.part && !allowed()) return
         stop()
         val id = localId
         fun local() {
@@ -325,7 +326,10 @@ object Speaker {
         fun start() {
             val signal = playback ?: SpeechPlayback()
             active = signal
-            if (allowMac && !uk.ccez.keys.core.looksSecret(text)) {
+            // A comparison can switch sides faster than the paired voice
+            // round trip. Use the same prewarmed offline voice for both.
+            val offline = speech == Speech.Comparison && ready && voices[lang]?.isNetworkConnectionRequired == false
+            if (!offline && allowMac && !uk.ccez.keys.core.looksSecret(text)) {
                 mac.say(text, lang, 0.9f, canStart = ::allowed, local = ::local,
                     started = { signal.update(it, SystemClock.uptimeMillis()) },
                     done = { signal.update(null, SystemClock.uptimeMillis()) })
@@ -333,7 +337,7 @@ object Speaker {
         }
         if (allowed()) {
             start()
-        } else if (speech == Speech.Letter && active.recentlyPlaying(SystemClock.uptimeMillis())) {
+        } else if (speech.part && active.recentlyPlaying(SystemClock.uptimeMillis())) {
             // The S24 can still report our just-released player as active.
             // Only retry that handoff, and never override a call or other media.
             fun recheck(left: Int) {
@@ -342,7 +346,7 @@ object Speaker {
                     if (allowed()) start() else if (left > 1) recheck(left - 1)
                 }, 60L)
             }
-            recheck(3)
+            recheck(7)
         }
     }
 

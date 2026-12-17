@@ -32,6 +32,8 @@ Tap क or ◌ि separately to hear each one. Hold ◌ि and lift to compare
 On a single letter like ब, hold the letter itself to compare ब and व.
 Only parts with a close match open a comparison. A final consonant plays
 with the preceding vowel, so tapping ब in किताब plays ताब.
+Comparisons use the phone's offline voice when ready so you can switch
+quickly between the sounds. During other playback only the speaker plays.
 The speaker reads the word once with an approximate left-to-right
 highlight. Swipe right to return to the translation.
 

@@ -308,7 +308,9 @@ internal fun ColumnScope.ScriptInspector(
     }
     if (letter == null) return
     if (rtl) ArabicForms(letter, hint)
-    else HindiParts(letter, hint, comparison, compare = { comparison = it }) { strip.pronounce(it, lang, Speech.Letter) }
+    else HindiParts(letter, hint, comparison, compare = { comparison = it }) {
+        strip.pronounce(it, lang, if (comparison.isEmpty()) Speech.Letter else Speech.Comparison)
+    }
 }
 
 @Composable
