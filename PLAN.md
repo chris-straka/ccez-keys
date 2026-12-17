@@ -16,8 +16,11 @@
   for its Arabic name. Each mark has its own button. Tap for the sound
   or hold for the name. Names appear above the word only while held.
   Keep the bottom of Inspect free of instructions and transliterations.
-- Touch the enlarged Arabic word to select a letter. Sliding over it
-  updates the forms and keeps hamza and vowel marks with their letter.
+- Tap a letter to hear it with its marks when the phone is quiet.
+  Holds and slides stay silent. The speaker clears the selection and
+  reads the word once. Follow the right-to-left spelling with an
+  approximate highlight from playback start to finish. A new touch
+  takes over immediately. Keep hamza and vowel marks with their letter.
   In Arabic Inspect a right swipe outside the word returns to the
   card. Swipe right again to close it. Tapping outside closes both.
 

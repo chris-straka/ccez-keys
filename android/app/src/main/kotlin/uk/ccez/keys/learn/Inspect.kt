@@ -107,6 +107,34 @@ internal fun tashkeel(word: String, candidate: String?): String? {
     return marked.takeIf { j == it.length }
 }
 
+/** The voice spells bare letters aloud. Keep any vowel on the selected
+ * letter, otherwise ask for a consonant with no vowel. The substitutions
+ * below are speech only, never a change to the spelling or the mark tiles. */
+internal fun arabicSound(units: List<Piece>, index: Int): String {
+    val unit = units[index].say
+    val previous = units.getOrNull(index - 1)?.say.orEmpty()
+    val marks = unit.drop(1)
+    return when {
+        unit.first() == 'ة' -> if (marks.any { it in '\u064b'..'\u0650' }) "ت$marks" else "هْ"
+        marks.isNotEmpty() -> unit
+        unit == "إ" -> "إِ"
+        unit == "أ" || unit == "ٱ" || (unit == "ا" && index == 0) -> "أَ"
+        unit == "ا" || unit == "ى" || unit == "آ" -> "آَ"
+        unit == "و" && 'ُ' in previous -> "أُو"
+        unit == "ي" && 'ِ' in previous -> "إِي"
+        else -> "${unit}ْ"
+    }
+}
+
+/** Neither voice exposes phoneme boundaries. Spread the highlights over
+ * the recording, excluding the paired voice's roughly 200 ms of silence
+ * at the end. The live phone voice only reports start and stop. */
+internal fun arabicLetterMs(durationMs: Int, count: Int): Long {
+    if (durationMs <= 0) return 145L
+    val speech = durationMs - minOf(200, durationMs / 3)
+    return (speech / count).coerceAtLeast(1).toLong()
+}
+
 private const val NO_NEXT_JOIN = "ءآأؤإاةدذرزوىٱ"
 
 // Names are only revealed on hold. A hamza stays part of its letter.

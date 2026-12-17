@@ -40,16 +40,16 @@ import uk.ccez.keys.learn.Speech
 
 @Composable
 internal fun ColumnScope.Inspector(c: CardView, units: List<Piece>, typist: Typist, close: () -> Unit) {
+    if (c.lang == "ar") {
+        ArabicInspector(c.pronunciation, units, typist.strip, close)
+        return
+    }
     var index by remember { mutableIntStateOf(0) }
     var path by remember { mutableStateOf(emptyList<Piece>()) }
     val assets = LocalContext.current.assets
     val book = remember { HanBook { assets.open(it) } }
     fun say(text: String) = typist.strip.pronounce(text, c.lang, Speech.Button)
 
-    if (c.lang == "ar") {
-        ArabicInspector(c.pronunciation, units, index, select = { index = it }, speak = ::say, close = close)
-        return
-    }
     Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
         CardAction(Icons.back, if (path.isEmpty()) "Back to card" else "Back to character") {
             if (path.isEmpty()) close() else path = path.dropLast(1)

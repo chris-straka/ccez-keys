@@ -3,7 +3,10 @@ package uk.ccez.keys.learn
 import android.content.Context
 import android.media.AudioAttributes
 import android.media.AudioManager
+import android.os.Handler
+import android.os.Looper
 import android.speech.tts.TextToSpeech
+import android.speech.tts.UtteranceProgressListener
 import android.speech.tts.Voice
 import com.google.android.gms.tasks.Task
 import com.google.mlkit.common.model.DownloadConditions
@@ -22,6 +25,7 @@ import java.util.zip.ZipInputStream
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.sync.Mutex
@@ -233,9 +237,15 @@ object Dictionaries {
 
 /** Check at the gesture and again when an asynchronous voice becomes ready. */
 internal enum class Speech {
-    Automatic, Button;
+    Automatic, Letter, Button;
 
     inline fun allowed(busy: () -> Boolean) = this == Button || !busy()
+}
+
+/** A fresh signal for each request. Null while waiting or stopped.
+ * Android's live voice reports start and end without a duration (0). */
+internal class SpeechPlayback {
+    val durationMs = MutableStateFlow<Int?>(null)
 }
 
 private fun Context.playingAudio(): Boolean {
@@ -255,6 +265,24 @@ object Speaker {
     private var tts: TextToSpeech? = null
     @Volatile private var ready = false
     private var pending: (() -> Unit)? = null
+    private val main = Handler(Looper.getMainLooper())
+    private var localId = 0L
+    private var localPlayback: SpeechPlayback? = null
+    private val progress = object : UtteranceProgressListener() {
+        private fun update(id: String?, duration: Int?) {
+            main.post {
+                if (id == "strip-$localId") {
+                    localPlayback?.durationMs?.value = duration
+                    if (duration == null) localPlayback = null
+                }
+            }
+        }
+        override fun onStart(id: String?) = update(id, 0)
+        override fun onDone(id: String?) = update(id, null)
+        @Deprecated("Required by UtteranceProgressListener")
+        override fun onError(id: String?) = update(id, null)
+        override fun onStop(id: String?, interrupted: Boolean) = update(id, null)
+    }
     /** The best voice per language, found once (the list is a call to the speech engine). */
     private val voices = java.util.concurrent.ConcurrentHashMap<String, Voice>()
     private var current: String? = null
@@ -265,33 +293,43 @@ object Speaker {
     private fun engine(ctx: Context): TextToSpeech = tts ?: TextToSpeech(ctx.applicationContext) { status ->
         ready = status == TextToSpeech.SUCCESS
         if (!ready) { pending = null; tts?.shutdown(); tts = null; return@TextToSpeech }
+        tts?.setOnUtteranceProgressListener(progress)
         pending?.invoke()
         pending = null
         waiting?.let { (l, sample) -> load(l, sample) }
         waiting = null
     }.also { tts = it }
 
-    internal fun say(ctx: Context, text: String, lang: String, speech: Speech, allowMac: Boolean = true) {
+    internal fun say(
+        ctx: Context, text: String, lang: String, speech: Speech,
+        allowMac: Boolean = true, playback: SpeechPlayback? = null,
+    ) {
         val app = ctx.applicationContext
         fun allowed() = speech.allowed { app.playingAudio() }
+        // A letter tap can replace our own voice. Music or a call still
+        // blocks it, including if playback starts while waiting for a voice.
+        if (speech == Speech.Letter) stop()
         if (!allowed()) return
         fun local() {
             engine(app)
-            val play = { if (allowed()) speak(text, lang) }
+            val play = { if (allowed()) speak(text, lang, playback) }
             if (ready) play() else pending = play
         }
-        pending = null
-        if (ready) tts?.stop()
+        if (speech != Speech.Letter) stop()
         if (allowMac && !uk.ccez.keys.core.looksSecret(text)) {
-            mac.say(text, lang, 0.9f, canStart = ::allowed, local = ::local)
+            mac.say(text, lang, 0.9f, canStart = ::allowed, local = ::local,
+                started = playback?.let { signal -> { ms -> signal.durationMs.value = ms } },
+                done = { playback?.durationMs?.value = null })
         } else {
-            mac.stop()
             local()
         }
     }
 
     fun stop() {
         mac.stop()
+        localId++
+        localPlayback?.durationMs?.value = null
+        localPlayback = null
         pending = null
         if (ready) tts?.stop()
     }
@@ -332,10 +370,11 @@ object Speaker {
         return true
     }
 
-    private fun speak(text: String, lang: String) {
+    private fun speak(text: String, lang: String, playback: SpeechPlayback?) {
         val t = tts ?: return
         if (!use(t, lang)) return
-        t.speak(text, TextToSpeech.QUEUE_FLUSH, null, "strip")
+        localPlayback = playback
+        if (t.speak(text, TextToSpeech.QUEUE_FLUSH, null, "strip-$localId") == TextToSpeech.ERROR) localPlayback = null
     }
 }
 

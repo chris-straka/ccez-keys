@@ -106,6 +106,8 @@ svg.i { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-widt
 #inspect-arabic .joined { margin-left:auto; min-width:0; color:#faf8f8; text-align:right; font-weight:500; font-size:clamp(32px, 15vw, 56px); line-height:1.6; padding-inline:4px; white-space:nowrap; touch-action:none; user-select:none; cursor:pointer; }
 #inspect-arabic .joined .active { color:#ffad93; }
 #inspect-arabic .card { gap:10px; }
+#inspect-arabic .play { cursor:pointer; border:none; padding:0; }
+#inspect-arabic .forms:empty { display:none; }
 #inspect-arabic .forms { gap:5px; touch-action:none; user-select:none; }
 #inspect-arabic .forms span { cursor:pointer; }
 #inspect-arabic .mark { display:grid; place-items:center; padding:0; margin-right:6px; width:46px; height:62px; border:1px solid #745044; border-radius:12px; color:#ffad93; background:transparent; font:30px system-ui; cursor:pointer; touch-action:none; }
@@ -303,7 +305,7 @@ svg.i { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-widt
     </figure>
     <figure id="inspect-arabic">
       <div class="study"><div class="card">
-        <div class="top"><span class="action play"><svg class="i"><use href="#spk"/></svg></span><div class="joined" lang="ar" dir="rtl" tabindex="0" role="slider" aria-label="سُؤَال" aria-valuemin="1" aria-valuemax="4"><span>سُ</span><span>ؤَ</span><span>ا</span><span>ل</span></div></div>
+        <div class="top"><button class="action play" aria-label="Hear word"><svg class="i"><use href="#spk"/></svg></button><div class="joined" lang="ar" dir="rtl" tabindex="0" role="slider" aria-label="سُؤَال" aria-valuemin="0" aria-valuemax="4"><span>سُ</span><span>ؤَ</span><span>ا</span><span>ل</span></div></div>
         <div class="pieces forms" dir="rtl"></div>
         <output aria-live="polite" dir="auto"></output>
       </div></div>
@@ -827,7 +829,23 @@ const formsRow = arabic.querySelector('.forms');
 const hint = arabic.querySelector('output');
 const names = ['سِين', 'هَمْزَة عَلَى وَاو', 'أَلِف', 'لَام'];
 const vowels = [['u', 'ضَمَّة'], ['a', 'فَتْحَة']];
-let selected, hold, hide;
+let selected, hold, hide, playback;
+function highlight(index) {
+  letters.forEach((el, i) => el.classList.toggle('active', i === index));
+}
+// Silent timing preview. The phone starts the highlight with the audio.
+arabic.querySelector('.play').onclick = () => {
+  clearTimeout(playback);
+  reveal();
+  selected = -1;
+  joined.setAttribute('aria-valuenow', 0);
+  formsRow.replaceChildren();
+  function step(index) {
+    highlight(index);
+    if (index < letters.length) playback = setTimeout(() => step(index + 1), 190);
+  }
+  step(0);
+};
 function reveal(value = '') {
   clearTimeout(hide);
   hint.textContent = value;
@@ -835,6 +853,7 @@ function reveal(value = '') {
 }
 function showLetter(index) {
   if (!letters[index] || selected === index) return;
+  clearTimeout(playback);
   selected = index;
   clearTimeout(hold);
   reveal();
@@ -843,7 +862,7 @@ function showLetter(index) {
   const forms = {isolated: letter, initial: letter+'ـ', medial: 'ـ'+letter+'ـ', final: 'ـ'+letter};
   const active = ['initial', 'final', 'isolated', 'isolated'][index];
   if ('ؤا'.includes(letter)) { delete forms.initial; delete forms.medial; }
-  letters.forEach((el, i) => el.classList.toggle('active', i === index));
+  highlight(index);
   formsRow.innerHTML = Object.entries(forms).map(([name, glyph]) =>
     `<span class="${name === active ? 'active' : ''}">${glyph}<small>${name}</small></span>`).join('');
   if (vowels[index]) {
@@ -884,7 +903,7 @@ for (const area of [joined, formsRow]) {
 joined.onkeydown = event => {
   const index = Number(joined.getAttribute('aria-valuenow')) - 1;
   if (event.key === 'ArrowLeft') showLetter(index + 1);
-  if (event.key === 'ArrowRight') showLetter(index - 1);
+  if (event.key === 'ArrowRight') showLetter(index < 0 ? 0 : index - 1);
 };
 // Sliding on the word stays in Inspect. Swipe elsewhere to go back.
 let start;

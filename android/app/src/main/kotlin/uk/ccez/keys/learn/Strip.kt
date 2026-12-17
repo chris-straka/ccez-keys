@@ -600,9 +600,10 @@ class Strip(private val ui: UiState) {
         }
     }
 
-    internal fun pronounce(word: String, lang: String, speech: Speech) {
+    internal fun pronounce(word: String, lang: String, speech: Speech, playback: SpeechPlayback? = null) {
         val review = speech == Speech.Button && ui.card?.review == true
-        Speaker.say(app, word, lang, speech, allowMac = !ui.password && (review || (ai && !uk.ccez.keys.core.looksSecret(source))))
+        val allowMac = !ui.password && (review || (ai && !uk.ccez.keys.core.looksSecret(source)))
+        Speaker.say(app, word, lang, speech, allowMac, playback)
     }
 
     private fun glossKey(lang: String, word: String, context: String) =

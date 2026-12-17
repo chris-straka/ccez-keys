@@ -7,6 +7,8 @@ import org.junit.Test
 import uk.ccez.keys.learn.HanBook
 import uk.ccez.keys.learn.Speech
 import uk.ccez.keys.learn.arabicCardWord
+import uk.ccez.keys.learn.arabicLetterMs
+import uk.ccez.keys.learn.arabicSound
 import uk.ccez.keys.learn.inspectWord
 import uk.ccez.keys.learn.tashkeel
 import uk.ccez.keys.learn.wordGloss
@@ -17,11 +19,36 @@ class InspectTest {
         var playing = false
         fun ready() = Speech.Automatic.allowed { playing }
         assertTrue(ready())
+        assertTrue(Speech.Letter.allowed { playing })
         playing = true // e.g. music started before the paired voice arrived
         assertFalse(ready())
+        assertFalse(Speech.Letter.allowed { playing })
         assertTrue(Speech.Button.allowed { playing })
         playing = false
         assertTrue(ready())
+    }
+
+    @Test fun letterTapsUseTheSoundWithoutChangingTheSpelling() {
+        fun sounds(word: String): List<String> {
+            val units = inspectWord("ar", word)
+            val sounds = units.indices.map { arabicSound(units, it) }
+            assertEquals(word, units.joinToString("") { it.say })
+            return sounds
+        }
+        assertEquals(listOf("سُ", "ؤَ", "آَ", "لْ"), sounds("سُؤَال"))
+        assertEquals(listOf("يَ", "وْ", "مْ"), sounds("يَوْم"))
+        assertEquals(listOf("فِ", "إِي"), sounds("فِي"))
+        assertEquals(listOf("نُ", "أُو", "رْ"), sounds("نُور"))
+        assertEquals("سُّ", sounds("السُّؤَالُ")[2])
+        assertEquals("تٌ", sounds("كُرَةٌ").last())
+    }
+
+    @Test fun wordPlaybackGivesEachLetterOneTurnIncludingItsMarks() {
+        val count = inspectWord("ar", "سُؤَال").size
+        assertEquals(4, count)
+        assertEquals(175L, arabicLetterMs(900, count))
+        assertTrue(arabicLetterMs(0, count) > 0)
+        assertTrue(arabicLetterMs(40, 60) > 0)
     }
 
     @Test fun onlyShowInspectForSupportedLetters() {

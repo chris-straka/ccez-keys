@@ -28,17 +28,19 @@ languages, hold the speaker to hear the selection.
 
 The [Arabic word card](docs/layout.html#word-arabic) shows the plain
 word. Inspect keeps it joined and shows tashkeel when available from
-the original text or the sentence lookup. Tap a letter or slide across
-the word to see how each letter joins. Hamza stays visible on both screens.
+the original text or the sentence lookup. Tap a letter to hear its sound
+when the phone is quiet. Slide across the word silently to see how each
+letter joins. Hamza stays visible on both screens.
 Hold a letter, a form or a mark to see its Arabic name above the word
 until you lift your finger. Tap a mark for its sound. In سُؤَال, for
 example, tap ◌َ for *a* or hold it for فَتْحَة.
 For a long word, keep your thumb near an edge to scroll.
 Swipe right across the forms to return to the meaning. Swipe right
 again to close the card, or tap outside to close both at once.
-On either screen the speaker reads the whole word.
-Copy keeps the original spelling. Exploring letters is silent and
-works offline with the marks already on the word.
+On either screen the speaker reads the whole word. In Inspect the
+highlight follows the voice from right to left, then clears. Timing is
+approximate. Tap a letter again to bring back its forms.
+Copy keeps the original spelling. Letter forms and marks work offline.
 
 Drag sideways along the preview to scroll or swipe up and down to change
 languages. Keys skips missing translations and ones that repeat the original.

@@ -49,8 +49,14 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import uk.ccez.keys.learn.Piece
+import uk.ccez.keys.learn.Speech
+import uk.ccez.keys.learn.SpeechPlayback
+import uk.ccez.keys.learn.Strip
+import uk.ccez.keys.learn.arabicLetterMs
+import uk.ccez.keys.learn.arabicSound
 import uk.ccez.keys.learn.arabicSpelling
 
 /** One box per base letter, in reading order. A ligature such as لا can
@@ -73,19 +79,28 @@ internal fun arabicLetterAt(boxes: List<Rect>, x: Float): Int {
 /** A slide over the word selects letters. Only swipes starting outside
  * it can go back to the card. Keep the pointer across a late tashkeel update. */
 @Composable
-private fun Modifier.followLetter(onPoint: (Float?) -> Unit): Modifier {
+private fun Modifier.followLetter(onTap: (Float) -> Unit, onPoint: (Float?) -> Unit): Modifier {
     val point by rememberUpdatedState(onPoint)
+    val tap by rememberUpdatedState(onTap)
     return pointerInput(Unit) {
         awaitEachGesture {
             val down = awaitFirstDown(pass = PointerEventPass.Initial)
             down.consume()
+            var moved = false
             try {
                 point(down.position.x)
                 while (true) {
                     val change = awaitPointerEvent(PointerEventPass.Initial).changes.firstOrNull { it.id == down.id } ?: break
+                    if (change.isConsumed) break
                     change.consume()
+                    if ((change.position - down.position).getDistance() > viewConfiguration.touchSlop) moved = true
                     point(change.position.x)
-                    if (!change.pressed) break
+                    if (!change.pressed) {
+                        if (!moved && change.uptimeMillis - down.uptimeMillis < viewConfiguration.longPressTimeoutMillis) {
+                            tap(change.position.x)
+                        }
+                        break
+                    }
                 }
             } finally {
                 point(null)
@@ -134,7 +149,7 @@ private fun HintBubble(text: String, width: Int) {
 internal fun ArabicWord(
     word: String, modifier: Modifier, onInspect: (() -> Unit)? = null,
     units: List<Piece> = emptyList(), index: Int = 0, select: (Int) -> Unit = {},
-    hint: ArabicHint? = null, onBack: (() -> Unit)? = null,
+    hint: ArabicHint? = null, onBack: (() -> Unit)? = null, hear: (Int) -> Unit = {},
 ) {
     val text = remember(word) { arabicSpelling(word) }
     val range = units.getOrNull(index)?.span
@@ -169,8 +184,8 @@ internal fun ArabicWord(
                 hint.show(name, held = true)
                 try { awaitCancellation() } finally { hint.release() }
             }
-            fun pick(x: Float) {
-                if (boxes.isNotEmpty()) select(arabicLetterAt(boxes, x + scroll.value))
+            fun pick(x: Float, act: (Int) -> Unit = select) {
+                if (boxes.isNotEmpty()) act(arabicLetterAt(boxes, x + scroll.value))
             }
             // A word wider than the viewport pans while the thumb stays
             // near an edge. A quick tap still selects just that letter.
@@ -181,7 +196,7 @@ internal fun ArabicWord(
                 finger!! > width - edge -> 1
                 else -> 0
             }
-            val pickNow by rememberUpdatedState(::pick)
+            val pickNow by rememberUpdatedState { x: Float -> pick(x) }
             LaunchedEffect(pan) {
                 if (pan == 0) return@LaunchedEffect
                 delay(220)
@@ -199,12 +214,15 @@ internal fun ArabicWord(
             }
             val taps = when {
                 onInspect != null -> Modifier.combinedClickable(onClick = onInspect, onLongClick = onInspect, onLongClickLabel = "Inspect")
-                range == null -> Modifier
-                else -> Modifier.followLetter { x ->
+                units.isEmpty() -> Modifier
+                else -> Modifier.followLetter(onTap = { pick(it, hear) }) { x ->
                     finger = x
                     if (x != null) pick(x)
                 }.semantics {
-                    stateDescription = "${index + 1} / ${units.size}"
+                    if (index >= 0) {
+                        stateDescription = "${index + 1} / ${units.size}"
+                        onClick("Hear letter") { hear(index); true }
+                    }
                     if (hint != null && name.isNotEmpty()) onLongClick("Letter name") { hint.show(name); true }
                     customActions = buildList {
                         if (index < units.lastIndex) add(CustomAccessibilityAction("Next letter") { select(index + 1); true })
@@ -223,15 +241,45 @@ internal fun ArabicWord(
 
 @Composable
 internal fun ColumnScope.ArabicInspector(
-    word: String, units: List<Piece>, index: Int, select: (Int) -> Unit, speak: (String) -> Unit, close: () -> Unit,
+    word: String, units: List<Piece>, strip: Strip, close: () -> Unit,
 ) {
-    val letter = units[index]
-    val scope = rememberCoroutineScope()
-    val hint = remember(index) { ArabicHint(scope) }
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-        WordAudio { speak(word) }
-        ArabicWord(word, Modifier.weight(1f), units = units, index = index, select = select, hint = hint, onBack = close)
+    // Playback has its own highlight. A new selection takes over immediately,
+    // even if a previous request is still waiting for the voice.
+    var selected by remember { mutableIntStateOf(0) }
+    var playback by remember { mutableStateOf<SpeechPlayback?>(null) }
+    var spoken by remember(playback) { mutableIntStateOf(-1) }
+    LaunchedEffect(playback, units.size) {
+        playback?.durationMs?.collectLatest { duration ->
+            spoken = -1
+            if (duration == null) return@collectLatest
+            val interval = arabicLetterMs(duration, units.size)
+            for (i in units.indices) {
+                spoken = i
+                if (i < units.lastIndex) delay(interval)
+            }
+        }
     }
+    fun select(i: Int) {
+        playback = null
+        selected = i
+    }
+    fun hear(i: Int) {
+        select(i)
+        strip.pronounce(arabicSound(units, i), "ar", Speech.Letter)
+    }
+    val scope = rememberCoroutineScope()
+    val hint = remember(selected) { ArabicHint(scope) }
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+        WordAudio {
+            selected = -1
+            val signal = SpeechPlayback()
+            playback = signal
+            strip.pronounce(word, "ar", Speech.Button, signal)
+        }
+        ArabicWord(word, Modifier.weight(1f), units = units, index = if (selected >= 0) selected else spoken,
+            select = ::select, hint = hint, onBack = close, hear = ::hear)
+    }
+    val letter = units.getOrNull(selected) ?: return
     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
         BoxWithConstraints(Modifier.fillMaxWidth().weight(1f, fill = false).verticalScroll(rememberScrollState())) {
             val formWidth = with(LocalDensity.current) { 44.sp.toDp().coerceAtLeast(48.dp) }
