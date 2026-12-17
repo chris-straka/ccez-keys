@@ -245,7 +245,16 @@ internal fun hindiComparisons(unit: Piece, part: Piece): List<Piece> {
         c == '़' -> "${base}़"
         else -> part.glyph
     }
-    return choices.sortedBy { it != current }.map { hindi(it, last = false) }
+    return choices.sortedBy { it != current }.map { sound ->
+        val piece = hindi(sound, last = false)
+        // The voice can make कि and की sound alike in isolation.
+        val example = when (sound) {
+            "कि" -> "किताब"
+            "की" -> "कीमत"
+            else -> return@map piece
+        }
+        Piece(example, reading = piece.reading, span = sound.indices)
+    }
 }
 
 internal fun hindiPartHint(part: Piece): String = when {

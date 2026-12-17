@@ -248,10 +248,19 @@ class InspectTest {
         assertEquals(listOf("क", "ब"), sounds("क-ब"))
     }
 
+    @Test fun hindiShortAndLongIUseSpokenExamplesOnKa() {
+        fun examples(word: String) = inspectWord("hi", word).first().let { hindiComparisons(it, it.parts[1]) }
+        val pair = examples("किताब")
+        assertEquals(listOf("किताब", "कीमत"), pair.map { it.glyph })
+        assertEquals(pair.map { it.glyph }, pair.map { it.say })
+        assertEquals(listOf("कि", "की"), pair.map { it.glyph.substring(it.span) })
+        assertEquals(listOf("ki", "kī"), pair.map { it.reading })
+        assertEquals(pair.reversed(), examples("कीमत"))
+        assertEquals("की", hindiSound(inspectWord("hi", "कीमत"), 0))
+    }
+
     @Test fun hindiComparisonChangesOnePartAndLeavesTheWordAlone() {
         fun pairs(word: String, part: Int) = inspectWord("hi", word).first().let { hindiComparisons(it, it.parts[part]) }
-        assertEquals(listOf("कि", "की"), pairs("किताब", 1).map { it.say })
-        assertEquals(listOf("kī", "ki"), pairs("की", 1).map { it.reading })
         assertEquals(listOf("ति", "ती"), pairs("ति", 1).map { it.glyph })
         assertEquals(listOf("नू", "नु"), pairs("नू", 1).map { it.say })
         assertEquals(listOf("ता", "त"), pairs("ता", 1).map { it.glyph })

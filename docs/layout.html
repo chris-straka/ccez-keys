@@ -121,6 +121,8 @@ svg.i { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-widt
 #inspect-hindi .forms button { flex:1; padding:0; margin:0; height:62px; font:30px system-ui; cursor:pointer; border-radius:12px; }
 #inspect-hindi .forms .base { color:#faf8f8; border:0; background:#302e34; }
 #inspect-hindi .forms .base.active { color:#ffad93; background:#452e29; }
+#inspect-hindi .forms .choice.active:has(b) { color:#faf8f8; }
+#inspect-hindi .choice b { color:#ffad93; font-weight:inherit; }
 #inspect-hindi .forms { gap:10px; color:#c1bcc4; font:20px system-ui; }
 /* AI note */
 .note { background: var(--k-aibg); border-bottom: 1px solid #2f2650; padding: 8px 10px 9px 12px; display: flex; gap: 10px; align-items: flex-start; }
@@ -862,7 +864,7 @@ for (const panel of document.querySelectorAll('.touch-word')) {
   const names = hindi ? ['ki', 'tā', 'b'] : ['سِين', 'هَمْزَة عَلَى وَاو', 'أَلِف', 'لَام'];
   const vowels = [['u', 'ضَمَّة'], ['a', 'فَتْحَة']];
   const pairs = {
-    '◌ि': [['कि', 'ki'], ['की', 'kī']],
+    '◌ि': [['कि', 'ki', 'ताब'], ['की', 'kī', 'मत']],
     '◌ा': [['ता', 'tā'], ['त', 'ta']],
     'क': [['क', 'ka'], ['क़', 'qa']],
     'त': [['त', 'ta'], ['न', 'na']],
@@ -870,12 +872,18 @@ for (const panel of document.querySelectorAll('.touch-word')) {
   };
   function compare(pair) {
     formsRow.replaceChildren();
-    for (const [glyph, reading] of pair) {
+    for (const [glyph, reading, rest] of pair) {
       const tile = document.createElement('button');
       tile.className = 'base choice';
       tile.classList.toggle('active', !formsRow.childElementCount);
-      tile.textContent = glyph;
-      tile.setAttribute('aria-label', reading);
+      if (rest) {
+        const first = document.createElement('b');
+        first.textContent = glyph;
+        tile.append(first, rest);
+      } else {
+        tile.textContent = glyph;
+      }
+      tile.dataset.reading = reading;
       tile.onclick = () => {
         if (!held) for (const item of formsRow.children) item.classList.toggle('active', item === tile);
       };
@@ -958,7 +966,7 @@ for (const panel of document.querySelectorAll('.touch-word')) {
       if (area === joined) pointAtLetter(event);
       hold = setTimeout(() => {
         held = true;
-        reveal(mark?.getAttribute('aria-label') || names[selected]);
+        reveal(mark?.dataset.reading || mark?.getAttribute('aria-label') || names[selected]);
       }, 500);
     };
     area.onpointermove = event => {

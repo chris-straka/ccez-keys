@@ -148,6 +148,11 @@ private fun HintBubble(text: String, width: Int) {
     }
 }
 
+private fun highlightedWord(text: String, range: IntRange?) = buildAnnotatedString {
+    append(text)
+    if (range != null && !range.isEmpty()) addStyle(SpanStyle(color = Peach), range.first, range.last + 1)
+}
+
 /** A single shaped run. Only the colour changes at the selected letter.
  * Keep the viewport in physical coordinates so glyph bounds and scroll
  * positions use the same origin, even when the card itself is RTL. */
@@ -158,12 +163,7 @@ internal fun JoinedWord(
     hint: LetterHint? = null, onBack: (() -> Unit)? = null, hear: (Int) -> Unit = {}, onHeld: () -> Unit = {},
 ) {
     val range = units.getOrNull(index)?.span
-    val annotated = remember(text, range) {
-        buildAnnotatedString {
-            append(text)
-            if (range != null) addStyle(SpanStyle(color = Peach), range.first, range.last + 1)
-        }
-    }
+    val annotated = remember(text, range) { highlightedWord(text, range) }
     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
         BoxWithConstraints(modifier, contentAlignment = if (rtl) Alignment.CenterEnd else Alignment.CenterStart) {
             val measurer = rememberTextMeasurer()
@@ -348,7 +348,8 @@ private fun ColumnScope.HindiParts(
                                 }, onCompare = if (alternatives.isEmpty()) null else ({ compare(alternatives) })),
                             contentAlignment = Alignment.Center,
                         ) {
-                            Text(part.glyph, color = if (active || mark) Peach else Ink, fontSize = 30.sp)
+                            val color = if (mark || (active && part.span.isEmpty())) Peach else Ink
+                            Text(highlightedWord(part.glyph, part.span), color = color, fontSize = 30.sp)
                         }
                     }
                 }

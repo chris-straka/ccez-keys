@@ -11,6 +11,8 @@
 - Hindi keeps each consonant group and its signs together on the word.
   Tap for audio, slide silently, hold for a reading. Tap the parts below
   separately. Hold a part and lift to compare similar sounds in that row.
+  For कि and की, show and speak किताब and कीमत with the first syllable
+  highlighted. Keep the current sound first.
   Touching the word returns to its parts. Use the same gestures as Arabic
   for playback and swiping back, with Hindi highlights moving left to right.
 - Arabic shows the plain word on the card and keeps the marks on the

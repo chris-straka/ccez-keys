@@ -28,7 +28,8 @@ jamo. In both languages hold the speaker to hear the selection.
 In [Hindi Inspect](docs/layout.html#inspect-hindi), slide across the word
 to see its parts. In किताब, tap कि to hear it or hold to see *ki*.
 Tap क or ◌ि separately to hear each one. Hold ◌ि and lift to compare
-कि and की. Tap either sound, then touch the word to return to its parts.
+**कि**ताब and **की**मत. Tap either example to hear the whole word.
+Touch the word above to return to its parts.
 On a single letter like ब, hold the letter itself to compare ब and व.
 Only parts with a close match open a comparison. A final consonant plays
 with the preceding vowel, so tapping ब in किताब plays ताब.
