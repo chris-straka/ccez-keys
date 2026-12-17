@@ -5,6 +5,7 @@ import android.media.AudioAttributes
 import android.media.AudioManager
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import android.speech.tts.Voice
@@ -246,6 +247,14 @@ internal enum class Speech {
  * Android's live voice reports start and end without a duration (0). */
 internal class SpeechPlayback {
     val durationMs = MutableStateFlow<Int?>(null)
+    private var ended = -1000L
+
+    fun update(duration: Int?, now: Long) {
+        if (duration == null && durationMs.value != null) ended = now
+        durationMs.value = duration
+    }
+
+    fun recentlyPlaying(now: Long) = durationMs.value != null || now - ended in 0L..180L
 }
 
 private fun Context.playingAudio(): Boolean {
@@ -267,13 +276,12 @@ object Speaker {
     private var pending: (() -> Unit)? = null
     private val main = Handler(Looper.getMainLooper())
     private var localId = 0L
-    private var localPlayback: SpeechPlayback? = null
+    private var active = SpeechPlayback()
     private val progress = object : UtteranceProgressListener() {
         private fun update(id: String?, duration: Int?) {
             main.post {
                 if (id == "strip-$localId") {
-                    localPlayback?.durationMs?.value = duration
-                    if (duration == null) localPlayback = null
+                    active.update(duration, SystemClock.uptimeMillis())
                 }
             }
         }
@@ -306,30 +314,42 @@ object Speaker {
     ) {
         val app = ctx.applicationContext
         fun allowed() = speech.allowed { app.playingAudio() }
-        // A letter tap can replace our own voice. Music or a call still
-        // blocks it, including if playback starts while waiting for a voice.
-        if (speech == Speech.Letter) stop()
-        if (!allowed()) return
+        if (speech != Speech.Letter && !allowed()) return
+        stop()
+        val id = localId
         fun local() {
             engine(app)
-            val play = { if (allowed()) speak(text, lang, playback) }
+            val play = { if (id == localId && allowed()) speak(text, lang) }
             if (ready) play() else pending = play
         }
-        if (speech != Speech.Letter) stop()
-        if (allowMac && !uk.ccez.keys.core.looksSecret(text)) {
-            mac.say(text, lang, 0.9f, canStart = ::allowed, local = ::local,
-                started = playback?.let { signal -> { ms -> signal.durationMs.value = ms } },
-                done = { playback?.durationMs?.value = null })
-        } else {
-            local()
+        fun start() {
+            val signal = playback ?: SpeechPlayback()
+            active = signal
+            if (allowMac && !uk.ccez.keys.core.looksSecret(text)) {
+                mac.say(text, lang, 0.9f, canStart = ::allowed, local = ::local,
+                    started = { signal.update(it, SystemClock.uptimeMillis()) },
+                    done = { signal.update(null, SystemClock.uptimeMillis()) })
+            } else local()
+        }
+        if (allowed()) {
+            start()
+        } else if (speech == Speech.Letter && active.recentlyPlaying(SystemClock.uptimeMillis())) {
+            // The S24 can still report our just-released player as active.
+            // Only retry that handoff, and never override a call or other media.
+            fun recheck(left: Int) {
+                main.postDelayed({
+                    if (id != localId) return@postDelayed
+                    if (allowed()) start() else if (left > 1) recheck(left - 1)
+                }, 60L)
+            }
+            recheck(3)
         }
     }
 
     fun stop() {
         mac.stop()
         localId++
-        localPlayback?.durationMs?.value = null
-        localPlayback = null
+        active.update(null, SystemClock.uptimeMillis())
         pending = null
         if (ready) tts?.stop()
     }
@@ -370,11 +390,10 @@ object Speaker {
         return true
     }
 
-    private fun speak(text: String, lang: String, playback: SpeechPlayback?) {
+    private fun speak(text: String, lang: String) {
         val t = tts ?: return
         if (!use(t, lang)) return
-        localPlayback = playback
-        if (t.speak(text, TextToSpeech.QUEUE_FLUSH, null, "strip-$localId") == TextToSpeech.ERROR) localPlayback = null
+        t.speak(text, TextToSpeech.QUEUE_FLUSH, null, "strip-$localId")
     }
 }
 

@@ -6,6 +6,7 @@ import org.junit.Assert.*
 import org.junit.Test
 import uk.ccez.keys.learn.HanBook
 import uk.ccez.keys.learn.Speech
+import uk.ccez.keys.learn.SpeechPlayback
 import uk.ccez.keys.learn.arabicCardWord
 import uk.ccez.keys.learn.highlightIntervalMs
 import uk.ccez.keys.learn.hindiComparisons
@@ -19,6 +20,22 @@ import uk.ccez.keys.learn.wordGloss
 import uk.ccez.keys.ui.letterAt
 
 class InspectTest {
+    @Test fun onlyRecentKeysPlaybackCanTriggerASecondAudioCheck() {
+        val voice = SpeechPlayback()
+        assertFalse(voice.recentlyPlaying(0L))
+        voice.update(null, 100L)
+        assertFalse(voice.recentlyPlaying(120L))
+        for (duration in listOf(0, 720)) {
+            voice.update(duration, 200L)
+            assertTrue(voice.recentlyPlaying(350L))
+            voice.update(null, 450L)
+            voice.update(null, 550L)
+            assertTrue(voice.recentlyPlaying(600L))
+            assertFalse(voice.recentlyPlaying(640L))
+            assertFalse(Speech.Letter.allowed { true })
+        }
+    }
+
     @Test fun quietPhoneOnlyForAutomaticSpeech() {
         var playing = false
         fun ready() = Speech.Automatic.allowed { playing }
