@@ -6,7 +6,6 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import uk.ccez.keys.learn.Emoji
-import uk.ccez.keys.learn.Kaomoji
 import uk.ccez.keys.ui.Faces
 
 class FacesTest {
@@ -22,17 +21,19 @@ class FacesTest {
     }
 
     @Test
-    fun galleryKeepsPunctuationAndSpaces() {
-        val options = Kaomoji.designs
-        assertEquals("٩(◕‿◕✿)۶", options.first())
-        assertEquals(181, options.toSet().size)
-        assertFalse(options.any { '*' in it })
-        assertEquals(options.distinct(), options)
-        for (face in listOf("(◕‿◕✿)", "(@_@)", "(,,> ᴗ <,,)", "٩(๑❛ᴗ❛๑)۶",
-            "⊹ ₊  ⁺‧₊˚ ♡ ପ(๑•ᴗ•๑)ଓ ♡˚₊‧⁺ ₊ ⊹", "(˶˃ ᵕ ˂˶)", "(˶ᵔ ᵕ ᵔ˶)",
-            "٩(˶◎ ᵕ ◎˶)و", "(ﾉ◕‿◕✿)ﾉ✧", "(｡•̀ᴗ-)و ̑̑", "(っ˶˃ ᵕ ˂˶)っ☆", "(づ@_@)づ☆")) {
-            assertTrue(face, face in options)
-            assertTrue(face, Faces.looksLikeFace(face))
+    fun webPicksKeepOrderPunctuationAndSpaces() {
+        val picks = listOf("٩(◕‿◕✿)۶", "(ﾉ˶˃ ᵕ ˂˶)ﾉ*:･ﾟ✧", "(ﾉ˶ᵔ ᵕ -˶)ﾉ*:･ﾟ✧",
+            "(ﾉ˶꩜ ᵕ ꩜˶)ﾉ*:･ﾟ✧", "⊹ ₊  ⁺‧₊˚ ♡ ପ(๑•ᴗ•๑)ଓ ♡˚₊‧⁺ ₊ ⊹", "(T_T)")
+        val groups = listOf(listOf("(╥﹏╥)", "(T_T)"))
+        assertEquals(picks, FaceSelection.parse((picks + picks.first()).joinToString("\n"), groups))
+        assertEquals(emptyList<String>(), FaceSelection.parse("clear", groups))
+    }
+
+    @Test
+    fun invalidLinksCannotPartiallyReplacePicks() {
+        for (text in listOf("", "(@_@)\n", "(@_@)\n(salut)", "(◕\u202e◕)", "(https://exemple.fr)",
+            "(@_@)".repeat(10), "(@_@)\n".repeat(300) + "(@_@)")) {
+            assertNull(FaceSelection.parse(text, emptyList()))
         }
     }
 

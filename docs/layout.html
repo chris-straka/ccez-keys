@@ -156,12 +156,10 @@ svg.i { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-widt
 .etabs button { background: transparent; border: 0; width: 56px; height: 32px; font-size: 19px; border-radius: 12px; cursor: pointer; }
 .etabs [aria-pressed=true] { background: var(--k-key); }
 .etabs button:nth-child(3) { width: 108px; color: var(--k-fg); font-size: 15px; }
-.etabs button:last-child { color: var(--k-acc); font-size: 22px; }
 .egrid { display: grid; grid-template-columns: repeat(8, 1fr); grid-auto-rows: 42px; height: 126px; overflow-y: auto; scroll-snap-type: y mandatory; scrollbar-width: none; }
 .egrid span { display: grid; place-items: center; font-size: 25px; scroll-snap-align: start; }
 .egrid.text { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .egrid button { border-radius: 8px; background: var(--k-key); color: var(--k-fg); font: 15px Arial, "Hiragino Sans", sans-serif; border: none; margin: 3px; white-space: pre; cursor: pointer; scroll-snap-align: start; padding: 0; }
-.egrid button[aria-pressed=true] { background: #3a2a2a; color: var(--k-acc); box-shadow: inset 0 0 0 1px var(--k-acc); }
 .egrid .wide { grid-column: 1 / -1; }
 .egrid .flower { letter-spacing: 1px; font-size: 17px; }
 .kbottom { display: flex; gap: 5px; padding: 0 2px; }
@@ -532,13 +530,13 @@ svg.i { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-widt
         <div class="kb">
           <div class="sugg"><div>pizzas</div><div class="mid">pizza</div><div class="emoji">🍕</div></div>
           <div class="kpanel">
-            <div class="etabs"><button>😀</button><button>👍</button><button>(˶ᵔ ᵕ ᵔ˶)</button><button aria-label="Add text faces">✧</button></div>
+            <div class="etabs"><button>😀</button><button>👍</button><button>(˶ᵔ ᵕ ᵔ˶)</button></div>
             <div class="egrid"></div>
             <div class="kbottom2" data-space="Français"></div>
           </div>
         </div>
       </div>
-      <figcaption><b>Emoji and text faces</b>Tap 🍕 to replace pizza. Tap ✧ and pick as many text faces as you like. Tap ✓ for your collection.</figcaption>
+      <figcaption><b>Emoji and text faces</b>Tap 🍕 to replace pizza. The third tab shows your picks from the <a href="faces.html">text faces page</a>.</figcaption>
     </figure>
 
     <figure id="two-words">
@@ -560,7 +558,7 @@ svg.i { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-widt
         <div class="app">
           <div class="appbar"><span class="av" style="background:#3a7a5a">J</span>Jess · TextNow</div>
           <div class="bub">Alors, ils ont appelé ?</div>
-          <div class="field"><span class="t">J’ai eu le poste ! <span id="picked-face">(ﾉ◕ヮ◕)ﾉ*:･ﾟ✧</span><span class="caret"></span></span><span class="send"></span></div>
+          <div class="field"><span class="t">J’ai eu le poste ! <span id="picked-face">(ﾉ˶˃ ᵕ ˂˶)ﾉ*:･ﾟ✧</span><span class="caret"></span></span><span class="send"></span></div>
         </div>
         <div class="kb">
           <div class="strip">
@@ -575,9 +573,9 @@ svg.i { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-widt
             <span class="spk"><svg class="i"><use href="#spk"/></svg></span>
           </div>
           <div class="sugg">
-            <div class="kao">٩(ˊᗜˋ*)و</div>
+            <div class="kao">٩(◕‿◕✿)۶</div>
             <div class="mid">!!</div>
-            <div class="kao">ᕦ(ò_óˇ)ᕤ</div>
+            <div class="kao">(づ@_@)づ☆</div>
           </div>
           <div class="kpanel"></div>
         </div>
@@ -902,42 +900,31 @@ const samples = [
   '😀 😂 🤣 😊 😍 🥰 😘 😎 🥳 🎉 🎊 🎈 🤔 😅 😭 😢 😡 😴 🥲 🙃 😉 😌 😬 🙄 😮 😳 🥺 🤯 🤗 🤭 😇 🤤 😤 🫠 🫡 😃 😄 😁 😆 🙂',
   '👍 👎 👏 🙌 🙏 👌 ✌️ 🤞 🤟 🤙 👊 ✊ 💪 👋 🤝 ☝️ 👉 👈 👆 👇 ✋ 🤲 🫶 ✍️ 🤚 🖐️ 🖖 🫱 🫲 🫳 🫴 🫷 🫸 🤌 🤏 🫰 🤘 🖕 🫵 🤛 🤜 👐 💅 🤳'
 ];
-const designs = ['˶˃ ᵕ ˂˶','˶ᵔ ᵕ ᵔ˶','｡•̀ᴗ-','˶◎ ᵕ ◎˶','๑˃ᴗ˂๑','˶◍ ᵕ ◍˶','˶@ ᵕ @˶','˶ᵕ ᴗ ᵕ˶','˶◉ ᵕ ◉˶','˶꩜ ᵕ ꩜˶','˶ᵒ ᵕ ᵒ˶','˶• ᴗ •˶','˶> ᵕ <˶','˶˘ ³˘˶','˶✧ ᵕ ✧˶','◕‿◕✿','@_@',',,> ᴗ <,,','๑❛ᴗ❛๑','๑•ᴗ•๑'];
-const poses = [f => `٩(${f})۶`, f => `(っ${f})っ☆`, f => `(ﾉ${f})ﾉ✧`, f => `ヾ(${f})ノ⋆`, f => `(づ${f})づ☆`, f => `(${f})و ̑̑`, f => `٩(${f})و`, f => `ପ(${f})ଓ✧`, f => `(${f})`];
-const generated = new Set([
-  '٩(◕‿◕✿)۶','(っ˶˃ ᵕ ˂˶)っ☆','(ﾉ,,> ᴗ <,,)ﾉ✧','ヾ(๑❛ᴗ❛๑)ノ⋆','(づ@_@)づ☆','(˶ᵔ ᵕ ᵔ˶)و ̑̑',
-  '(◕‿◕✿)','(@_@)','(,,> ᴗ <,,)','٩(๑❛ᴗ❛๑)۶','⊹ ₊  ⁺‧₊˚ ♡ ପ(๑•ᴗ•๑)ଓ ♡˚₊‧⁺ ₊ ⊹',
-  ...poses.flatMap((_, j) => designs.map((f, i) => poses[(i+j)%poses.length](f)))
-]);
-const stock = ['(｡•̀ᴗ-)✧','٩(ˊᗜˋ*)و','(•̀ᴗ•́)و ̑̑','(ﾉ◕ヮ◕)ﾉ*:･ﾟ✧','(◕‿◕)','(ᵔᴥᵔ)','(✿◠‿◠)','(＾▽＾)','(￣▽￣)ノ'];
+const examplePicks = ['٩(◕‿◕✿)۶','(っ˶˃ ᵕ ˂˶)っ☆','(ﾉ˶˃ ᵕ ˂˶)ﾉ*:･ﾟ✧','(ﾉ˶◎ ᵕ ◎˶)ﾉ*:･ﾟ✧','(づ@_@)づ☆','(˶ᵔ ᵕ ᵔ˶)و ̑̑'];
+try {
+  const picks = JSON.parse(localStorage.getItem('keys.text-faces.v1'));
+  if (Array.isArray(picks) && picks.length && picks.every(f => typeof f === 'string')) examplePicks.splice(0, examplePicks.length, ...picks);
+} catch {}
 document.querySelector('#kaomoji .kpanel').replaceWith(document.querySelector('#emoji .kpanel').cloneNode(true));
 function initFaces(panel, output, initial) {
   const emojiTabs = panel.querySelectorAll('.etabs button');
   const grid = panel.querySelector('.egrid');
-  const saved = new Set();
   function openFaces(i) {
     emojiTabs.forEach((t, n) => t.setAttribute('aria-pressed', i === n));
-    emojiTabs[3].textContent = i === 3 ? '✓' : '✧';
-    emojiTabs[3].setAttribute('aria-label', i === 3 ? 'Done' : 'Add text faces');
     grid.classList.toggle('text', i >= 2);
     grid.replaceChildren();
-    const items = i < 2 ? samples[i].split(' ') : i === 3 ? generated : new Set([...saved, ...stock]);
+    const items = i < 2 ? samples[i].split(' ') : examplePicks;
     for (const face of items) {
       const tile = document.createElement(i < 2 ? 'span' : 'button');
       tile.textContent = face.replace('◕‿◕', '◕ ‿ ◕');
       if (face.length > 22) tile.className = 'wide';
       if (face.includes('◕‿◕')) tile.classList.add('flower');
-      if (i === 3) tile.setAttribute('aria-pressed', saved.has(face));
-      tile.onclick = () => {
-        if (i !== 3) { output.textContent = face; return; }
-        if (saved.has(face)) saved.delete(face); else saved.add(face);
-        tile.setAttribute('aria-pressed', saved.has(face));
-      };
+      tile.onclick = () => { output.textContent = face; };
       grid.append(tile);
     }
     grid.scrollTop = 0;
   }
-  emojiTabs.forEach((tab, i) => tab.onclick = () => openFaces(i === 3 && tab.textContent === '✓' ? 2 : i));
+  emojiTabs.forEach((tab, i) => tab.onclick = () => openFaces(i));
   openFaces(initial);
 }
 initFaces(document.querySelector('#emoji'), document.querySelector('#pizza'), 0);

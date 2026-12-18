@@ -21,11 +21,17 @@ Hold a suggestion to remove it. Tap your spelling to keep it. Type `pizza`
 and tap 🍕 to replace the word. After a space, tapping 🍕 keeps the word
 and adds the emoji. `:pizza` still works.
 
-The face key opens 😀, with 🥳 🎉 🎊 🎈 near the top. Tap 👍 for hands or
-`(˶ᵔ ᵕ ᵔ˶)` for text faces. In the [picker](docs/layout.html#emoji), tap
-the sparkle to browse combinations. Tap to save, tap again to deselect,
-then ✓ to see your choices first. Tap a saved face to type it. Backspace
-immediately afterwards removes the face and its added spaces together.
+The face key opens 😀, with 🥳 🎉 🎊 🎈 near the top. Tap 👍 for hands.
+Pick [text faces](docs/faces.html) in your phone browser. Tap **Use in Keys**
+and confirm **Save**. Your picks appear in tap order under `(˶ᵔ ᵕ ᵔ˶)`
+in the [keyboard](docs/layout.html#kaomoji). Tap a face to type it.
+Backspace immediately afterwards removes the face and its added spaces.
+
+The page remembers picks in that browser. Saving replaces the previous web
+selection, keeping faces added separately from the clipboard. No selection
+goes to a server. To host the chooser, serve `docs/faces.html` and
+`data/faces.json` as static files with those relative paths. The page hands
+the selection directly to Keys on Android. A link alone cannot save or clear it.
 
 Private browser searches use the phone's translator. The preview is
 read-only there, with no saved translations, learning, AI or Mac requests.

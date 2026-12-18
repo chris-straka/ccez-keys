@@ -409,13 +409,27 @@ internal object Faces {
     private fun list(ctx: Context, key: String) = prefs(ctx).getString(key, "").orEmpty().split('\n').filter { it.isNotEmpty() }
     private fun put(ctx: Context, key: String, l: List<String>) = prefs(ctx).edit().putString(key, l.joinToString("\n")).apply()
 
-    fun saved(ctx: Context) = list(ctx, "saved")
-
-    fun toggle(ctx: Context, face: String) {
-        val current = saved(ctx)
-        put(ctx, "saved", if (face in current) current - face else current + face)
-        put(ctx, "hidden", hidden(ctx) - face)
+    // Chat suggestions check these on each key. Split only after a change.
+    private var lastSaved = ""
+    private var picks = emptyList<String>()
+    fun saved(ctx: Context): List<String> {
+        val raw = prefs(ctx).getString("saved", "").orEmpty()
+        if (lastSaved != raw) {
+            picks = raw.split('\n').filter { it.isNotEmpty() }
+            lastSaved = raw
+        }
+        return picks
     }
+
+    fun replaceSaved(ctx: Context, picks: List<String>) {
+        prefs(ctx).edit()
+            .putString("saved", picks.joinToString("\n"))
+            .putString("hidden", (hidden(ctx) - picks.toSet()).joinToString("\n"))
+            .apply()
+    }
+
+    /** Keep the owner's explicit clipboard additions across web updates. */
+    fun textFaces(ctx: Context) = (saved(ctx) + kaomoji.flatMap { added(ctx, it.first()) }).distinct()
 
     /** Faces taken out of the panel (held, Remove). */
     fun hidden(ctx: Context): List<String> = list(ctx, "hidden")
@@ -464,7 +478,7 @@ internal object Faces {
 private val FaceSize = TextAutoSize.StepBased(9.sp, 15.sp, 1.sp)
 private val FlowerSize = TextAutoSize.StepBased(10.sp, 17.sp, 1.sp)
 private enum class FaceTab(val label: String, val title: String) {
-    SMILES("😀", "Faces"), HANDS("👍", "Hands"), TEXT("(˶ᵔ ᵕ ᵔ˶)", "Text faces"), ADD("", "Add text faces"),
+    SMILES("😀", "Faces"), HANDS("👍", "Hands"), TEXT("(˶ᵔ ᵕ ᵔ˶)", "Text faces"),
 }
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -473,16 +487,15 @@ private fun FacePanel(ui: UiState, typist: Typist) {
     val ctx = LocalContext.current
     Faces.load(ctx)
     var change by remember { mutableStateOf(0) }
-    var tab by remember { mutableStateOf(FaceTab.SMILES) }
-    val adding = tab == FaceTab.ADD
-    val text = adding || tab == FaceTab.TEXT
-    val saved = remember(change) { Faces.saved(ctx) }
+    var chosen by remember { mutableStateOf(FaceTab.SMILES) }
+    val picks = remember(change) { Faces.textFaces(ctx) }
+    val tab = if (chosen == FaceTab.TEXT && picks.isEmpty()) FaceTab.SMILES else chosen
+    val text = tab == FaceTab.TEXT
     val items = remember(change, tab) {
         when (tab) {
             FaceTab.SMILES -> Faces.of(ctx, Faces.emoji[0])
             FaceTab.HANDS -> Faces.of(ctx, Faces.emoji[1])
-            FaceTab.ADD -> uk.ccez.keys.learn.Kaomoji.designs
-            FaceTab.TEXT -> (saved + Faces.kaomoji.flatMap { Faces.of(ctx, it) }).distinct()
+            FaceTab.TEXT -> picks
         }
     }
     val copied = remember(change, tab, ui.inboxVersion) {
@@ -507,16 +520,15 @@ private fun FacePanel(ui: UiState, typist: Typist) {
         } else {
             Row(Modifier.fillMaxWidth().height(34.dp), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)) {
                 for (target in FaceTab.entries) {
-                    val done = adding && target == FaceTab.ADD
+                    if (target == FaceTab.TEXT && picks.isEmpty()) continue
                     Box(
                         Modifier.width(if (target == FaceTab.TEXT) 108.dp else 56.dp).fillMaxHeight()
                             .clip(RoundedCornerShape(12.dp)).background(if (target == tab) Colors.key else Color.Transparent)
-                            .semantics { contentDescription = if (done) "Done" else target.title; selected = tab == target }
-                            .combinedClickableCompat { typist.tick(); tab = if (done) FaceTab.TEXT else target },
+                            .semantics { contentDescription = target.title; selected = tab == target }
+                            .combinedClickableCompat { chosen = target },
                         contentAlignment = Alignment.Center,
                     ) {
                         when (target) {
-                            FaceTab.ADD -> Icon(if (done) Icons.check else Icons.spark, null, tint = Colors.accent, modifier = Modifier.size(23.dp))
                             FaceTab.TEXT -> BasicText(target.label, style = TextStyle(color = Colors.fg), autoSize = FaceSize, maxLines = 1)
                             else -> Text(target.label, fontSize = 19.sp, maxLines = 1)
                         }
@@ -548,28 +560,17 @@ private fun FacePanel(ui: UiState, typist: Typist) {
                     }
                     items(items.size, span = { i -> GridItemSpan(if (text && items[i].length > 22) maxLineSpan else 1) }) { i ->
                         val f = items[i]
-                        val picked = adding && f in saved
                         val bg = when {
                             f == holding -> Colors.popupSel
-                            picked -> Colors.faceOn
                             text -> Colors.key
                             else -> Color.Transparent
                         }
                         Box(
                             Modifier.height(rowHeight).padding(if (text) 3.dp else 0.dp)
                                 .clip(RoundedCornerShape(8.dp)).background(bg)
-                                .then(if (picked) Modifier.border(1.dp, Colors.accent, RoundedCornerShape(8.dp)) else Modifier)
-                                .semantics { if (adding) selected = picked }
                                 .combinedClickable(
-                                    onClick = {
-                                        holding = null
-                                        if (adding) {
-                                            typist.tick()
-                                            Faces.toggle(ctx, f)
-                                            change++
-                                        } else typist.insertFace(f)
-                                    },
-                                    onLongClick = if (adding) null else ({ typist.holdBuzz(); holding = f }),
+                                    onClick = { holding = null; typist.insertFace(f) },
+                                    onLongClick = { typist.holdBuzz(); holding = f },
                                 ).padding(horizontal = 2.dp),
                             contentAlignment = Alignment.Center,
                         ) {
@@ -578,7 +579,7 @@ private fun FacePanel(ui: UiState, typist: Typist) {
                                 // Display spacing only. Use the original face for saving and typing.
                                 BasicText(
                                     if (flower) f.replace("◕‿◕", "◕\u2009‿\u2009◕") else f,
-                                    style = TextStyle(color = if (picked) Colors.accent else Colors.fg, letterSpacing = if (flower) 1.sp else 0.sp),
+                                    style = TextStyle(color = Colors.fg, letterSpacing = if (flower) 1.sp else 0.sp),
                                     autoSize = if (flower) FlowerSize else FaceSize, maxLines = 1,
                                 )
                             }

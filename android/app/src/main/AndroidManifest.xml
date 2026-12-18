@@ -56,6 +56,19 @@
         </activity>
 
         <activity
+            android:name=".SaveFacesActivity"
+            android:exported="true"
+            android:excludeFromRecents="true"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="ccezkeys" android:host="faces" android:pathPrefix="/v1/" />
+            </intent-filter>
+        </activity>
+
+        <activity
             android:name=".LearnWordActivity"
             android:exported="true"
             android:excludeFromRecents="true"

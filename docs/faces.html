@@ -1,0 +1,144 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#141315">
+<meta name="referrer" content="no-referrer">
+<title>Text faces · Keys</title>
+<style>
+  :root { color-scheme: dark; background: #141315; color: #f8f4f3; font: 16px system-ui, sans-serif; --peach: #ff9f91; }
+  * { box-sizing: border-box; }
+  body { margin: auto; max-width: 680px; padding: 0 12px calc(98px + env(safe-area-inset-bottom)); }
+  header, footer div, nav { display: flex; align-items: center; justify-content: space-between; }
+  header { padding: 22px 4px 14px; }
+  h1 { margin: 0; font-size: 26px; letter-spacing: -.7px; }
+  header span { font-size: 18px; color: var(--peach); }
+  button, a { color: inherit; font: inherit; cursor: pointer; touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
+  button { border: 0; padding: 0; background: transparent; }
+  nav { position: sticky; top: 0; z-index: 1; background: #141315; padding: 4px 0 12px; gap: 4px; }
+  nav button { flex: 1; height: 42px; color: #bdb6ba; border-radius: 12px; font-size: 14px; font-weight: 550; }
+  nav button[aria-pressed=true] { background: #393336; color: #fff4ef; }
+  main { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+  @media (min-width: 560px) { main { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+  main button { background: #29282b; border: 1.5px solid transparent; border-radius: 14px; min-height: 61px;
+    font: clamp(14px, 4.35vw, 18px) Arial, "Hiragino Sans", sans-serif; white-space: pre; }
+  main button.wide, main p { grid-column: 1 / -1; }
+  main p { color: #bdb6ba; text-align: center; }
+  main button[aria-pressed=true] { color: var(--peach); border-color: var(--peach); background: #402b2a; }
+  main button:active { background: #514345; }
+  main .flower { letter-spacing: .055em; }
+  footer { position: fixed; inset: auto 0 0; padding: 12px 16px calc(12px + env(safe-area-inset-bottom));
+    background: #1e1c1f; border-top: 1px solid #393336; }
+  footer div { max-width: 648px; margin: auto; }
+  output { color: #d6cdd2; font-size: 15px; }
+  a { background: var(--peach); color: #301811; padding: 14px 24px; border-radius: 14px; text-decoration: none; font-weight: 650; }
+  a:not([href]) { background: #373438; color: #ada5aa; cursor: default; }
+  :focus-visible { outline: 2px solid white; outline-offset: 2px; }
+</style>
+<header><h1>Text faces</h1><span aria-hidden="true">(˶ᵔ ᵕ ᵔ˶)</span></header>
+<nav aria-label="Show faces">
+  <button aria-pressed="true">New</button>
+  <button aria-pressed="false">Stars</button>
+  <button aria-pressed="false">Classics</button>
+  <button aria-pressed="false">Picks</button>
+</nav>
+<main></main>
+<footer><div><output></output><a>Use in Keys</a></div></footer>
+<script>
+const expressions = [
+  '˶˃ ᵕ ˂˶','˶ᵔ ᵕ ᵔ˶','｡•̀ᴗ-','˶◎ ᵕ ◎˶','๑˃ᴗ˂๑',
+  '˶◍ ᵕ ◍˶','˶@ ᵕ @˶','˶ᵕ ᴗ ᵕ˶','˶◉ ᵕ ◉˶','˶꩜ ᵕ ꩜˶',
+  '˶ᵒ ᵕ ᵒ˶','˶• ᴗ •˶','˶> ᵕ <˶','˶˘ ³˘˶','˶✧ ᵕ ✧˶',
+  '◕‿◕✿','@_@',',,> ᴗ <,,','๑❛ᴗ❛๑','๑•ᴗ•๑'
+];
+const poses = [
+  f => `٩(${f})۶`, f => `(っ${f})っ☆`, f => `(ﾉ${f})ﾉ✧`, f => `ヾ(${f})ノ⋆`,
+  f => `(づ${f})づ☆`, f => `(${f})و ̑̑`, f => `٩(${f})و`, f => `ପ(${f})ଓ✧`, f => `(${f})`
+];
+const stars = ['˶˃ ᵕ ˂˶', '˶ᵔ ᵕ ᵔ˶', '˶ᵔ ᵕ -˶', '˶◎ ᵕ ◎˶', '˶꩜ ᵕ ꩜˶', '˶✧ ᵕ ✧˶', '˶ᵕ ᴗ ᵕ˶', '˶˘ ³˘˶']
+  .map(f => `(ﾉ${f})ﾉ*:･ﾟ✧`);
+const designs = [...new Set([
+  '٩(◕‿◕✿)۶', '(っ˶˃ ᵕ ˂˶)っ☆', ...stars,
+  '(ﾉ,,> ᴗ <,,)ﾉ✧','ヾ(๑❛ᴗ❛๑)ノ⋆','(づ@_@)づ☆','(˶ᵔ ᵕ ᵔ˶)و ̑̑',
+  '(◕‿◕✿)','(@_@)','(,,> ᴗ <,,)','٩(๑❛ᴗ❛๑)۶','⊹ ₊  ⁺‧₊˚ ♡ ପ(๑•ᴗ•๑)ଓ ♡˚₊‧⁺ ₊ ⊹',
+  ...poses.flatMap((_, j) => expressions.map((f, i) => poses[(i+j)%poses.length](f)))
+])];
+const grid = document.querySelector('main');
+const tabs = document.querySelectorAll('nav button');
+const link = document.querySelector('footer a');
+const count = document.querySelector('output');
+const storageKey = 'keys.text-faces.v1';
+let classics = [], active = 0, changed = false;
+let picks = new Set();
+function loadPicks() {
+  try {
+    const stored = JSON.parse(localStorage.getItem(storageKey));
+    changed = Array.isArray(stored);
+    // Keep previous classics if the separate file is temporarily unavailable.
+    picks = new Set(changed ? stored.filter(f => typeof f === 'string' && f.length <= 40 && !/[\r\n]/.test(f)) : []);
+  } catch { /* Storage may be disabled. Picks still work while the page is open. */ }
+  render();
+  update();
+}
+window.addEventListener('storage', e => { if (e.key === storageKey || e.key === null) loadPicks(); });
+function update() {
+  count.textContent = `${picks.size} selected`;
+  link.textContent = !picks.size && changed ? 'Clear in Keys' : 'Use in Keys';
+  if (!picks.size && !changed) return link.removeAttribute('href');
+  // The browser hands only the selected faces to Android, in tap order.
+  const text = encodeURIComponent([...picks].join('\n')) || 'clear';
+  link.href = `intent://faces/v1/${text}#Intent;scheme=ccezkeys;package=uk.ccez.keys;end`;
+}
+function render() {
+  const items = [designs, designs.filter(f => /[☆✧⋆⊹]/.test(f)), classics, [...picks]][active];
+  grid.replaceChildren();
+  if (!items.length) {
+    const empty = document.createElement('p');
+    empty.textContent = active === 3 ? 'No picks yet' : 'Classics unavailable';
+    grid.append(empty);
+  }
+  for (const face of items) {
+    const tile = document.createElement('button');
+    tile.textContent = face.replace('◕‿◕', '◕ ‿ ◕');
+    tile.setAttribute('aria-label', face);
+    tile.setAttribute('aria-pressed', picks.has(face));
+    if (face.includes('◕‿◕')) tile.classList.add('flower');
+    if (face.length > 22) tile.classList.add('wide');
+    tile.onclick = () => {
+      if (picks.has(face)) picks.delete(face); else picks.add(face);
+      changed = true;
+      try { localStorage.setItem(storageKey, JSON.stringify([...picks])); } catch {}
+      if (active === 3) render();
+      else tile.setAttribute('aria-pressed', picks.has(face));
+      update();
+    };
+    grid.append(tile);
+  }
+  fit();
+}
+function fit() {
+  for (const tile of grid.querySelectorAll('button')) tile.style.fontSize = '';
+  const sizes = [...grid.querySelectorAll('button')].filter(tile => tile.scrollWidth > tile.clientWidth)
+    .map(tile => [tile, parseFloat(getComputedStyle(tile).fontSize) * (tile.clientWidth - 8) / tile.scrollWidth]);
+  for (const [tile, size] of sizes) tile.style.fontSize = `${size}px`;
+}
+window.addEventListener('resize', fit);
+tabs.forEach((button, index) => button.onclick = () => {
+  active = index;
+  tabs.forEach(b => b.setAttribute('aria-pressed', b === button));
+  render();
+  window.scrollTo(0, 0);
+});
+async function loadClassics() {
+  tabs[2].disabled = true;
+  try {
+    const response = await fetch('../data/faces.json');
+    const data = await response.json();
+    classics = [...new Set(data.kaomoji.flatMap(group => group.slice(1)))];
+    tabs[2].disabled = false;
+  } catch { tabs[2].hidden = true; }
+}
+loadPicks();
+loadClassics();
+</script>
+</html>

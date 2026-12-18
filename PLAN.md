@@ -9,10 +9,13 @@
 - The two emoji tabs are faces and hands. Put celebrations with faces.
   No Recent tab or automatic rearrangement. Display complete rows and skip
   emoji that the phone would render as separate pieces.
-- The text-face tab combines the old groups. The sparkle opens a gallery of
-  expressions with different hands, stars and wings. Each tap toggles one
-  saved face. The checkmark returns to the collection. Keep the original
-  characters, including spaces and punctuation, when inserting.
+- Choose text faces on the web only (`docs/faces.html`). No gallery,
+  sparkle or checkmark in the keyboard. Only picked faces and the owner's
+  own additions appear in its text tab. Hide the tab when empty.
+- Pair `ﾉ*:･ﾟ✧` with eight of the soft-cheek expressions. Keep the flower
+  face, simpler stars, wings and classics available. Preserve spaces and
+  punctuation. The browser remembers the picks and sends the selection to
+  Android for confirmation. Only a tap on Save or Clear changes the list.
 - During ordinary composition, read the two sides of the cursor in one
   call when supported. A selection report that already confirms the end
   of the composing word needs no extra call. `typing-taps` counts
