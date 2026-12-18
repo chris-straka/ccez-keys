@@ -1,3 +1,15 @@
+# Android keyboard, 2026-12-17
+
+- Paste reads the system clipboard on tap. History and its settings gear
+  are on the right. Keep copied text and screenshots inside history.
+  Sentence starts have their own next-word counts in each language.
+- The definition scrolls inside the card. Its actions keep their positions
+  when an answer arrives, including when it adds a dictionary button.
+  Punctuation uses the same grey as known words.
+- Browser fields marked for no learning can show a read-only translation
+  on the phone. Skip translation caches, voice warmup, AI, Mac translation,
+  review and learning. Passwords and secret-looking text still get no line.
+
 # Android corrections, 2026-12-17
 
 - Tap a word for close spellings in the active dictionary. Edits near the
@@ -309,15 +321,14 @@ screen being reviewed, e.g. `docs/layout.html#inspect-arabic`.
 - Agents: `keys` CLI on the Mac, like `clip`, with `--json`: settings,
   languages, buttons, words, logs, status. Reaches the phone over adb
   (USB or tailnet) through a provider only the shell user can call.
-- Privacy: no strip, AI, learning or clipboard in password fields or
-  apps that ask for no personalised learning. Typed text never in logs.
-  Since 2026-11-12 (a review found the phone short of this): the strip is
-  off in no-learning fields too, not only passwords; nothing typed in an
+- Privacy: no strip, AI, learning or clipboard controls in password fields.
+  Typed text never in logs. No-learning fields keep AI and learning off.
+  Only searches and web text or address fields can show the local preview
+  in this mode (2026-12-17). Nothing typed in an
   address, number, phone, date or no-suggestions line goes to the AI
   (the core's `ai_allowed`); text that looks like a key or a password
   gets no strip, no translation and no AI, as on the Mac (`looks_secret`);
-  Ask opens only from a field the AI may hear. The clipboard chip still
-  shows in no-learning fields (it reads, it doesn't record).
+  Ask opens only from a field the AI may hear.
 
 ## Stage 1 status (2026-11-08)
 
@@ -414,8 +425,7 @@ Donate: only in a Play Store build (CCEZ_KEYS_STORE=1, CCEZ_KEYS_DONATE_URL).
 - Kaomoji first in chat apps: Messages, TextNow, Discord, Telegram,
   WeChat, WhatsApp, Messenger, Instagram, Facebook, Threads (a list
   editable with `keys`).
-- Clipboard: the newest copy waits as a chip until pasted or replaced,
-  no timer (SwiftKey's chip vanished when it was needed).
+- Clipboard: Paste and history stay accessible at the ends of the bar.
 - Repo public.
 
 - Corrections work like ccez-llm's correction mode (`src/lib/correction.ts`):

@@ -10,11 +10,22 @@ learning (furigana, pinyin, sound), skips words you already know, and
 lets you mark words Learning or Known in the same list ccez-tube,
 ccez-lang and ccez-llm use (ccez-words).
 
+Tap the left end of the suggestion row to paste the current Android
+clipboard. Tap the right end for history, then the gear for settings.
+Swipe the suggestions for camera and dictation. The middle suggests
+sentence starters on a new line and after a sentence. Over time, words
+you often start with move up the list.
+
+Private browser searches use the phone's translator. The preview is
+read-only there, with no saved translations, learning, AI or Mac requests.
+Passwords and secret-looking text get no preview. Punctuation is grey.
+
 Ask keeps the word and its reading above the conversation. Questions
 appear in blue. The start of each answer stays in view as it arrives.
 Scroll up for earlier turns, or use the book to continue in ccez-llm.
 
-Tap a preview or review word to open its dictionary card. Hold a preview
+Tap a preview or review word to open its dictionary card. The controls
+stay put while the meaning updates. Scroll longer definitions. Hold a preview
 word for speech and a Japanese or Chinese reading above your thumb. Keys
 speaks the word automatically when the phone is quiet. During playback
 or a call, tap the peach speaker to hear it. A short flick or a longer
@@ -41,7 +52,9 @@ highlight. Slide between letters to select them. Swipe past either end
 of the word or across the tiles to return to the translation.
 
 The [Arabic word card](docs/layout.html#word-arabic) shows the plain
-word. Inspect keeps it joined and shows tashkeel when available from
+word. English meanings and [translations of Arabic](docs/layout.html#arabic-preview)
+line up on the right and read left to right.
+Inspect keeps the word joined and shows tashkeel when available from
 the original text or the sentence lookup. Tap a letter to hear its sound
 when the phone is quiet. Slide across the word silently to see how each
 letter joins. Hamza stays visible on both screens.
@@ -75,7 +88,8 @@ See the [keyboard layout](docs/layout.html#preview) and [project notes](PLAN.md)
 - `cli/`: `keys` (the keyboard from the Mac, over adb), `keys-words`,
   `keys-next` and `keys-joined`.
 
-    scripts/build.sh                  # release APK, installed on the phone
+    NO_INSTALL=1 scripts/build.sh     # signed APK for emulator checks
+    scripts/release.sh                # publish; install the APK downloaded from GitHub
     cargo run -p ccez-keys-cli --bin keys -- status | get [key] | set <key> <value> | schema | log
     keys sync                   # vocabulary and reviews, route and incoming counts
     keys clip put <text|-> | now | ls | get <id> | rm <id> | clear   # the phone's clipboard

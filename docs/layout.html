@@ -56,14 +56,19 @@ figure, section { scroll-margin-top: 80px; }
 .spk { flex: none; width: 30px; height: 30px; border-radius: 50%; display: grid; place-items: center; color: var(--k-mut); }
 /* suggestions */
 .sugg { display: grid; grid-template-columns: 1fr 1.25fr 1fr; align-items: stretch; height: 46px; border-bottom: 1px solid #1c1c1c; }
+.sugg:not(.tall) { grid-template-columns: 44px 1fr 1.25fr 1fr 44px; }
+.sugg > span { display: grid; place-items: center; color: var(--k-mut); }
+.sugg > span:first-child, .tools > span:first-child { color: var(--k-acc); }
 .sugg > div { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px; font-size: 15px; min-width: 0; padding: 0 4px; position: relative; }
 .sugg > div + div::before { content: ""; position: absolute; left: 0; top: 12px; bottom: 12px; width: 1px; background: #2a2a2a; }
 .sugg .mid { font-weight: 600; }
 .sugg small { font-size: 10px; color: var(--k-mut); font-weight: 400; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
 .sugg .kao { font-size: 13px; white-space: nowrap; }
 /* toolbar */
-.tools { display: flex; justify-content: space-around; align-items: center; height: 46px; border-bottom: 1px solid #1c1c1c; color: var(--k-mut); }
-.tools span { width: 32px; height: 32px; display: grid; place-items: center; border-radius: 8px; }
+.tools { display: flex; align-items: center; height: 46px; border-bottom: 1px solid #1c1c1c; color: var(--k-mut); }
+.tools span { width: 44px; height: 44px; display: grid; place-items: center; border-radius: 8px; }
+.history { min-height: 200px; padding: 8px; }
+.history span { padding: 10px 12px; font-size: 13.5px; }
 .tools .hot { background: #2a2a2a; color: var(--k-fg); }
 svg.i { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
 /* keys */
@@ -87,7 +92,8 @@ svg.i { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-widt
 #word-arabic .word { margin: 0 0 0 auto; padding-right: 8px; font-weight: 500; }
 .card small, .card .pronunciation { color: #c1bcc4; font-size: 13px; font-weight: 400; }
 .card .pronunciation { color: #ffad93; font-size: 15px; }
-.card .mean { font-size: 17px; line-height: 1.35; }
+.card .mean { font-size: 17px; line-height: 1.35; height: 84px; overflow-y: auto; }
+#word-arabic .mean { text-align: right; direction: ltr; }
 .card .acts { border-top: 1px solid #39373e; padding-top: 10px; }
 .card .action, .card .acts span, .card .units span, .card .pieces span { display: flex; gap: 5px; align-items: center; justify-content: center; height: 44px; min-width: 44px; border-radius: 12px; background: #302e34; font-size: 14px; }
 .card .action.play, .card .units span.on { background: #ffad93; color: #3d201a; }
@@ -182,13 +188,6 @@ svg.i { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-widt
 .sugg.tall { height: 58px; }
 .comp { text-decoration: underline; text-decoration-color: var(--k-mut); text-underline-offset: 3px; }
 .strip .back { flex: 1; min-width: 0; font-size: 14px; line-height: 1.35; color: var(--k-fg); padding: 4px 0; }
-/* clipboard chip in the button row */
-.tools.clipr { justify-content: flex-start; gap: 6px; padding: 0 8px; height: 54px; }
-.chip { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; background: #26262a; border-radius: 14px; padding: 4px 4px 4px 10px; height: 34px; box-sizing: border-box; color: var(--k-fg); font-size: 13px; }
-.chip .tx { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.chip .ex { flex: none; width: 26px; height: 26px; border-radius: 50%; background: var(--k-aibg); color: var(--k-ai); display: grid; place-items: center; }
-.chip .ex svg.i { width: 15px; height: 15px; }
-.tools.clipr > span { flex: none; }
 /* Ask panel */
 .chat { background: #151519; padding: 2px 12px 8px; display: grid; gap: 10px; }
 .chat .hd { display: flex; align-items: center; gap: 8px; height: 38px; border-bottom: 1px solid #2e2e35; color: var(--k-mut); }
@@ -257,6 +256,7 @@ svg.i { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-widt
     <symbol id="dup" viewBox="0 0 24 24"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15H4V4H15V5"/></symbol>
     <symbol id="spk" viewBox="0 0 24 24"><path d="M4 9h4l5-4v14l-5-4H4z"/><path d="M16.5 8.5a5 5 0 0 1 0 7M19 6a8.5 8.5 0 0 1 0 12"/></symbol>
     <symbol id="clip" viewBox="0 0 24 24"><rect x="5" y="4" width="14" height="17" rx="2"/><path d="M9 4V3h6v1M9 10h6M9 14h6"/></symbol>
+    <symbol id="paste" viewBox="0 0 24 24"><path d="M8 5H5a1 1 0 0 0-1 1v14a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1V6a1 1 0 0 0-1-1h-3M8 3h8v4H8zM12 10v7m-3-3 3 3 3-3"/></symbol>
     <symbol id="smile" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M8.5 14.5a4.5 4.5 0 0 0 7 0M9 9.5h.01M15 9.5h.01"/></symbol>
     <symbol id="mic" viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></symbol>
     <symbol id="spark" viewBox="0 0 24 24"><path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z"/><path d="M19 16l.7 1.8 1.8.7-1.8.7L19 21l-.7-1.8-1.8-.7 1.8-.7z"/></symbol>
@@ -282,10 +282,27 @@ svg.i { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-widt
           <span class="action play"><svg class="i"><use href="#spk"/></svg></span>
           <a class="word" lang="ar" dir="rtl" href="#inspect-arabic">سؤال</a>
         </div>
-        <div class="mean">question<br><small>noun</small></div>
+        <div class="mean" lang="en">question<br><small>noun</small></div>
         <div class="acts"><span>Learning</span><span>Known</span><span><svg class="i"><use href="#book"/></svg></span><span class="ai"><svg class="i"><use href="#spark"/></svg></span></div>
       </div></div>
       <figcaption hidden><b>Word card · Arabic</b></figcaption>
+    </figure>
+    <figure id="arabic-preview">
+      <div class="ph">
+        <div class="app">
+          <div class="field"><span class="t" lang="ar" dir="rtl">عندي سؤال<span class="caret"></span></span><span class="send"></span></div>
+        </div>
+        <div class="kb">
+          <div class="strip multi">
+            <span class="flag">🇬🇧</span>
+            <span class="segment" lang="en" dir="ltr" style="margin-left:auto">I have a question<span class="w kn">.</span></span>
+            <span class="spk"></span>
+          </div>
+          <div class="sugg"><div>أسئلة</div><div class="mid">سؤال</div><div>سؤالي</div></div>
+          <div class="keys" data-space="العربية"></div>
+        </div>
+      </div>
+      <figcaption><b>Arabic preview</b>English reads left to right and lines up on the right, as on the word card.</figcaption>
     </figure>
     <figure id="word-cards">
       <div class="study"><div class="card">
@@ -293,7 +310,7 @@ svg.i { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-widt
         <div class="mean">tomorrow<br><small>noun</small></div>
         <div class="acts"><span>Learning</span><span>Known</span><span><svg class="i"><use href="#book"/></svg></span><span class="ai"><svg class="i"><use href="#spark"/></svg></span></div>
       </div></div>
-      <figcaption><b>Word card · Chinese</b>Tap Inspect to explore. If audio is playing, tap the speaker to hear the word.</figcaption>
+      <figcaption><b>Word card · Chinese</b>The buttons stay put when the meaning changes. Scroll longer definitions. Tap Inspect to explore.</figcaption>
     </figure>
     <figure id="inspect-chinese">
       <div class="study"><div class="card">
@@ -421,9 +438,9 @@ svg.i { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-widt
               <span class="w kn"><i>あした</i><span>明日</span></span>
               <span class="w kn"><i></i><span>の</span></span>
               <span class="w ln"><i>よる</i><span>夜</span></span>
-              <span class="w"><i></i><span>、</span></span>
+              <span class="w kn"><i></i><span>、</span></span>
               <span class="g"><span class="w"><i>あ</i><span>空</span></span><span class="w"><i></i><span>いてる</span></span></span>
-              <span class="w"><i></i><span>？</span></span>
+              <span class="w kn"><i></i><span>？</span></span>
               <span class="g ln"><span class="w"><i></i><span>ご</span></span><span class="w"><i>はん</i><span>飯</span></span></span>
               <span class="w kn"><i></i><span>どう</span></span>
             </div>
@@ -533,29 +550,42 @@ svg.i { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-widt
       <figcaption><b>Kaomoji</b>The face key swaps the keys for kaomoji in the same space, so your message keeps its room. ABC, in the same spot, swaps back. Tap pastes. In chat apps (TextNow, Messages, Discord, Telegram, WeChat, WhatsApp, Messenger, Instagram) it opens kaomoji first, elsewhere emoji, and kaomoji turn up in suggestions when a message fits one.</figcaption>
     </figure>
 
-    <!-- F: just copied -->
+    <!-- F: starting another sentence -->
     <figure id="clipboard">
-      <div class="ph empty">
+      <div class="ph">
         <div class="app">
           <div class="appbar"><span class="av" style="background:#7a4a5a">L</span>Léa · Messages</div>
           <div class="bub">Rendez-vous à 19h devant le ciné, j'ai déjà pris les places 🎟️</div>
-          <div class="field"><span class="t">Text message<span class="caret"></span></span><span class="send"></span></div>
+          <div class="field"><span class="t">Merci, à ce soir ! <span class="caret"></span></span><span class="send"></span></div>
         </div>
         <div class="kb">
           <div class="strip">
-            <div class="flags"><span class="on">🇬🇧</span></div>
-            <div class="back">Meet at 7pm outside the cinema, I already got the tickets</div>
+            <div class="flags"><span class="on">🇪🇸</span></div>
+            <div class="back">Gracias<span class="w kn">,</span> hasta esta noche<span class="w kn">.</span></div>
           </div>
-          <div class="tools clipr">
-            <div class="chip"><svg class="i" style="width:16px;height:16px;color:var(--k-mut);flex:none"><use href="#clip"/></svg><span class="tx">Rendez-vous à 19h devant le ciné, j'ai déjà…</span><span class="ex"><svg class="i"><use href="#spark"/></svg></span></div>
-            <span><svg class="i"><use href="#smile"/></svg></span>
-            <span><svg class="i"><use href="#mic"/></svg></span>
-            <span><svg class="i"><use href="#gear"/></svg></span>
-          </div>
+          <div class="sugg"><div>Tu</div><div class="mid">Je</div><div>On</div></div>
           <div class="keys" data-space="Français"></div>
         </div>
       </div>
-      <figcaption><b>Just copied</b>What you copy waits as a chip in the button row of every field until you paste it or copy something else. No timer. Copied text in a language you're learning also shows in English above it, and ✦ explains it.</figcaption>
+      <figcaption><b>Next sentence</b>Paste the current copy on the left. Open history on the right. Predictions stay in the middle, even on a new line. Grey punctuation has no word card.</figcaption>
+    </figure>
+    <figure id="history">
+      <div class="ph">
+        <div class="app">
+          <div class="appbar"><span class="av">L</span>Léa · Messages</div>
+          <div class="field"><span class="t">Merci, à ce soir ! <span class="caret"></span></span><span class="send"></span></div>
+        </div>
+        <div class="kb">
+          <div class="tools">
+            <span><svg class="i"><use href="#paste"/></svg></span>
+            <div style="flex:1"></div>
+            <span class="hot"><svg class="i"><use href="#clip"/></svg></span>
+            <span><svg class="i"><use href="#gear"/></svg></span>
+          </div>
+          <div class="history"><div class="chips"><span>le cinéma</span><span>la séance</span><span>à 19 h</span><span>Rendez-vous devant l’entrée</span></div></div>
+        </div>
+      </div>
+      <figcaption><b>Clipboard history</b>Tap the gear for settings. Tap the clipboard again to return to typing.</figcaption>
     </figure>
 
     <!-- G: ask -->
@@ -628,12 +658,9 @@ svg.i { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-widt
         </div>
         <div class="kb">
           <div class="tools">
+            <span><svg class="i"><use href="#paste"/></svg></span>
+            <div style="flex:1"></div>
             <span><svg class="i"><use href="#clip"/></svg></span>
-            <span><svg class="i"><use href="#smile"/></svg></span>
-            <span><svg class="i"><use href="#mic"/></svg></span>
-            <span><svg class="i"><use href="#cam"/></svg></span>
-            <span><svg class="i"><use href="#tr"/></svg></span>
-            <span><svg class="i"><use href="#spark"/></svg></span>
             <span class="hot"><svg class="i"><use href="#gear"/></svg></span>
           </div>
           <div class="set">
@@ -663,7 +690,7 @@ svg.i { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-widt
           </div>
         </div>
       </div>
-      <figcaption><b>Empty field: buttons</b>With nothing typed, the suggestion row becomes the button row. ⚙ opens settings in place of the keys; any button can be turned off there. Drag the languages you're learning into the order the strip uses. Preview picks which of them the strip shows (all at first). Use Mac voices appears only after pairing with Connect and applies across the phone apps.</figcaption>
+      <figcaption><b>Settings</b>Open the clipboard, then tap the gear. Drag languages into preview order. Use Mac voices appears after pairing with Connect and applies across the phone apps.</figcaption>
     </figure>
 
   <section id="mac-menu">
@@ -836,6 +863,10 @@ svg.i { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-widt
 </div>
 
 <script>
+for (const bar of document.querySelectorAll('.sugg:not(.tall)')) {
+  bar.insertAdjacentHTML('afterbegin', '<span aria-label="Paste"><svg class="i"><use href="#paste"/></svg></span>');
+  bar.insertAdjacentHTML('beforeend', '<span aria-label="Clipboard"><svg class="i"><use href="#clip"/></svg></span>');
+}
 const picker = document.querySelector('select');
 const previews = [...document.querySelectorAll('.wrap > figure, .wrap > section')];
 for (const preview of previews) {
@@ -1085,6 +1116,12 @@ function bottom(space, auto, abc) {
 }
 document.querySelectorAll('.kbottom2').forEach(k => { k.innerHTML = bottom(k.dataset.space, false, true); });
 document.querySelectorAll('.keys').forEach(k => {
+  if (k.dataset.space === 'العربية') {
+    k.innerHTML = ['ضصثقفغعهخحج', 'شسيبلاتنمكط', 'ئءؤرىةوزظد'].map((row, i) =>
+      '<div class="row">' + [...row].map(c => `<span class="key">${c}</span>`).join('') +
+      (i === 2 ? '<span class="key mod">⌫</span>' : '') + '</div>').join('') + bottom(k.dataset.space, false, false);
+    return;
+  }
   const rows = ['qwertyuiop', 'asdfghjkl', 'zxcvbnm'];
   const nums = '1234567890';
   let h = '';

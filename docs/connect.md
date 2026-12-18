@@ -17,7 +17,9 @@ A paired Mac can receive the eligible sentence being typed. Both LAN and
 remote requests encrypt the body for that Mac. The Mac translator caches
 answers in memory. No typed text in logs.
 
-The clipboard bar shows items deliberately sent from the Mac. On opening
+Clipboard history shows items deliberately sent from the Mac. Open it
+at the right end of the suggestion row. Paste on the left always uses
+the current Android clipboard. On opening
 an eligible field the keyboard checks for items, then waits for arrivals
 while visible. The phone's clipboard stays untouched until a tap. Pictures
 use the existing screenshot preview and insertion behaviour.
