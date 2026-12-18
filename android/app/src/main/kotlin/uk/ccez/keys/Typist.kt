@@ -1438,6 +1438,7 @@ class Typist(private val service: KeysService, private val ui: UiState) : Keyboa
 
     /** The sentence before the cursor swapped for `text` (held strip flag). */
     fun replaceSentence(text: String, of: String? = null) {
+        if (noLearn) return
         val ic = ic ?: return
         acted()
         val s = sentence()

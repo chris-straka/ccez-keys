@@ -97,8 +97,10 @@ svg.i { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-widt
 .card .acts { border-top: 1px solid #39373e; padding-top: 10px; }
 .card .action, .card .acts span, .card .units span, .card .pieces span { display: flex; gap: 5px; align-items: center; justify-content: center; height: 44px; min-width: 44px; border-radius: 12px; background: #302e34; font-size: 14px; }
 .card .action.play, .card .units span.on { background: #ffad93; color: #3d201a; }
-.card .action.look { padding-inline: 10px; color: #ffad93; background: #452e29; }
-.card .acts span:first-child, .card .acts span:nth-child(2), .card .pieces span { flex: 1; }
+.card .action.look { color: #ffad93; background: #452e29; }
+.card .acts button, .card .pieces span { flex: 1; }
+.card .acts button { height: 44px; border: 0; border-radius: 12px; background: #302e34; font-size: 22px; cursor: pointer; }
+.card .acts button[aria-pressed="true"] { background: #ffad93; }
 .card .acts .ai { color: #cfc4fb; }
 .card .units span { font-size: 21px; }
 .card .units { flex: 1; }
@@ -277,13 +279,13 @@ svg.i { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-widt
     <figure id="word-arabic">
       <div class="study"><div class="card">
         <div class="top">
-          <a class="action look" href="#inspect-arabic"><svg class="i"><use href="#look"/></svg>Inspect</a>
+          <a class="action look" href="#inspect-arabic" aria-label="Inspect" title="Inspect"><svg class="i"><use href="#look"/></svg></a>
           <span class="action"><svg class="i"><use href="#dup"/></svg></span>
           <span class="action play"><svg class="i"><use href="#spk"/></svg></span>
           <a class="word" lang="ar" dir="rtl" href="#inspect-arabic">سؤال</a>
         </div>
         <div class="mean" lang="en">question<br><small>noun</small></div>
-        <div class="acts"><span>Learning</span><span>Known</span><span><svg class="i"><use href="#book"/></svg></span><span class="ai"><svg class="i"><use href="#spark"/></svg></span></div>
+        <div class="acts"><button aria-pressed="false" aria-label="Learning" title="Learning">🌱</button><button aria-pressed="false" aria-label="Known" title="Known">🧠</button><span><svg class="i"><use href="#book"/></svg></span><span class="ai"><svg class="i"><use href="#spark"/></svg></span></div>
       </div></div>
       <figcaption hidden><b>Word card · Arabic</b></figcaption>
     </figure>
@@ -306,15 +308,15 @@ svg.i { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-widt
     </figure>
     <figure id="word-cards">
       <div class="study"><div class="card">
-        <div class="top"><span class="word"><small class="pronunciation">míng tiān</small>明天</span><span class="action play"><svg class="i"><use href="#spk"/></svg></span><span class="action "><svg class="i"><use href="#dup"/></svg></span><span class="action look"><svg class="i"><use href="#look"/></svg>Inspect</span></div>
+        <div class="top"><a class="word" href="#inspect-chinese"><small class="pronunciation">míng tiān</small>明天</a><span class="action play"><svg class="i"><use href="#spk"/></svg></span><span class="action"><svg class="i"><use href="#dup"/></svg></span><a class="action look" href="#inspect-chinese" aria-label="Inspect" title="Inspect"><svg class="i"><use href="#look"/></svg></a></div>
         <div class="mean">tomorrow<br><small>noun</small></div>
-        <div class="acts"><span>Learning</span><span>Known</span><span><svg class="i"><use href="#book"/></svg></span><span class="ai"><svg class="i"><use href="#spark"/></svg></span></div>
+        <div class="acts"><button aria-pressed="true" aria-label="Learning" title="Learning">🌱</button><button aria-pressed="false" aria-label="Known" title="Known">🧠</button><span><svg class="i"><use href="#book"/></svg></span><span class="ai"><svg class="i"><use href="#spark"/></svg></span></div>
       </div></div>
-      <figcaption><b>Word card · Chinese</b>The buttons stay put when the meaning changes. Scroll longer definitions. Tap Inspect to explore.</figcaption>
+      <figcaption><b>Word card · Chinese</b>Tap the magnifying glass to inspect a word. 🌱 marks it Learning and 🧠 marks it Known.</figcaption>
     </figure>
     <figure id="inspect-chinese">
       <div class="study"><div class="card">
-        <div class="top"><span class="action "><svg class="i"><use href="#prev"/></svg></span><div class="units"><span class="on">明</span><span>天</span></div><span class="action play"><svg class="i"><use href="#spk"/></svg></span></div>
+        <div class="top"><a class="action" href="#word-cards" aria-label="Back"><svg class="i"><use href="#prev"/></svg></a><div class="units"><span class="on">明</span><span>天</span></div><span class="action play"><svg class="i"><use href="#spk"/></svg></span></div>
         <div class="detail"><b>明</b><div><span class="pronunciation">míng</span><br>bright, clear<br><small>日 radical · 8 strokes</small></div></div>
         <div class="pieces"><span>日 <small>rì<br>sun</small></span><span>月 <small>yuè<br>moon</small></span></div>
       </div></div>
@@ -334,10 +336,10 @@ svg.i { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-widt
           <a class="word" lang="hi" href="#inspect-hindi">किताब</a>
           <span class="action play"><svg class="i"><use href="#spk"/></svg></span>
           <span class="action"><svg class="i"><use href="#dup"/></svg></span>
-          <a class="action look" href="#inspect-hindi">Inspect<svg class="i"><use href="#look"/></svg></a>
+          <a class="action look" href="#inspect-hindi" aria-label="Inspect" title="Inspect"><svg class="i"><use href="#look"/></svg></a>
         </div>
         <div class="mean">book<br><small>noun</small></div>
-        <div class="acts"><span>Learning</span><span>Known</span><span><svg class="i"><use href="#book"/></svg></span><span class="ai"><svg class="i"><use href="#spark"/></svg></span></div>
+        <div class="acts"><button aria-pressed="false" aria-label="Learning" title="Learning">🌱</button><button aria-pressed="false" aria-label="Known" title="Known">🧠</button><span><svg class="i"><use href="#book"/></svg></span><span class="ai"><svg class="i"><use href="#spark"/></svg></span></div>
       </div></div>
       <figcaption hidden><b>Word card · Hindi</b></figcaption>
     </figure>
@@ -863,6 +865,13 @@ svg.i { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-widt
 </div>
 
 <script>
+for (const row of document.querySelectorAll('.card .acts')) {
+  const choices = row.querySelectorAll('button');
+  for (const button of choices) button.onclick = () => {
+    const select = button.getAttribute('aria-pressed') !== 'true';
+    for (const choice of choices) choice.setAttribute('aria-pressed', select && choice === button);
+  };
+}
 for (const bar of document.querySelectorAll('.sugg:not(.tall)')) {
   bar.insertAdjacentHTML('afterbegin', '<span aria-label="Paste"><svg class="i"><use href="#paste"/></svg></span>');
   bar.insertAdjacentHTML('beforeend', '<span aria-label="Clipboard"><svg class="i"><use href="#clip"/></svg></span>');

@@ -5,6 +5,8 @@
   Sentence starts have their own next-word counts in each language.
 - The definition scrolls inside the card. Its actions keep their positions
   when an answer arrives, including when it adds a dictionary button.
+  The magnifying glass opens Inspect. 🌱 and 🧠 mark Learning and Known,
+  as on the Mac. Arabic cards and English previews of Arabic align right.
   Punctuation uses the same grey as known words.
 - Browser fields marked for no learning can show a read-only translation
   on the phone. Skip translation caches, voice warmup, AI, Mac translation,

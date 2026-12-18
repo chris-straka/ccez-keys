@@ -24,6 +24,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -160,14 +162,7 @@ fun BoxScope.CardOverlay(c: CardView, ui: UiState, typist: Typist) = key(c.openi
                         CardAction(if (copied) Icons.check else Icons.copy, "Copy", tint = if (copied) Peach else Ink) {
                             if (typist.copyText(head)) copied = true
                         }
-                        if (inspect != null) Row(
-                            Modifier.height(44.dp).clip(Tile).background(Highlight).clickable(role = Role.Button, onClick = inspect)
-                                .padding(horizontal = 10.dp),
-                            horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Icon(Icons.inspect, null, tint = Peach, modifier = Modifier.size(18.dp))
-                            Text("Inspect", color = Peach, fontSize = 14.sp, fontWeight = FontWeight.Medium)
-                        }
+                        if (inspect != null) CardAction(Icons.inspect, "Inspect", Highlight, Peach, inspect)
                     }
                 }
                 val meanings = card?.meanings.orEmpty().ifEmpty { listOfNotNull(c.meaning) }
@@ -203,16 +198,19 @@ fun BoxScope.CardOverlay(c: CardView, ui: UiState, typist: Typist) = key(c.openi
                     val status = card?.status ?: typist.engineStatus(c.lang, lemma)
                     for (choice in listOf(WordStatus.LEARNING, WordStatus.KNOWN)) {
                         val active = choice == status
+                        val learning = choice == WordStatus.LEARNING
                         Box(
                             Modifier.weight(1f).height(44.dp).clip(Tile).background(if (active) Peach else Well)
-                                .semantics { selected = active }.clickable(role = Role.Button) {
+                                .semantics {
+                                    selected = active
+                                    contentDescription = if (learning) "Learning" else "Known"
+                                }.clickable(role = Role.Button) {
                                     typist.setStatus(c.lang, lemma, if (active) WordStatus.NEW else choice)
                                     ui.card = null
                                 },
                             contentAlignment = Alignment.Center,
                         ) {
-                            Text(if (choice == WordStatus.LEARNING) "Learning" else "Known",
-                                color = if (active) OnPeach else Ink, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                            Text(if (learning) "🌱" else "🧠", fontSize = 22.sp, modifier = Modifier.clearAndSetSemantics {})
                         }
                     }
                     if (rest.isNotEmpty()) CardAction(Icons.book, "Dictionary", tint = if (more) Peach else Ink) { more = !more }

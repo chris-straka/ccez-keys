@@ -31,7 +31,9 @@ speaks the word automatically when the phone is quiet. During playback
 or a call, tap the peach speaker to hear it. A short flick or a longer
 swipe in either direction closes the card.
 
-Tap **Inspect** or hold the heading on [a word card](docs/layout.html#word-cards).
+On [a word card](docs/layout.html#word-cards), tap 🌱 for Learning or 🧠 for
+Known. Tap the selected status again to clear it. Tap the magnifying glass
+or hold the heading to inspect the word.
 Choose a Chinese character for its reading, meaning, radical and parts.
 Tap the large character to replay its strokes where available. Follow
 parts down and use the arrow to go back. Korean syllables show their

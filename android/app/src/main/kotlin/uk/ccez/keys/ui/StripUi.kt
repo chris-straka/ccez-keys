@@ -280,7 +280,9 @@ private fun androidx.compose.foundation.layout.RowScope.StripLine(
     }
     val leadFlag: @Composable () -> Unit = {
         Box(
-            Modifier.clip(RoundedCornerShape(4.dp)).combinedClickable(onClick = {}, onLongClick = { typist.replaceSentence(s.text, of = s.source) }),
+            Modifier.clip(RoundedCornerShape(4.dp)).let { m ->
+                if (s.localOnly) m else m.combinedClickable(onClick = {}, onLongClick = { typist.replaceSentence(s.text, of = s.source) })
+            },
             contentAlignment = Alignment.Center,
         ) { MutedFlag(s.flag, 12, lit.value) }
         Spacer(Modifier.width(5.dp))
