@@ -21,12 +21,15 @@ Hold a suggestion to remove it. Tap your spelling to keep it. Type `pizza`
 and tap 🍕 to replace the word. After a space, tapping 🍕 keeps the word
 and adds the emoji. `:pizza` still works.
 
-The face key opens 😀, with 🥳 🎉 🎊 🎈 near the top. Tap 👍 for hands.
-Pick [text faces](docs/faces.html) in your phone browser. Try
-[Hearts](docs/faces.html#hearts) for `(っ˶˃ ᵕ ˂˶)っ♡`. Tap **Use in Keys**
-and confirm **Save**. Your picks appear in tap order under `(˶ᵔ ᵕ ᵔ˶)`
-in the [keyboard](docs/layout.html#kaomoji). Tap a face to type it.
-Backspace immediately afterwards removes the face and its added spaces.
+The face key opens 😀, with 🥳 🎉 🎊 🎈 near the top. Tap 👍 for hands
+or `(˶ᵔ ᵕ ᵔ˶)` for your text faces. Pick [text faces](docs/faces.html) in
+your phone browser. Try [Hearts](docs/faces.html#hearts) for
+`(っ˶˃ ᵕ ˂˶)っ♡`. Tap **Use in Keys**; if your browser asks whether to open
+Keys, allow it. Confirm **Save**. Your picks appear in tap order under
+`(˶ᵔ ᵕ ᵔ˶)` in the [keyboard](docs/layout.html#kaomoji). Tap a face to type
+it. Backspace immediately afterwards removes the face and its added spaces.
+Swipe the face panel away to return to the keys: in any direction from its
+top or bottom bars, sideways over the faces, or down when the grid is at the top.
 
 The page remembers picks in that browser. Saving replaces the previous web
 selection, keeping faces added separately from the clipboard. No selection

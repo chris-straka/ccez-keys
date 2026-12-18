@@ -58,7 +58,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.foundation.layout.heightIn
@@ -76,8 +75,11 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.addPathNodes
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.animation.core.animateFloat
@@ -481,6 +483,16 @@ private enum class FaceTab(val label: String, val title: String) {
     SMILES("😀", "Faces"), HANDS("👍", "Hands"), TEXT("(˶ᵔ ᵕ ᵔ˶)", "Text faces"),
 }
 
+/** Swipe away the face panel: any direction from its bars, sideways on the grid, down at its top. */
+internal fun faceSwipeCancels(dx: Float, dy: Float, threshold: Float, gridAtTop: Boolean, startedInGrid: Boolean): Boolean {
+    val ax = kotlin.math.abs(dx)
+    val ay = kotlin.math.abs(dy)
+    if (maxOf(ax, ay) <= threshold) return false
+    if (!startedInGrid) return true
+    if (ax > ay * 1.5f) return true
+    return gridAtTop && dy > 0f && dy > ax * 1.5f
+}
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun FacePanel(ui: UiState, typist: Typist) {
@@ -489,7 +501,7 @@ private fun FacePanel(ui: UiState, typist: Typist) {
     var change by remember { mutableStateOf(0) }
     var chosen by remember { mutableStateOf(FaceTab.SMILES) }
     val picks = remember(change) { Faces.textFaces(ctx) }
-    val tab = if (chosen == FaceTab.TEXT && picks.isEmpty()) FaceTab.SMILES else chosen
+    val tab = chosen
     val text = tab == FaceTab.TEXT
     val items = remember(change, tab) {
         when (tab) {
@@ -503,7 +515,36 @@ private fun FacePanel(ui: UiState, typist: Typist) {
     }
     // A face held: Remove takes it out (owner, 2026-11-15: "add and remove emoticons").
     var holding by remember { mutableStateOf<String?>(null) }
-    Column(Modifier.fillMaxWidth().height(ui.keysHeightDp.dp).padding(start = 5.dp, end = 5.dp, top = 6.dp)) {
+    val smiles = rememberLazyGridState()
+    val hands = rememberLazyGridState()
+    val textFaces = rememberLazyGridState()
+    val state = when (tab) {
+        FaceTab.SMILES -> smiles
+        FaceTab.HANDS -> hands
+        FaceTab.TEXT -> textFaces
+    }
+    LaunchedEffect(tab) { state.scrollToItem(0) }
+    Column(
+        Modifier.fillMaxWidth().height(ui.keysHeightDp.dp)
+            .pointerInput(state) {
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                    val atTop = state.firstVisibleItemIndex == 0 && state.firstVisibleItemScrollOffset == 0
+                    // Tabs and bottom keys don't scroll; the grid sits between them.
+                    val inGrid = down.position.y > 40.dp.toPx() && down.position.y < size.height - 44.dp.toPx()
+                    var last = down.position
+                    while (true) {
+                        val change = awaitPointerEvent(PointerEventPass.Initial).changes.firstOrNull { it.id == down.id } ?: break
+                        last = change.position
+                        if (!change.pressed) break
+                    }
+                    if (faceSwipeCancels(last.x - down.position.x, last.y - down.position.y, 48.dp.toPx(), atTop, inGrid)) {
+                        typist.tick()
+                        typist.showKeys()
+                    }
+                }
+            }.padding(start = 5.dp, end = 5.dp, top = 6.dp),
+    ) {
         val held = holding
         if (held != null) {
             Row(
@@ -520,7 +561,6 @@ private fun FacePanel(ui: UiState, typist: Typist) {
         } else {
             Row(Modifier.fillMaxWidth().height(34.dp), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)) {
                 for (target in FaceTab.entries) {
-                    if (target == FaceTab.TEXT && picks.isEmpty()) continue
                     Box(
                         Modifier.width(if (target == FaceTab.TEXT) 108.dp else 56.dp).fillMaxHeight()
                             .clip(RoundedCornerShape(12.dp)).background(if (target == tab) Colors.key else Color.Transparent)
@@ -537,54 +577,56 @@ private fun FacePanel(ui: UiState, typist: Typist) {
             }
         }
         // Fit a whole number of rows and settle at row boundaries. Each tab starts at the top.
-        key(tab) {
-            BoxWithConstraints(Modifier.weight(1f).fillMaxWidth().padding(vertical = 5.dp)) {
-                val rows = (maxHeight / 38.dp).toInt().coerceAtLeast(1)
-                val columns = if (text) 2 else (maxWidth / 41.dp).toInt().coerceIn(1, 10)
-                val rowHeight = maxHeight / rows
-                val state = rememberLazyGridState()
-                LazyVerticalGrid(
-                    columns = GridCells.Fixed(columns), state = state,
-                    flingBehavior = rememberSnapFlingBehavior(state, SnapPosition.Start),
-                    modifier = Modifier.fillMaxSize(),
-                ) {
-                    if (copied != null) item(span = { GridItemSpan(maxLineSpan) }) {
-                        Box(
-                            Modifier.height(rowHeight).padding(3.dp).clip(RoundedCornerShape(8.dp)).background(Colors.key)
-                                .combinedClickableCompat {
-                                    typist.tick()
-                                    Faces.add(ctx, Faces.kaomoji.first().first(), copied)
-                                    change++
-                                }, contentAlignment = Alignment.Center,
-                        ) { BasicText("+ $copied", style = TextStyle(color = Colors.accent), autoSize = FaceSize, maxLines = 1) }
+        BoxWithConstraints(Modifier.weight(1f).fillMaxWidth().padding(vertical = 5.dp)) {
+            val rows = (maxHeight / 38.dp).toInt().coerceAtLeast(1)
+            val columns = if (text) 2 else (maxWidth / 41.dp).toInt().coerceIn(1, 10)
+            val rowHeight = maxHeight / rows
+            LazyVerticalGrid(
+                columns = GridCells.Fixed(columns), state = state,
+                flingBehavior = rememberSnapFlingBehavior(state, SnapPosition.Start),
+                modifier = Modifier.fillMaxSize(),
+            ) {
+                if (items.isEmpty() && copied == null) item(span = { GridItemSpan(maxLineSpan) }) {
+                    Box(Modifier.height(rowHeight).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                        BasicText("No picks", style = TextStyle(color = Colors.muted, fontSize = 14.sp), maxLines = 1)
                     }
-                    items(items.size, span = { i -> GridItemSpan(if (text && items[i].length > 22) maxLineSpan else 1) }) { i ->
-                        val f = items[i]
-                        val bg = when {
-                            f == holding -> Colors.popupSel
-                            text -> Colors.key
-                            else -> Color.Transparent
+                }
+                if (copied != null) item(span = { GridItemSpan(maxLineSpan) }) {
+                    Box(
+                        Modifier.height(rowHeight).padding(3.dp).clip(RoundedCornerShape(8.dp)).background(Colors.key)
+                            .combinedClickableCompat {
+                                typist.tick()
+                                Faces.add(ctx, Faces.kaomoji.first().first(), copied)
+                                change++
+                            }, contentAlignment = Alignment.Center,
+                    ) { BasicText("+ $copied", style = TextStyle(color = Colors.accent), autoSize = FaceSize, maxLines = 1) }
+                }
+                items(items.size, span = { i -> GridItemSpan(if (text && items[i].length > 22) maxLineSpan else 1) }) { i ->
+                    val f = items[i]
+                    val bg = when {
+                        f == holding -> Colors.popupSel
+                        text -> Colors.key
+                        else -> Color.Transparent
+                    }
+                    Box(
+                        Modifier.height(rowHeight).padding(if (text) 3.dp else 0.dp)
+                            .clip(RoundedCornerShape(8.dp)).background(bg)
+                            .combinedClickable(
+                                onClick = { holding = null; typist.insertFace(f) },
+                                onLongClick = { typist.holdBuzz(); holding = f },
+                            ).padding(horizontal = 2.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        if (text) {
+                            val flower = "◕‿◕" in f
+                            // Display spacing only. Use the original face for saving and typing.
+                            BasicText(
+                                if (flower) f.replace("◕‿◕", "◕\u2009‿\u2009◕") else f,
+                                style = TextStyle(color = Colors.fg, letterSpacing = if (flower) 1.sp else 0.sp),
+                                autoSize = if (flower) FlowerSize else FaceSize, maxLines = 1,
+                            )
                         }
-                        Box(
-                            Modifier.height(rowHeight).padding(if (text) 3.dp else 0.dp)
-                                .clip(RoundedCornerShape(8.dp)).background(bg)
-                                .combinedClickable(
-                                    onClick = { holding = null; typist.insertFace(f) },
-                                    onLongClick = { typist.holdBuzz(); holding = f },
-                                ).padding(horizontal = 2.dp),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            if (text) {
-                                val flower = "◕‿◕" in f
-                                // Display spacing only. Use the original face for saving and typing.
-                                BasicText(
-                                    if (flower) f.replace("◕‿◕", "◕\u2009‿\u2009◕") else f,
-                                    style = TextStyle(color = Colors.fg, letterSpacing = if (flower) 1.sp else 0.sp),
-                                    autoSize = if (flower) FlowerSize else FaceSize, maxLines = 1,
-                                )
-                            }
-                            else Text(f, fontSize = 25.sp, maxLines = 1)
-                        }
+                        else Text(f, fontSize = 25.sp, maxLines = 1)
                     }
                 }
             }

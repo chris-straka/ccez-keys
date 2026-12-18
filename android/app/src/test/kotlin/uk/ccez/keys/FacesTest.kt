@@ -7,6 +7,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import uk.ccez.keys.learn.Emoji
 import uk.ccez.keys.ui.Faces
+import uk.ccez.keys.ui.faceSwipeCancels
 
 class FacesTest {
     @Test
@@ -35,6 +36,17 @@ class FacesTest {
             "(@_@)".repeat(10), "(@_@)\n".repeat(300) + "(@_@)")) {
             assertNull(FaceSelection.parse(text, emptyList()))
         }
+    }
+
+    @Test
+    fun facePanelSwipesAwayWithoutBlockingScroll() {
+        assertTrue(faceSwipeCancels(0f, 180f, 140f, gridAtTop = true, startedInGrid = true))
+        assertTrue(faceSwipeCancels(-180f, 20f, 140f, gridAtTop = false, startedInGrid = true))
+        assertTrue(faceSwipeCancels(10f, -180f, 140f, gridAtTop = false, startedInGrid = false))
+        assertFalse(faceSwipeCancels(0f, 180f, 140f, gridAtTop = false, startedInGrid = true))
+        assertFalse(faceSwipeCancels(0f, -180f, 140f, gridAtTop = true, startedInGrid = true))
+        assertFalse(faceSwipeCancels(20f, 24f, 140f, gridAtTop = true, startedInGrid = false))
+        assertFalse(faceSwipeCancels(150f, 140f, 140f, gridAtTop = true, startedInGrid = true))
     }
 
     @Test

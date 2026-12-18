@@ -95,9 +95,9 @@ function update() {
   count.textContent = `${picks.size} selected`;
   link.textContent = !picks.size && changed ? 'Clear in Keys' : 'Use in Keys';
   if (!picks.size && !changed) return link.removeAttribute('href');
-  // The browser hands only the selected faces to Android, in tap order.
+  // A plain app link works in Firefox as well as Chrome. Only selected faces are passed, in tap order.
   const text = encodeURIComponent([...picks].join('\n')) || 'clear';
-  link.href = `intent://faces/v1/${text}#Intent;scheme=ccezkeys;package=uk.ccez.keys;end`;
+  link.href = `ccezkeys://faces/v1/${text}`;
 }
 function render() {
   const items = active === 'picks' ? [...picks] : groups[active];

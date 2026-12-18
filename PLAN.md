@@ -11,7 +11,11 @@
   emoji that the phone would render as separate pieces.
 - Choose text faces on the web only (`docs/faces.html`). No gallery,
   sparkle or checkmark in the keyboard. Only picked faces and the owner's
-  own additions appear in its text tab. Hide the tab when empty.
+  own additions appear in its text tab. Keep the tab visible even when empty.
+  Hand off with a plain `ccezkeys://` link so Firefox as well as Chrome opens
+  Keys. Swiping cancels the face panel: any direction from its bars, sideways
+  on the grid, or downward on the grid at its top. Up and down on a scrolled
+  grid stay for scrolling.
 - Pair `ﾉ*:･ﾟ✧` with eight of the soft-cheek expressions. The Hearts tab
   has twelve faces sending `♡`. Keep the flower face, simpler stars, wings
   and classics available. Preserve spaces and punctuation.
