@@ -35,6 +35,9 @@ data class StripView(
     val more: List<Segment> = emptyList(),
     /** When the owner last swiped to another language (uptime ms): its flag lights up a moment. */
     val switchedAt: Long = 0,
+    /** Private search: no word actions, speech, saved translations or remote lookups. */
+    val localOnly: Boolean = false,
+    val from: String = "",
 )
 
 /** One language's translation of a single word, after the first. */
@@ -210,6 +213,7 @@ class Strip(private val ui: UiState) {
         job?.cancel()
         refineJob?.cancel()
         ui.strip = null
+        ui.card = null
     }
     /** Wordings and glosses asked for and not yet back: never asked twice at once. */
     private val asking: MutableSet<String> = java.util.Collections.synchronizedSet(HashSet())
@@ -343,8 +347,9 @@ class Strip(private val ui: UiState) {
      */
     private suspend fun show(keep: Boolean = false, swipe: Int = 0, start: Int = index) {
         // This sentence and language, read once: typing goes on while this runs.
-        val src = source
         val session = field
+        val src = source
+        val localOnly = ui.privatePreview
         val from = typing
         val all = targets(from)
         if (all.isEmpty()) {
@@ -365,9 +370,9 @@ class Strip(private val ui: UiState) {
             val lang = all[k]
             // A full stop added isn't a new sentence for the AI: the key leaves end marks out.
             val lookup = "$from|$lang|$polite|${bare(src)}"
-            val better = stripText(src, synchronized(refined) { refined[lookup] } ?: mac[lookup])
+            val better = if (localOnly) null else stripText(src, synchronized(refined) { refined[lookup] } ?: mac[lookup])
             // Swipes skip missing models, even while one downloads in the background.
-            val got = better ?: Translator.translate(src, from, lang, download = swipe == 0 && n == 0)
+            val got = better ?: Translator.translate(src, from, lang, download = swipe == 0 && n == 0, useCache = !localOnly)
             val text = better ?: stripText(src, got)
             if (text == null) {
                 app.log("info", "strip-step", "lang" to lang, "why" to if (got == null) "no-translation" else "echo", "index" to k)
@@ -412,11 +417,13 @@ class Strip(private val ui: UiState) {
             } else if (pick.at != index) moved = if (pick.at > index) 1 else -1
             index = pick.at
             // Keep the other languages until their new wording is ready.
-            val more = ui.strip?.takeIf { it.lang == lang && it.source == src }?.more.orEmpty()
+            val more = ui.strip?.takeIf { !localOnly && it.lang == lang && it.source == src }?.more.orEmpty()
             ui.strip = StripView(lang, flag(lang), emptyList(), pick.words, text, refined = pick.better != null,
-                source = src, moved = moved, more = more, switchedAt = switchedAt)
+                source = src, moved = moved, more = more, switchedAt = switchedAt, localOnly = localOnly, from = from)
         }
-        if (session != field || src != source) return
+        // The private line ends at the phone's translation. Even warming a
+        // voice can synthesize a sample to disk or contact a paired device.
+        if (localOnly || session != field || src != source) return
         val pending = pick.better == null && refine(key, src, from, lang, all, session)
         ensureDictionary(lang)
         if (pending) {
@@ -433,7 +440,7 @@ class Strip(private val ui: UiState) {
         prefetch(all, index, src, from)
         // The voice ready before a word is tapped (the speech engine on the main thread, as taps are).
         withContext(Dispatchers.Main) { Speaker.warm(app, lang, text) }
-        addMore(all, lang, text)
+        addMore(all, lang, text, src)
     }
 
     private fun flag(lang: String) = Langs.of(app, lang)?.flag ?: lang
@@ -442,8 +449,7 @@ class Strip(private val ui: UiState) {
      * The sentence in the languages after the one shown, "… | Das Haus ist groß | …",
      * skipping those where it's all known; the line shows what fits.
      */
-    private suspend fun addMore(all: List<String>, shownLang: String, shownText: String) {
-        val src = source
+    private suspend fun addMore(all: List<String>, shownLang: String, shownText: String, src: String) {
         val segs = mutableListOf<Segment>()
         // Keep a little more than a screenful available for a sideways drag.
         var room = 52 - shownText.length
@@ -610,6 +616,7 @@ class Strip(private val ui: UiState) {
         if (lang == "ar") "gloss-ar-v2|$word|$context" else "gloss|$lang|$word|$context"
 
     internal fun hearPreview(lang: String, word: String) {
+        if (ui.privatePreview || ui.password) return
         val marked = if (lang == "ar") ui.strip?.segment(lang)?.let {
             val key = glossKey(lang, word, it.text)
             wordGloss(lang, word, synchronized(refined) { refined[key] }).marked
@@ -618,6 +625,7 @@ class Strip(private val ui: UiState) {
     }
 
     fun open(lang: String, w: StripWord) {
+        if (ui.privatePreview || ui.password) return
         // The same word again: its card closes.
         ui.card?.let { c -> if (c.lang == lang && c.word == w.text) { ui.card = null; return } }
         val segment = ui.strip?.segment(lang) ?: return

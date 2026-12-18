@@ -237,15 +237,16 @@ internal fun MutedFlag(flag: String, size: Int, lit: Float = 0f) {
 
 /** At the start show whole translations. Measure all of them so a drag can reach the rest. */
 @Composable
-private fun FitRow(modifier: Modifier, text: String, content: @Composable () -> Unit) {
+private fun FitRow(modifier: Modifier, text: String, alignRight: Boolean, content: @Composable () -> Unit) {
     val scroll = androidx.compose.foundation.rememberScrollState()
     androidx.compose.runtime.LaunchedEffect(text) { scroll.scrollTo(0) }
     androidx.compose.ui.layout.Layout(content, modifier.horizontalScroll(scroll)) { items, constraints ->
         val loose = constraints.copy(minWidth = 0)
         val rows = items.map { it.measure(loose) }
         val height = rows.maxOf { it.height }
-        layout(maxOf(constraints.minWidth, rows.sumOf { it.width }), height) {
-            var x = 0
+        val width = rows.sumOf { it.width }
+        layout(maxOf(constraints.minWidth, width), height) {
+            var x = if (alignRight) (constraints.minWidth - width).coerceAtLeast(0) else 0
             for (row in rows) {
                 if (x > 0 && scroll.value == 0 && x + row.width > scroll.viewportSize) break
                 row.placeRelative(x, (height - row.height) / 2)
@@ -262,6 +263,8 @@ private fun androidx.compose.foundation.layout.RowScope.StripLine(
     s: StripView, typist: Typist, onHold: (String, StripWord) -> Unit,
 ) {
     val more = if (s.lang in RTL) emptyList() else s.more
+    // Match the Arabic source edge without reversing the English word sequence.
+    val alignRight = s.from == "ar" && s.lang == "en"
     // Every language the same: a small dim flag, then its words (owner, 2026-11-08).
     // Hold the first flag: this translation in place of what was typed. No tap
     // (swipes change language).
@@ -283,7 +286,7 @@ private fun androidx.compose.foundation.layout.RowScope.StripLine(
         Spacer(Modifier.width(5.dp))
     }
     if (more.isNotEmpty()) {
-        FitRow(Modifier.weight(1f), s.text) {
+        FitRow(Modifier.weight(1f), s.text, alignRight) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 leadFlag()
                 s.words.forEach { w -> Word(w, s.lang, typist, onHold) }
@@ -306,26 +309,26 @@ private fun androidx.compose.foundation.layout.RowScope.StripLine(
     val scroll = androidx.compose.foundation.rememberScrollState()
     androidx.compose.runtime.LaunchedEffect(s.text) { scroll.scrollTo(scroll.maxValue) }
     CompositionLocalProvider(LocalLayoutDirection provides if (s.lang in RTL) LayoutDirection.Rtl else LayoutDirection.Ltr) {
-        Row(Modifier.weight(1f).horizontalScroll(scroll), verticalAlignment = Alignment.CenterVertically) {
-            s.words.forEach { w -> Word(w, s.lang, typist, onHold) }
+        Row(
+            Modifier.weight(1f).horizontalScroll(scroll),
+            horizontalArrangement = if (alignRight) Arrangement.End else Arrangement.Start,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            s.words.forEach { w -> Word(w, s.lang, typist, onHold, readOnly = s.localOnly) }
         }
     }
 }
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun Word(w: StripWord, lang: String, typist: Typist, onHold: (String, StripWord) -> Unit) {
+private fun Word(w: StripWord, lang: String, typist: Typist, onHold: (String, StripWord) -> Unit, readOnly: Boolean = false) {
     if (!w.word && w.text.isBlank()) {
         Spacer(Modifier.width(4.dp))
         return
     }
-    val color = when {
-        !w.word -> Colors.fg
-        w.status == WordStatus.KNOWN -> Colors.dim
-        else -> Colors.fg
-    }
+    val color = if (!w.word || w.status == WordStatus.KNOWN) Colors.dim else Colors.fg
     val accent = Colors.accent
-    val clickable = if (!w.word) Modifier else Modifier.clip(RoundedCornerShape(4.dp)).combinedClickable(
+    val clickable = if (!w.word || readOnly) Modifier else Modifier.clip(RoundedCornerShape(4.dp)).combinedClickable(
         onClick = { typist.copyWord(w.text); typist.strip.open(lang, w) },
         onLongClick = { onHold(lang, w) },
     )

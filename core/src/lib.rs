@@ -487,10 +487,14 @@ impl Engine {
         s.langs.get(&lang).map(|l| swipe::decode(&l.lex, &path, 4)).unwrap_or_default()
     }
 
-    /// Words that followed `prev` before.
+    /// Words that followed `prev` before. A newline means a sentence start.
     pub fn predict(&self, lang: String, prev: String) -> Vec<String> {
         let s = self.lock();
-        s.langs.get(&lang).map(|l| typing::predict(l, &prev)).unwrap_or_default()
+        match s.langs.get(&lang) {
+            Some(l) => typing::predict(l, &lang, &prev),
+            None if prev == "\n" => typing::starters(&lang).split_whitespace().take(3).map(String::from).collect(),
+            None => Vec::new(),
+        }
     }
 
     /// A word kept after `prev`. `strong` when a correction was undone to keep it.

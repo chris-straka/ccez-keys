@@ -41,7 +41,7 @@ pub const CHAT_APPS: &[&str] = &[
 ];
 
 pub const DEFS: &[Def] = &[
-    Def { key: "buttons.clipboard", kind: Kind::Bool, default: || json!(true), about: "The clipboard chip in the button row." },
+    Def { key: "buttons.clipboard", kind: Kind::Bool, default: || json!(true), about: "Paste and clipboard history at the ends of the suggestion row." },
     Def { key: "buttons.face", kind: Kind::Bool, default: || json!(true), about: "The face key (emoji and kaomoji)." },
     Def { key: "buttons.camera", kind: Kind::Bool, default: || json!(true), about: "Camera text: read a sign, a menu or a screenshot." },
     Def { key: "buttons.mic", kind: Kind::Bool, default: || json!(true), about: "Dictation: tap to talk, hold for ccez-whisper." },

@@ -131,8 +131,6 @@ class App : Application() {
     /** The keys on screen now, as JSON (`keys keymap`); set by the keyboard while it's up. */
     @Volatile var keymap: (() -> String)? = null
 
-    /** Hides the clipboard chip (after the AI key was pasted from it). */
-    @Volatile var clearClipChip: (() -> Unit)? = null
     /** A light tick for a tapped button, when Vibrate is on (set by the keyboard). */
     @Volatile var tick: (() -> Unit)? = null
 

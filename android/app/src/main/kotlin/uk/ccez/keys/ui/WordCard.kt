@@ -27,6 +27,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.dp
@@ -171,26 +172,31 @@ fun BoxScope.CardOverlay(c: CardView, ui: UiState, typist: Typist) = key(c.openi
                 }
                 val meanings = card?.meanings.orEmpty().ifEmpty { listOfNotNull(c.meaning) }
                 val rest = if (c.here != null) meanings else meanings.drop(1)
+                val reserveBook = remember { c.asking || c.here != null || rest.isNotEmpty() }
                 val base = if (c.lang == "ar") arabicCardWord(lemma) else lemma
                 val meta = listOfNotNull(base.takeIf { it != heading }) + card?.pos.orEmpty().take(2)
-                // Keep actions reachable while definitions and contextual notes scroll.
+                val edge = if (c.lang == "ar") Alignment.End else Alignment.Start
+                val align = if (c.lang == "ar") TextAlign.Right else TextAlign.Start
+                // A shorter gloss mustn't move a button between touch-down and lift.
+                // Weight lets a short keyboard cap the viewport, even at large font sizes.
                 Column(
-                    Modifier.weight(1f, fill = false).fillMaxWidth().verticalScroll(rememberScrollState()),
+                    Modifier.weight(1f, fill = false).height(84.dp).fillMaxWidth().verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(4.dp),
+                    horizontalAlignment = edge,
                 ) {
                     Crossfade(c.here, animationSpec = tween(200), label = "gloss") { here ->
-                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Column(Modifier.fillMaxWidth(), horizontalAlignment = edge, verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                 if (here != null || c.asking) Icon(
                                     Icons.spark, "AI", tint = if (here != null) Accent else Secondary, modifier = Modifier.size(15.dp),
                                 )
-                                (here ?: meanings.firstOrNull())?.let { Text(it, color = Ink, fontSize = 17.sp, lineHeight = 22.sp) }
+                                (here ?: meanings.firstOrNull())?.let { Text(it, color = Ink, fontSize = 17.sp, lineHeight = 22.sp, textAlign = align) }
                             }
-                            if (here != null) c.note?.let { Text(it, color = Secondary, fontSize = 14.sp) }
+                            if (here != null) c.note?.let { Text(it, color = Secondary, fontSize = 14.sp, textAlign = align) }
                         }
                     }
-                    if (meta.isNotEmpty()) Text(meta.joinToString(" · "), color = Secondary, fontSize = 13.sp)
-                    if (more) rest.forEach { Text(it, color = Secondary, fontSize = 14.sp, lineHeight = 19.sp) }
+                    if (meta.isNotEmpty()) Text(meta.joinToString(" · "), color = Secondary, fontSize = 13.sp, textAlign = align)
+                    if (more) rest.forEach { Text(it, color = Secondary, fontSize = 14.sp, lineHeight = 19.sp, textAlign = align) }
                 }
                 Box(Modifier.fillMaxWidth().height(1.dp).background(Edge))
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -210,6 +216,8 @@ fun BoxScope.CardOverlay(c: CardView, ui: UiState, typist: Typist) = key(c.openi
                         }
                     }
                     if (rest.isNotEmpty()) CardAction(Icons.book, "Dictionary", tint = if (more) Peach else Ink) { more = !more }
+                    // The first dictionary sense moves here when a contextual gloss arrives.
+                    else if (reserveBook) Spacer(Modifier.size(44.dp))
                     CardAction(Icons.spark, "Ask", tint = Accent) {
                         val hint = card?.reading?.takeIf { it.isNotBlank() } ?: c.reading.takeIf { lemma == c.word }
                         typist.openAsk(askAbout(lemma, ui.strip?.text), lemma, hint.orEmpty())

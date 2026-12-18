@@ -29,8 +29,6 @@ class UiState {
     var inboxVersion by mutableStateOf(0)
     var bar by mutableStateOf<Bar>(Bar.Buttons)
     var popup by mutableStateOf<Popup?>(null)
-    /** The newest copy, until it's pasted or something else is copied. */
-    var clip by mutableStateOf<String?>(null)
     var pictureNotice by mutableStateOf<String?>(null)
     /** The buttons (clipboard, camera, mic, settings) shown over the words until the next key. */
     var tools by mutableStateOf(false)
@@ -38,6 +36,7 @@ class UiState {
     /** The strip's translations are polite in this app. */
     var polite by mutableStateOf(false)
     var password by mutableStateOf(false)
+    var privatePreview by mutableStateOf(false)
     var keysHeightDp by mutableFloatStateOf(212f)
     var strip by mutableStateOf<uk.ccez.keys.learn.StripView?>(null)
     var card by mutableStateOf<uk.ccez.keys.learn.CardView?>(null)
@@ -51,8 +50,6 @@ class UiState {
     var ask by mutableStateOf<uk.ccez.keys.learn.AskState?>(null)
     /** A suggestion held: the bar offers to take it out of the suggestions. */
     var remove by mutableStateOf<String?>(null)
-    /** The newest things copied or screenshot, newest first (the bar's row). */
-    var recent by mutableStateOf<List<uk.ccez.keys.learn.Latest>>(emptyList())
     /** A picture held in the clipboard panel, shown large. */
     var bigPicture by mutableStateOf<android.net.Uri?>(null)
 }
@@ -69,12 +66,9 @@ class KeysService : InputMethodService(), LifecycleOwner, SavedStateRegistryOwne
         private set
     private var clipboard: ClipboardManager? = null
     private val onClip = ClipboardManager.OnPrimaryClipChangedListener { readClip() }
-    /**
-     * A new picture saved (a screenshot) while the keyboard is up: Android
-     * doesn't restart the field for it, so the latest copy is looked for again.
-     */
+    /** Only an open clipboard panel needs to reload thumbnails. */
     private val onMedia = object : android.database.ContentObserver(android.os.Handler(android.os.Looper.getMainLooper())) {
-        override fun onChange(selfChange: Boolean) { typist.findLatest() }
+        override fun onChange(selfChange: Boolean) { if (ui.panel == Panel.CLIPS) ui.inboxVersion++ }
     }
 
     override fun onCreate() {
@@ -82,7 +76,6 @@ class KeysService : InputMethodService(), LifecycleOwner, SavedStateRegistryOwne
         savedState.performRestore(null)
         lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_CREATE)
         typist = Typist(this, ui)
-        App.instance.clearClipChip = { ui.clip = null }
         App.instance.tick = { typist.tick() }
         App.instance.keymap = { typist.view.keymap() }
         App.instance.onRecovered = { runCatching { ui.panel = Panel.KEYS; ui.popup = null; typist.recover() } }
@@ -144,23 +137,19 @@ class KeysService : InputMethodService(), LifecycleOwner, SavedStateRegistryOwne
 
     /** Text copied anywhere, unless the app marked it sensitive (password managers). */
     private fun readClip() {
+        ui.inboxVersion++
         val clip = runCatching { clipboard?.primaryClip }.getOrNull() ?: return
         val sensitive = Build.VERSION.SDK_INT >= 33 &&
             clip.description.extras?.getBoolean(ClipDescription.EXTRA_IS_SENSITIVE) == true
-        // A picture (a screenshot put there from the panel): no text chip for it.
-        val picture = clip.description.hasMimeType("image/*") || (clip.itemCount > 0 && clip.getItemAt(0).uri != null && clip.getItemAt(0).text == null)
-        if (sensitive || clip.itemCount == 0 || picture) {
-            ui.clip = null
-            if (picture && !sensitive) clip.getItemAt(0)?.uri?.let { uk.ccez.keys.learn.Clips.pictureCopied(this, it) }
-            typist.findLatest()
+        if (sensitive || clip.itemCount == 0) return
+        val picture = clip.description.hasMimeType("image/*") || (clip.getItemAt(0).uri != null && clip.getItemAt(0).text == null)
+        if (picture) {
+            clip.getItemAt(0).uri?.let { uk.ccez.keys.learn.Clips.pictureCopied(this, it) }
             return
         }
         val text = clip.getItemAt(0).coerceToText(this)?.toString()?.trim().orEmpty().take(10_000)
-        ui.clip = text.ifEmpty { null }
-        // A key or token from an app that didn't mark it sensitive: offered
-        // once on the chip, never kept in the history (review, 2026-11-13).
+        // Never keep a key or token, even when the source didn't mark it sensitive.
         if (text.isNotEmpty() && !uk.ccez.keys.core.looksSecret(text)) uk.ccez.keys.learn.Clips.add(this, text)
-        typist.findLatest()
     }
 }
 

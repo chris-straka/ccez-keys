@@ -764,17 +764,56 @@ pub fn learn(lang: &mut Lang, prev: &str, word: &str, strong: bool) {
     }
 }
 
-/// Next words after `prev`, from what the owner has typed after it.
+/// Initial predictions while there is no previous word. The same ranking
+/// and removal rules as other next words apply once the dictionary loads.
+pub fn starters(code: &str) -> &'static str {
+    match code {
+        "ar" => "أنا هل ما هذا في",
+        "bg" => "аз това как не да",
+        "cs" => "já to jak co je",
+        "de" => "ich das wir wie du",
+        "el" => "θα δεν το πώς τι",
+        "en" => "I the it you what",
+        "es" => "no me yo qué la",
+        "fa" => "من این شما آیا تو",
+        "fr" => "je tu on il ça",
+        "he" => "אני זה מה איך את",
+        "hi" => "मैं क्या यह आप हम",
+        "hu" => "a nem ez az én",
+        "hy" => "ես դա դու ինչ մենք",
+        "id" => "saya aku ini apa kamu",
+        "it" => "non mi io come la",
+        "ja" => "私 今日 これ そう それ",
+        "ko" => "저는 오늘 이 그 나는",
+        "nl" => "ik het dat we wat",
+        "no" => "jeg det vi hva du",
+        "pl" => "nie to jak co ja",
+        "pt" => "eu não o a você",
+        "ro" => "nu eu ce este cum",
+        "ru" => "я это как ты мы",
+        "sv" => "jag det vi vad du",
+        "th" => "ฉัน คุณ วันนี้ ผม เรา",
+        "tr" => "ben bu bir sen nasıl",
+        "uk" => "я це як ти ми",
+        "vi" => "tôi bạn mình có không",
+        "zh" => "我 你 这 今天 他",
+        _ => "",
+    }
+}
+
 /// The words likely after `prev`: the owner's own first (what followed it
-/// before), then the language's usual ones.
-pub fn predict(lang: &Lang, prev: &str) -> Vec<String> {
+/// before), then the language's usual ones. A newline represents the start
+/// of a sentence; an empty string still means unknown context.
+pub fn predict(lang: &Lang, code: &str, prev: &str) -> Vec<String> {
     let key = fold(prev);
     let mut mine: Vec<(&String, &u32)> = lang.user.next.get(&key).map(|n| n.iter().collect()).unwrap_or_default();
     mine.sort_by(|a, b| b.1.cmp(a.1).then(a.0.cmp(b.0)));
     // Typed twice or more before the usual ones; once, after them.
     let (often, once): (Vec<_>, Vec<_>) = mine.into_iter().partition(|(_, n)| **n >= 2);
     let mut out: Vec<String> = often.into_iter().map(|(w, _)| w.clone()).collect();
-    if let Some(base) = lang.next.get(&key) {
+    if prev == "\n" {
+        out.extend(starters(code).split_whitespace().map(String::from));
+    } else if let Some(base) = lang.next.get(&key) {
         out.extend(base.iter().cloned());
     }
     out.extend(once.into_iter().map(|(w, _)| w.clone()));

@@ -30,7 +30,7 @@ object ClipBoard {
 
     fun id(text: String): Long = text.hashCode().toLong() and 0xffffffffL
 
-    fun run(ctx: Context, arg: String, value: String?, clearChip: () -> Unit): String {
+    fun run(ctx: Context, arg: String, value: String?): String {
         val cm = ctx.getSystemService(ClipboardManager::class.java) ?: error("no clipboard on this phone")
         val parts = arg.trim().split(' ').filter { it.isNotEmpty() }
         return when (parts.firstOrNull()) {
@@ -76,7 +76,6 @@ object ClipBoard {
                     replaced = null
                     if (back != null && runCatching { cm.setPrimaryClip(back) }.isSuccess) "put back what was there before" else {
                         clear(cm)
-                        clearChip()
                         "cleared"
                     }
                 }
@@ -85,7 +84,6 @@ object ClipBoard {
             "clear" -> {
                 clear(cm)
                 replaced = null
-                clearChip()
                 val left = runCatching { cm.primaryClip }.getOrNull()
                 if (left != null && left.itemCount > 0 && !left.getItemAt(0).coerceToText(ctx).isNullOrEmpty()) error("the clipboard wasn't cleared")
                 JSONObject().put("cleared", true).toString(2)

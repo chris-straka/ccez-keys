@@ -95,12 +95,13 @@ object Translator {
     }
 
     /** `text` from one language into another, or null (no model yet, unsupported, failed). */
-    suspend fun translate(text: String, from: String, to: String, download: Boolean = true): String? {
+    suspend fun translate(text: String, from: String, to: String, download: Boolean = true, useCache: Boolean = true): String? {
         if (from == to) return text
         val source = TranslateLanguage.fromLanguageTag(from) ?: return null
         val target = TranslateLanguage.fromLanguageTag(to) ?: return null
-        val key = "$from|$to|$text"
-        synchronized(cache) { cache[key] }?.let { return it }
+        val key = if (useCache) "$from|$to|$text" else null
+        fun cached() = if (key == null) null else synchronized(cache) { cache[key] }
+        cached()?.let { return it }
         return runCatching {
             if (!models(download, from, to)) return null
             // Never cancelled halfway: a cancelled call let the lock go while ML Kit
@@ -108,7 +109,7 @@ object Translator {
             kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
                 ONE.withLock {
                     // Done meanwhile by another caller (a prefetch)?
-                    synchronized(cache) { cache[key] } ?: run {
+                    cached() ?: run {
                         val client = Translation.getClient(TranslatorOptions.Builder().setSourceLanguage(source).setTargetLanguage(target).build())
                         try {
                             uk.ccez.keys.Stats.translations.incrementAndGet()
@@ -121,7 +122,7 @@ object Translator {
             }
         }.onFailure { if (it is kotlinx.coroutines.CancellationException) throw it; App.instance.log("warn", "translate-failed", "from" to from, "to" to to, "error" to it.javaClass.simpleName) }
             .getOrNull()
-            ?.also { synchronized(cache) { cache[key] = it } }
+            ?.also { if (key != null) synchronized(cache) { cache[key] = it } }
     }
 }
 

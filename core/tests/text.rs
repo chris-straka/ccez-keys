@@ -163,6 +163,27 @@ fn caps(input_type: i32, ime_options: i32) -> bool {
 }
 
 #[test]
+fn private_search_uses_only_the_local_preview() {
+    use ccez_keys_core::text::private_preview;
+    let private = 0x100_0000;
+    for (t, action, hint) in [
+        (TEXT | 0x10 | NO_SUGGESTIONS, ACTION_GO, ""),
+        (TEXT | 0xa0, ACTION_GO, ""),
+        (TEXT, ACTION_SEARCH, ""),
+        (TEXT, ACTION_GO, "Rechercher"),
+    ] {
+        assert!(private_preview(t, private | action, hint.into()));
+        assert!(!ai_allowed(t, private | action));
+        assert!(!private_preview(t, action, hint.into()));
+    }
+    assert!(!private_preview(TEXT, private, "".into()));
+    for t in [TEXT | 0x80, TEXT | 0x90, TEXT | 0xe0, NUMBER | 0x10, TEXT | 0x20, PHONE, 0] {
+        assert!(!private_preview(t, private | ACTION_SEARCH, "Rechercher".into()));
+        assert!(!ai_allowed(t, private | ACTION_SEARCH));
+    }
+}
+
+#[test]
 fn capitals_in_fields_written_in() {
     // A web comment box (Chrome's textarea: several lines, no flags).
     assert!(caps(TEXT | 0xa0 | MULTI_LINE, NO_ENTER_ACTION));

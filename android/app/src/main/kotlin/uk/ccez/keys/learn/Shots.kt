@@ -31,10 +31,10 @@ object Shots {
 
     /** Screenshots of the last day, newest first. */
     fun recent(ctx: Context, n: Int = 6): List<Uri> {
-        val incoming = uk.ccez.keys.Incoming.recent(ctx)
-        if (!allowed(ctx)) return incoming
+        val incoming = listOfNotNull(Clips.picture(ctx)) + uk.ccez.keys.Incoming.recent(ctx)
+        if (!allowed(ctx)) return incoming.distinct()
         val since = System.currentTimeMillis() / 1000 - 24 * 3600
-        return incoming + runCatching {
+        return (incoming + runCatching {
             ctx.contentResolver.query(
                 MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
                 arrayOf(MediaStore.Images.Media._ID),
@@ -46,22 +46,7 @@ object Shots {
                 while (c.moveToNext() && out.size < n) out += ContentUris.withAppendedId(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, c.getLong(0))
                 out
             }.orEmpty()
-        }.getOrDefault(emptyList())
-    }
-
-    /** The newest screenshot of the last day, and when it was taken (ms). */
-    fun newest(ctx: Context): Pair<Uri, Long>? {
-        if (!allowed(ctx)) return null
-        val since = System.currentTimeMillis() / 1000 - 24 * 3600
-        return runCatching {
-            ctx.contentResolver.query(
-                MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
-                arrayOf(MediaStore.Images.Media._ID, MediaStore.Images.Media.DATE_ADDED),
-                "${MediaStore.Images.Media.RELATIVE_PATH} LIKE ? AND ${MediaStore.Images.Media.DATE_ADDED} > ?",
-                arrayOf("%Screenshots%", since.toString()),
-                "${MediaStore.Images.Media.DATE_ADDED} DESC",
-            )?.use { c -> if (c.moveToFirst()) ContentUris.withAppendedId(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, c.getLong(0)) to c.getLong(1) * 1000 else null }
-        }.getOrNull()
+        }.getOrDefault(emptyList())).distinct()
     }
 
     /** The picture big enough to fill the keyboard. */
@@ -84,7 +69,7 @@ object Shots {
     }.getOrNull()
 
     /** Hand over the real format. Samsung screenshots, for instance, can be JPEG. */
-    internal fun send(ctx: Context, ic: InputConnection, editor: EditorInfo, uri: Uri): ImageDelivery {
+    internal fun send(ctx: Context, ic: InputConnection, editor: EditorInfo, uri: Uri, current: Boolean = false): ImageDelivery {
         val dir = File(ctx.cacheDir, "shots").apply { mkdirs() }
         // The first thumbnail can be our own last clipboard URI. Keep it and
         // any earlier attachments an app is still reading through the copy.
@@ -117,8 +102,8 @@ object Shots {
             InputConnectionCompat.commitContent(ic, editor, info, InputConnectionCompat.INPUT_CONTENT_GRANT_READ_URI_PERMISSION, null)
         }, copy = {
             val clipboard = checkNotNull(ctx.getSystemService(ClipboardManager::class.java))
-            clipboard.setPrimaryClip(ClipData.newUri(ctx.contentResolver, "picture", mine))
-            clipboard.primaryClip?.getItemAt(0)?.uri == mine
+            if (!current) clipboard.setPrimaryClip(ClipData.newUri(ctx.contentResolver, "picture", mine))
+            clipboard.primaryClip?.getItemAt(0)?.uri == (if (current) uri else mine)
         }, paste = { ic.performContextMenuAction(android.R.id.paste) })
     }
 }

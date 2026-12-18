@@ -27,7 +27,6 @@ object Incoming {
         }
     }
     fun recent(ctx: Context): List<Uri> = files(ctx).map { uri(ctx, it) }
-    fun latest(ctx: Context, n: Int) = files(ctx).take(n).map { uri(ctx, it) to it.lastModified() }
 
     fun listen(app: App, arrived: () -> Unit) = app.scope.launch {
         if (!Connect.paired(app)) return@launch

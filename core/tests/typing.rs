@@ -136,6 +136,23 @@ fn own_words_stop_being_corrected() {
 }
 
 #[test]
+fn sentence_starts_learn_separately_from_other_words() {
+    let e = engine(&[]);
+    let first = |l: &str| e.predict(l.into(), "\n".into());
+    assert_eq!(first("fr"), ["je", "tu", "on"]);
+    assert_eq!(first("zh"), ["我", "你", "这"]);
+    e.load_words("fr".into(), include_str!("../../data/words/fr.txt").into());
+    for _ in 0..2 {
+        e.learn("fr".into(), "\n".into(), "Bonjour".into(), false);
+        e.learn("fr".into(), "à".into(), "demain".into(), false);
+    }
+    assert_eq!(first("fr"), ["Bonjour", "je", "tu"]);
+    assert!(e.predict("fr".into(), "".into()).is_empty());
+    e.remove_word("fr".into(), "Bonjour".into());
+    assert_eq!(first("fr"), ["je", "tu", "on"]);
+}
+
+#[test]
 fn next_words_from_own_typing() {
     let e = engine(&["fr"]);
     e.learn("fr".into(), "à".into(), "demain".into(), false);

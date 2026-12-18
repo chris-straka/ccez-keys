@@ -222,6 +222,22 @@ fn hint_searches(hint: &str) -> bool {
     SEARCH_HINTS.iter().any(|w| hint.match_indices(w).any(|(i, _)| !hint[..i].chars().next_back().is_some_and(char::is_alphabetic)))
 }
 
+/// Private browser searches can use the phone's translator. A browser can
+/// report its search/address bar as a URI field with a Go key. Use a
+/// positive list so a search hint never overrides a password variation.
+#[uniffi::export]
+pub fn private_preview(input_type: i32, ime_options: i32, hint: String) -> bool {
+    use field::*;
+    if input_type & CLASS != CLASS_TEXT || ime_options & NO_PERSONALIZED_LEARNING == 0 {
+        return false;
+    }
+    match input_type & VARIATION {
+        URI | WEB_EDIT_TEXT => true,
+        NORMAL | FILTER => ime_options & ACTION == ACTION_SEARCH || hint_searches(&hint),
+        _ => false,
+    }
+}
+
 /// Whether a field gets capitals at the start of its sentences when it
 /// doesn't ask for them (owner, 2026-11-12): any field sentences are
 /// written in. Several lines (a web comment or message box), a message or

@@ -178,6 +178,7 @@ class Typist(private val service: KeysService, private val ui: UiState) : Keyboa
         editingWord = false
         deleting = false
         ui.remove = null
+        ui.pictureNotice = null
         if (keepReview) return
         // Typing: the word to review gives way to the translation strip.
         if (ui.review != null) ui.review = null
@@ -215,6 +216,8 @@ class Typist(private val service: KeysService, private val ui: UiState) : Keyboa
         password = (cls == InputType.TYPE_CLASS_TEXT && variation in PASSWORDS) ||
             (cls == InputType.TYPE_CLASS_NUMBER && variation == InputType.TYPE_NUMBER_VARIATION_PASSWORD)
         noLearn = password || info.imeOptions and EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING != 0
+        ui.privatePreview = noLearn && !password &&
+            uk.ccez.keys.core.privatePreview(info.inputType, info.imeOptions, info.hintText?.toString().orEmpty())
         aiField = !noLearn && uk.ccez.keys.core.aiAllowed(info.inputType, info.imeOptions)
         noCorrect = password || variation in ADDRESSES || info.inputType and InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS != 0
         numeric = cls == InputType.TYPE_CLASS_NUMBER || cls == InputType.TYPE_CLASS_PHONE || cls == InputType.TYPE_CLASS_DATETIME
@@ -234,6 +237,12 @@ class Typist(private val service: KeysService, private val ui: UiState) : Keyboa
         if ("ja" in engine.typingLanguages()) app.scope.launch { app.ensureWords("ja") }
         romajiSwitch = null
         ui.panel = Panel.KEYS
+        ui.tools = false
+        ui.remove = null
+        ui.face = null
+        ui.pictureNotice = null
+        ui.bigPicture = null
+        lastSuggest = null
         ui.password = password
         ui.chatApp = info.packageName in app.strings("apps.chat")
         ui.polite = info.packageName in app.strings("apps.polite")
@@ -243,21 +252,8 @@ class Typist(private val service: KeysService, private val ui: UiState) : Keyboa
         ui.review = null
         reviewSeq++
         if (!noLearn && !numeric && !rawKeys && app.flag("learning.strip") && fieldEmpty()) review(null)
-        findLatest()
         if (!noLearn && !rawKeys && !numeric && app.flag("buttons.clipboard")) {
-            inbox = Incoming.listen(app) { ui.inboxVersion++; findLatest() }
-        }
-    }
-
-    private var latestJob: kotlinx.coroutines.Job? = null
-
-    /** The latest copies, for the bar when it's idle. A burst of calls (a screenshot being saved) looks once. */
-    fun findLatest() {
-        latestJob?.cancel()
-        latestJob = app.scope.launch {
-            kotlinx.coroutines.delay(150)
-            val l = runCatching { uk.ccez.keys.learn.Clips.recent(service, RECENT) }.getOrDefault(emptyList())
-            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) { ui.recent = l }
+            inbox = Incoming.listen(app) { ui.inboxVersion++ }
         }
     }
 
@@ -327,6 +323,7 @@ class Typist(private val service: KeysService, private val ui: UiState) : Keyboa
     fun finish() {
         inbox?.cancel()
         strip.leaveField()
+        lastSuggest = null
         Stats.flush()
         // An Ask chat goes with its field: left open, the next field's keys
         // (a password's too) went into it and Enter sent them to the AI.
@@ -335,10 +332,13 @@ class Typist(private val service: KeysService, private val ui: UiState) : Keyboa
         voice.close()
         ui.review = null
         reviewSeq++
-        rememberLang()
+        if (!noLearn) rememberLang()
         // What's composing stays as typed (it'd be replaced by the next field's text otherwise).
         runCatching { if (conv.isNotEmpty() || romaji.isNotEmpty()) commitConv() else if (word.isNotEmpty()) ic?.finishComposingText() }
         clearWord()
+        cached?.forget()
+        recent.clear()
+        ui.bar = Bar.Buttons
         fix = null
         autoSpace = false
         swiped = null
@@ -803,7 +803,7 @@ class Typist(private val service: KeysService, private val ui: UiState) : Keyboa
         lastSuggest = null
         // A new word at a sentence's start (nothing before it on the line, or a
         // mark) has the capital the start gave it, not its own: learned without.
-        val own = if (prev.isEmpty() && w.length > 1 && w[0].isUpperCase() && w.drop(1).none { it.isUpperCase() } && !engine.knowsWord(l, w)) {
+        val own = if (prev.isBlank() && w.length > 1 && w[0].isUpperCase() && w.drop(1).none { it.isUpperCase() } && !engine.knowsWord(l, w)) {
             w[0].lowercase() + w.substring(1)
         } else w
         engine.learn(l, prev, own, strong)
@@ -816,7 +816,7 @@ class Typist(private val service: KeysService, private val ui: UiState) : Keyboa
     private val recent = ArrayDeque<String>()
 
     private fun noticeLanguage(w: String) {
-        if (password || !w.any { it.isLetter() }) return
+        if (noLearn || !w.any { it.isLetter() }) return
         recent.addLast(w)
         while (recent.size > 2) recent.removeFirst()
         // One clearly foreign word, else the last two together.
@@ -977,6 +977,8 @@ class Typist(private val service: KeysService, private val ui: UiState) : Keyboa
             service.sendKeyChar('\n')
             // The app takes the key in a moment: the new line is counted on.
             updateShift(pending = "\n")
+            updateBar(newLine = true)
+            return
         }
         updateBar()
     }
@@ -1101,7 +1103,7 @@ class Typist(private val service: KeysService, private val ui: UiState) : Keyboa
     private fun toast(text: String) = runCatching { android.widget.Toast.makeText(service, text, android.widget.Toast.LENGTH_SHORT).show() }
 
     /** Same delivery and feedback in the bar and the clipboard panel. */
-    fun sendShot(uri: android.net.Uri): Boolean {
+    fun sendShot(uri: android.net.Uri, current: Boolean = false): Boolean {
         buzz(HapticFeedbackConstants.KEYBOARD_TAP)
         val result = runCatching {
             val input = checkNotNull(ic)
@@ -1109,7 +1111,7 @@ class Typist(private val service: KeysService, private val ui: UiState) : Keyboa
             check(!password)
             acted()
             endWord(correct = false)
-            uk.ccez.keys.learn.Shots.send(service, input, info, uri)
+            uk.ccez.keys.learn.Shots.send(service, input, info, uri, current)
         }.getOrDefault(ImageDelivery.FAILED)
         // The system may suppress an IME's toast. Use the clipboard's own
         // status instead, including when a paste was only dispatched.
@@ -1122,10 +1124,44 @@ class Typist(private val service: KeysService, private val ui: UiState) : Keyboa
         return result == ImageDelivery.INSERTED || result == ImageDelivery.PASTE_REQUESTED
     }
 
-    /** A copy tapped in the bar or the clipboard: in it goes, with a tick (owner, 2026-11-12). */
+    /** Read at tap time. History can be stale, truncated or trimmed, and
+     * the newest screenshot might never have been copied at all. */
+    fun pasteCurrent() {
+        if (password || !app.flag("buttons.clipboard")) return
+        val clip = runCatching { service.getSystemService(android.content.ClipboardManager::class.java)?.primaryClip }.getOrNull()
+        if (clip == null || clip.itemCount == 0) {
+            ui.pictureNotice = "Clipboard empty"
+            return
+        }
+        val item = clip.getItemAt(0)
+        val text = item.text
+        val image = item.uri?.takeIf { clip.description.hasMimeType("image/*") }
+        ui.pictureNotice = null
+        ui.tools = false
+        if (clip.itemCount == 1 && image != null) {
+            if (!sendShot(image, current = true)) return
+        } else if (clip.itemCount == 1 && !text.isNullOrEmpty()) {
+            paste(text.toString())
+        } else {
+            // Let the editor handle other rich content and multiple items.
+            acted()
+            tick()
+            endWord(correct = false)
+            if (ic?.performContextMenuAction(android.R.id.paste) != true) {
+                ui.pictureNotice = "Couldn’t paste"
+                return
+            }
+        }
+        if (ui.panel != Panel.KEYS) showKeys()
+    }
+
+    /** A copy tapped in the clipboard: in it goes, with a tick. */
     fun paste(text: String) {
         acted()
         lastFace = null
+        swiped = null
+        autoSpace = false
+        fix = null
         buzz(HapticFeedbackConstants.KEYBOARD_TAP)
         endWord(correct = false)
         ic?.commitText(text, 1)
@@ -1189,11 +1225,12 @@ class Typist(private val service: KeysService, private val ui: UiState) : Keyboa
 
     fun showKeys() {
         ui.bigPicture = null
+        ui.tools = false
         ui.panel = Panel.KEYS
         refresh()
     }
 
-    private fun updateBar() {
+    private fun updateBar(newLine: Boolean = false) {
         ui.card = null
         if (converting() && (conv.isNotEmpty() || romaji.isNotEmpty())) {
             // The strip too, while Japanese or Chinese is still being converted.
@@ -1203,18 +1240,18 @@ class Typist(private val service: KeysService, private val ui: UiState) : Keyboa
             showConv()
             return
         }
-        val sentence = if (password) "" else sentence()
+        val sentence = if (password || newLine) "" else sentence()
         val plain = stripHere(sentence)
         // When the AI may be asked (owner, 2026-12-10: "too many DeepSeek requests"):
         // not while text is being deleted, nor over a last word still being typed
         // that isn't one yet ("caf" of café); a last word with no space after it
         // only after a longer pause ("rest" may become "restaurant").
-        val midWord = ic?.getTextBeforeCursor(1, 0)?.lastOrNull()?.let(::isWordChar) == true
+        val midWord = aiField && !newLine && ic?.getTextBeforeCursor(1, 0)?.lastOrNull()?.let(::isWordChar) == true
         val settled = !deleting && (!midWord || prevWord(0).let { w -> w.isEmpty() || engine.knowsWord(lang, w) })
         strip.update(sentence, lang, allowed = plain, polite = polite(), ai = aiField, settled = settled, midWord = midWord)
-        tips.update(sentence, lang, allowed = plain && aiField, ended = sentence.trimEnd().lastOrNull()?.let { it in ".!?。！？" } == true, settled = settled, midWord = midWord)
+        tips.update(if (aiField) sentence else "", lang, allowed = plain && aiField, ended = sentence.trimEnd().lastOrNull()?.let { it in ".!?。！？" } == true, settled = settled, midWord = midWord)
         if (password) { ui.bar = Bar.Buttons; return }
-        updateWords()
+        updateWords(newLine)
         ui.face = if (ui.chatApp && app.flag("buttons.face")) uk.ccez.keys.learn.Kaomoji.suggest(service, sentence, uk.ccez.keys.ui.Faces.recent(service)) else null
     }
 
@@ -1230,7 +1267,7 @@ class Typist(private val service: KeysService, private val ui: UiState) : Keyboa
     /** Letters after the cursor the word being typed runs into ("dictatio|n"), while the bar offers whole words. */
     private var runsInto: String? = null
 
-    private fun updateWords() {
+    private fun updateWords(newLine: Boolean) {
         around = null
         colon = null
         runsInto = null
@@ -1247,8 +1284,8 @@ class Typist(private val service: KeysService, private val ui: UiState) : Keyboa
                 }
             }
             // Typed in front of a word's end (owner, 2026-11-15: "dictatio|n"): whole words, the end in mind.
-            val after = ic?.getTextAfterCursor(40, 0)?.toString().orEmpty().takeWhile(::isWordChar)
-            if (after.isNotEmpty() && after.length < 40 && !noSpaces() && !noCorrect) {
+            val after = if (noSpaces() || noCorrect) "" else ic?.getTextAfterCursor(40, 0)?.toString().orEmpty().takeWhile(::isWordChar)
+            if (after.isNotEmpty() && after.length < 40) {
                 val w = engine.suggestAround(lang, lastWordOf(typed).second, after, 3u)
                 if (w.isNotEmpty()) {
                     runsInto = after
@@ -1257,11 +1294,11 @@ class Typist(private val service: KeysService, private val ui: UiState) : Keyboa
                 }
             }
         }
-        if (word.isEmpty() && !password && !numeric && !rawKeys && !noCorrect && !noSpaces()) {
+        if (!newLine && word.isEmpty() && !password && !numeric && !rawKeys && !noCorrect && !noSpaces()) {
             val ic = ic
             val before = ic?.getTextBeforeCursor(CachedInput.READ, 0)?.toString().orEmpty()
             val tail = before.takeLast(40).takeLastWhile(::isWordChar)
-            val head = ic?.getTextAfterCursor(40, 0)?.toString().orEmpty().takeWhile(::isWordChar)
+            val head = if (editingWord || tail.isNotEmpty()) ic?.getTextAfterCursor(40, 0)?.toString().orEmpty().takeWhile(::isWordChar) else ""
             val whole = tail + head
             if ((editingWord || tail.isNotEmpty()) && whole.length in 2..39 && whole.any { it.isLetter() } &&
                 ic?.getSelectedText(0).isNullOrEmpty()) {
@@ -1291,8 +1328,14 @@ class Typist(private val service: KeysService, private val ui: UiState) : Keyboa
             ui.bar = Bar.Words(left, mid, right, s.correction != null, typed)
             return
         }
-        val prev = prevWord(0)
-        val next = if (prev.isNotEmpty() && !noLearn) engine.predict(lang, prev) else emptyList()
+        val prev = when {
+            noLearn || numeric || rawKeys -> ""
+            newLine -> if (sentenceCaps && !noCorrect) SENTENCE_START else ""
+            else -> prevWord(0)
+        }
+        val next = if (prev.isEmpty()) emptyList() else engine.predict(lang, prev).map {
+            if (prev == SENTENCE_START && caps) it.replaceFirstChar { c -> c.uppercase() } else it
+        }
         ui.bar = if (next.isEmpty()) Bar.Buttons else Bar.Words(next.getOrNull(1), next[0], next.getOrNull(2), false, null)
     }
 
@@ -1421,13 +1464,9 @@ class Typist(private val service: KeysService, private val ui: UiState) : Keyboa
         replaceSentence(t.fix.text)
     }
 
-    /**
-     * The strip shows here: never in a password or no-learning field
-     * (PLAN, Privacy), nor over text that looks like a key or a password,
-     * which is never shown, translated or sent (the core's looksSecret, as
-     * on the Mac).
-     */
-    private fun stripHere(sentence: String) = !noLearn && !uk.ccez.keys.core.looksSecret(sentence)
+    /** Private searches have a local, read-only line. No password or secret gets a preview. */
+    private fun stripHere(sentence: String) =
+        !password && (!noLearn || ui.privatePreview) && !uk.ccez.keys.core.looksSecret(sentence)
 
     fun openAsk(about: String, title: String = about, reading: String = "") {
         // Ask sends what was typed to the AI: only from a field it may hear.
@@ -1455,7 +1494,7 @@ class Typist(private val service: KeysService, private val ui: UiState) : Keyboa
     /**
      * A word tapped in the strip, copied as shown (a Japanese or Chinese word
      * whole), as the Mac's preview does (owner, 2026-11-12). A normal copy:
-     * the clipboard panel and chip take it like any other. Never in a
+     * the clipboard panel takes it like any other. Never in a
      * no-learning field; a password field has no strip, checked here too.
      */
     fun copyWord(word: String) {
@@ -1480,8 +1519,12 @@ class Typist(private val service: KeysService, private val ui: UiState) : Keyboa
 
     /** The word before the cursor, skipping `skip` characters of the word being typed. */
     private fun prevWord(skip: Int): String {
-        val before = ic?.getTextBeforeCursor(64 + skip, 0)?.toString().orEmpty()
-        val t = before.dropLast(skip).trimEnd()
+        val before = ic?.getTextBeforeCursor(64 + skip, 0)?.toString() ?: return ""
+        val prefix = before.dropLast(skip)
+        // Test before trimming: a newline must break the previous word's context.
+        if (sentenceCaps && learnsHere() && !numeric && !rawKeys &&
+            (uk.ccez.keys.core.startsSentence(prefix) || prefix.trimEnd().lastOrNull() in SENTENCE_MARKS)) return SENTENCE_START
+        val t = prefix.trimEnd()
         if (noSpaces()) {
             // Japanese, Chinese, Thai: no spaces between words; ICU (in Android) finds the last one.
             if (t.isEmpty() || !isWordChar(t.last())) return ""
@@ -1517,8 +1560,8 @@ class Typist(private val service: KeysService, private val ui: UiState) : Keyboa
         )
         /** Marks a space goes in after (text.rs, space_after_mark). */
         private const val AUTO_SPACED = ".,!?)]}»”’\""
-        /** Copies in the bar's row at most (it scrolls past the ones that don't fit). */
-        const val RECENT = 10
+        private const val SENTENCE_START = "\n"
+        private val SENTENCE_MARKS = setOf('。', '！', '？', '؟', '।')
 
         private val ADDRESSES = setOf(
             InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS,

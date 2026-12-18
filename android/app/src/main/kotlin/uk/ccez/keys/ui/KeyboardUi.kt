@@ -190,12 +190,24 @@ private fun BarRow(ui: UiState, typist: Typist, version: Int) {
     val clipOn = remember(version) { App.instance.flag("buttons.clipboard") }
     val camOn = remember(version) { App.instance.flag("buttons.camera") }
     val micOn = remember(version) { App.instance.flag("buttons.mic") }
+    val clipboard = clipOn && !ui.password
+    val hasTools = !clipboard || camOn || micOn
+    val notice = ui.pictureNotice
+    LaunchedEffect(notice) {
+        if (notice != null) {
+            kotlinx.coroutines.delay(2000)
+            ui.pictureNotice = null
+        }
+    }
     var drag by remember { mutableFloatStateOf(0f) }
     Row(
-        Modifier.fillMaxWidth().height(BAR_H).pointerInput(Unit) {
+        Modifier.fillMaxWidth().height(BAR_H).pointerInput(hasTools) {
             // A swipe either way: the buttons in place of the words, or back.
             detectHorizontalDragGestures(
-                onDragEnd = { if (kotlin.math.abs(drag) > 60f && (ui.bar is Bar.Words || ui.tools)) ui.tools = !ui.tools; drag = 0f },
+                onDragEnd = {
+                    if (hasTools && ui.panel == Panel.KEYS && kotlin.math.abs(drag) > 60f && (ui.bar is Bar.Words || ui.tools)) ui.tools = !ui.tools
+                    drag = 0f
+                },
                 onDragCancel = { drag = 0f },
             ) { _, d -> drag += d }
         },
@@ -237,112 +249,50 @@ private fun BarRow(ui: UiState, typist: Typist, version: Int) {
             }
             return@Row
         }
-        if (bar is Bar.Words && ui.panel == Panel.KEYS && !ui.tools) {
-            // Swipe the bar for the buttons (owner, 2026-11-08: a button for them was
-            // jarring). Something just copied: its icon, lit, opens them too.
-            if (ui.clip != null && !ui.password) Box(
-                Modifier.width(40.dp).fillMaxHeight().combinedClickable(onClick = { ui.tools = true }),
-                contentAlignment = Alignment.Center,
-            ) { Icon(Icons.clip, "Clipboard", tint = Colors.accent, modifier = Modifier.size(18.dp)) }
+        // Same targets with a word in progress, between words and on a blank line.
+        if (clipboard) BarButton(Icons.paste, "Paste", tint = Colors.accent) { typist.pasteCurrent() }
+        val tools = ui.panel != Panel.KEYS || bar !is Bar.Words || (hasTools && ui.tools)
+        if (notice != null && clipboard) {
+            Text(notice, color = Colors.fg, fontSize = 13.sp, textAlign = TextAlign.Center, modifier = Modifier.weight(1f))
+        } else if (bar is Bar.Words && !tools) {
             Cell(bar.left, false, bar.typed, typist, 1f)
             Divider()
             Cell(bar.mid, true, bar.typed, typist, 1.25f)
             Divider()
             val face = ui.face
             if (face != null) FaceCell(face, typist) else Cell(bar.right, false, bar.typed, typist, 1f)
-            return@Row
-        }
-        if (!ui.password && clipOn) {
-            val on = ui.panel == Panel.CLIPS
-            Box(
-                Modifier.padding(start = 8.dp).size(36.dp).clip(RoundedCornerShape(8.dp)).background(if (on) Colors.line else Color.Transparent)
-                    .combinedClickable(onClick = { if (on) typist.showKeys() else ui.panel = Panel.CLIPS }),
-                contentAlignment = Alignment.Center,
-            ) { Icon(Icons.clip, "Clipboard", tint = if (on) Colors.fg else Colors.muted, modifier = Modifier.size(20.dp)) }
-            // Right of it: something just copied, until pasted; whenever the bar is idle (an
-            // empty field, or after a full stop: owner, 2026-11-12), the latest copies, newest
-            // on the left (a word, a phrase, a picture or screenshot; owner, 2026-11-12: "multiple
-            // clipboard items so I can tap them all"). Tap: in it goes. Hold: the clipboard.
-            val clip = ui.clip
-            // The same copies whichever panel is open (owner, 2026-11-15: they went when the faces opened).
-            val notice = ui.pictureNotice
-            androidx.compose.runtime.LaunchedEffect(notice) {
-                if (notice != null) {
-                    kotlinx.coroutines.delay(2500)
-                    ui.pictureNotice = null
-                }
-            }
-            val recent = if (ui.panel != Panel.CLIPS) ui.recent else emptyList()
-            val texts = recent.filterIsInstance<uk.ccez.keys.learn.Latest.Text>().map { it.text }
-            Row(
-                Modifier.weight(1f).horizontalScroll(rememberScrollState()),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                if (notice != null) {
-                    Text(notice, color = Colors.fg, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 8.dp))
-                }
-                if (clip != null && clip !in texts) TextChip(clip, onTap = { typist.paste(clip); ui.clip = null }, onHold = { ui.panel = Panel.CLIPS })
-                recent.forEach { item ->
-                    when (item) {
-                        is uk.ccez.keys.learn.Latest.Text ->
-                            TextChip(item.text, onTap = { typist.paste(item.text); if (item.text == clip) ui.clip = null }, onHold = { ui.panel = Panel.CLIPS })
-                        is uk.ccez.keys.learn.Latest.Picture -> {
-                            val bmp = remember(item.uri) { item.thumb.asImageBitmap() }
-                            androidx.compose.foundation.Image(
-                                bmp,
-                                "Picture",
-                                contentScale = androidx.compose.ui.layout.ContentScale.Crop,
-                                modifier = Modifier.padding(start = 6.dp).height(38.dp).width(28.dp).clip(RoundedCornerShape(6.dp)).background(Colors.chip)
-                                    .border(1.dp, Colors.line, RoundedCornerShape(6.dp))
-                                    .combinedClickable(onClick = { typist.sendShot(item.uri) }, onLongClick = { typist.holdBuzz(); ui.bigPicture = item.uri }),
-                            )
-                        }
-                    }
-                }
-            }
         } else {
             Spacer(Modifier.weight(1f))
+            if (ui.panel == Panel.KEYS) ui.face?.let { FaceCell(it, typist) }
+            if (!ui.password && camOn) BarButton(Icons.cam, "Camera text") { typist.openCamera() }
+            if (!ui.password && micOn) MicButton(typist)
         }
-        val face = ui.face
-        if (face != null && ui.panel == Panel.KEYS) {
-            Text(
-                face,
-                color = Colors.fg,
-                fontSize = 13.sp,
-                maxLines = 1,
-                modifier = Modifier.padding(start = 8.dp).clip(RoundedCornerShape(14.dp)).background(Colors.chip)
-                    .combinedClickable(onClick = { typist.insertFace(face) }).padding(horizontal = 12.dp, vertical = 8.dp),
-            )
+        if (clipboard) {
+            val open = ui.panel == Panel.CLIPS
+            BarButton(Icons.clip, "Clipboard", open) {
+                typist.tick()
+                if (open) typist.showKeys() else ui.panel = Panel.CLIPS
+            }
         }
-        if (!ui.password && camOn) {
-            Box(
-                Modifier.padding(end = 4.dp).size(36.dp).clip(RoundedCornerShape(8.dp)).combinedClickable(onClick = { typist.openCamera() }),
-                contentAlignment = Alignment.Center,
-            ) { Icon(Icons.cam, "Camera text", tint = Colors.muted, modifier = Modifier.size(20.dp)) }
+        // With clipboard disabled the gear is still available on the tools row.
+        if (ui.panel == Panel.CLIPS || ui.panel == Panel.SETTINGS || (!clipboard && tools)) {
+            val open = ui.panel == Panel.SETTINGS
+            BarButton(Icons.gear, "Settings", open) {
+                typist.tick()
+                if (open) typist.showKeys() else ui.panel = Panel.SETTINGS
+            }
         }
-        if (!ui.password && micOn) MicButton(typist)
-        val on = ui.panel == Panel.SETTINGS
-        Box(
-            Modifier.padding(end = 8.dp).size(36.dp).clip(RoundedCornerShape(8.dp)).background(if (on) Colors.line else Color.Transparent)
-                .combinedClickable(onClick = { if (on) typist.showKeys() else ui.panel = Panel.SETTINGS }),
-            contentAlignment = Alignment.Center,
-        ) { Icon(Icons.gear, "Settings", tint = if (on) Colors.fg else Colors.muted, modifier = Modifier.size(20.dp)) }
     }
 }
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun TextChip(text: String, onTap: () -> Unit, onHold: () -> Unit) {
-    Text(
-        text.replace('\n', ' ').trim(),
-        color = Colors.fg,
-        fontSize = 13.sp,
-        maxLines = 1,
-        overflow = TextOverflow.Ellipsis,
-        // Several to a row: each no wider than a word or two.
-        modifier = Modifier.widthIn(max = 120.dp).padding(start = 6.dp).clip(RoundedCornerShape(14.dp)).background(Colors.chip)
-            .combinedClickable(onClick = onTap, onLongClick = onHold).padding(horizontal = 12.dp, vertical = 8.dp),
-    )
+private fun BarButton(icon: ImageVector, label: String, active: Boolean = false, tint: Color = Colors.muted, action: () -> Unit) {
+    Box(
+        Modifier.size(44.dp).clip(RoundedCornerShape(8.dp)).background(if (active) Colors.line else Color.Transparent)
+            .combinedClickable(onClick = action),
+        contentAlignment = Alignment.Center,
+    ) { Icon(icon, label, tint = if (active) Colors.fg else tint, modifier = Modifier.size(20.dp)) }
 }
 
 /** A picture held: large over the keyboard; a tap closes it. */
@@ -536,7 +486,7 @@ private fun FacePanel(ui: UiState, typist: Typist) {
         ) {
             // A face copied (from a page, a message) joins this tab: "+ (ツ)" while one is
             // copied and not in the tab yet (owner, 2026-12-01: a bare + said nothing).
-            val copied = remember(change, tab, ui.clip) { Faces.copied(ctx) }?.takeIf { it !in items }
+            val copied = remember(change, tab, ui.inboxVersion) { Faces.copied(ctx) }?.takeIf { it !in items }
             if (group != null && copied != null) {
                 Text(
                     "+ $copied",
@@ -1052,9 +1002,8 @@ private fun KeyRow(name: String, title: String, version: Int, open: Boolean, tog
                 if (!text.isNullOrEmpty() && !text.contains(' ')) {
                     uk.ccez.keys.learn.Secrets.set(ctx, name, text)
                     hint = uk.ccez.keys.learn.Secrets.hint(ctx, name)
-                    // A key never stays in the clipboard history or the chip.
+                    // A key never stays in the clipboard history.
                     uk.ccez.keys.learn.Clips.remove(ctx, text)
-                    App.instance.clearClipChip?.invoke()
                     toggle()
                 }
             }
@@ -1331,6 +1280,7 @@ internal object Icons {
     val pin = stroke("M9 4h6l-1 5 3 3H7l3-3z", "M12 12v8")
     val trash = stroke("M5 7h14", "M10 7V5h4v2", "M7 7l1 12h8l1-12")
     val clip = stroke("M7 4h10a2 2 0 0 1 2 2v13a2 2 0 0 1 -2 2h-10a2 2 0 0 1 -2 -2v-13a2 2 0 0 1 2 -2z", "M9 4V3h6v1", "M9 10h6M9 14h6")
+    val paste = stroke("M8 5H5a1 1 0 0 0-1 1v14a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1V6a1 1 0 0 0-1-1h-3", "M8 3h8v4H8z", "M12 10v7m-3-3 3 3 3-3")
     val gear = stroke(
         "M15 12a3 3 0 1 1 -6 0a3 3 0 1 1 6 0z",
         "M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z",
