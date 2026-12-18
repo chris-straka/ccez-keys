@@ -125,7 +125,7 @@ final class KeyboardMenu: NSObject, NSMenuDelegate {
         self.action = action
     }
 
-    func start() {
+    func start(visible: Bool) {
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         NSApp.servicesProvider = self
         item.autosaveName = "Keyboard"
@@ -133,6 +133,7 @@ final class KeyboardMenu: NSObject, NSMenuDelegate {
         menu.delegate = self
         item.menu = menu
         status = item
+        item.isVisible = visible
         for name in [
             kTISNotifySelectedKeyboardInputSourceChanged, kTISNotifyEnabledKeyboardInputSourcesChanged,
         ] {
@@ -173,6 +174,10 @@ final class KeyboardMenu: NSObject, NSMenuDelegate {
             menu.addItem(withTitle: message, action: nil, keyEquivalent: "")
         }
         menu.popUp(positioning: nil, at: NSEvent.mouseLocation, in: nil)
+    }
+
+    func setMenuBarVisible(_ visible: Bool) {
+        status?.isVisible = visible
     }
 
     @objc private func inputChanged(_ note: Notification) { updateBadge() }
@@ -307,10 +312,15 @@ final class KeyboardMenu: NSObject, NSMenuDelegate {
 @MainActor private var owner: KeyboardMenu?
 
 @MainActor @_cdecl("keys_start_menu")
-func startMenu(_ populate: @escaping Populate, _ action: @escaping Action) {
+func startMenu(_ populate: @escaping Populate, _ action: @escaping Action, _ visible: UInt8) {
     let controller = KeyboardMenu(populate: populate, action: action)
     owner = controller
-    controller.start()
+    controller.start(visible: visible != 0)
+}
+
+@MainActor @_cdecl("keys_set_menu_bar_visible")
+func setMenuBarVisible(_ visible: UInt8) {
+    owner?.setMenuBarVisible(visible != 0)
 }
 
 @MainActor @_cdecl("keys_append_menu")

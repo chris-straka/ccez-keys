@@ -1333,7 +1333,8 @@ mod app {
 
         sync_front_app(app);
         // An independent status item. No shared settings, login or quit with Clip.
-        unsafe { keys_start_menu(populate_menu, menu_action) };
+        let menu_bar_visible = !app.prefs.borrow().hide_menu_bar;
+        unsafe { keys_start_menu(populate_menu, menu_action, menu_bar_visible as u8) };
         start_observers(app);
         start_ax_thread(
             app.awake.clone(),
@@ -1577,7 +1578,8 @@ mod app {
     use std::ffi::{CStr, c_char, c_void};
 
     unsafe extern "C" {
-        fn keys_start_menu(populate: extern "C" fn(*mut c_void), action: extern "C" fn(*const c_char, *const c_char));
+        fn keys_start_menu(populate: extern "C" fn(*mut c_void), action: extern "C" fn(*const c_char, *const c_char), visible: u8);
+        fn keys_set_menu_bar_visible(visible: u8);
         fn keys_show_words(bytes: *const u8, len: usize);
         fn keys_append_menu(menu: *mut c_void, bytes: *const u8, len: usize);
     }
@@ -1787,6 +1789,14 @@ mod app {
                 let _ = std::process::Command::new("open").arg("x-apple.systempreferences:com.apple.Localization-Settings.extension").spawn();
             }
             "login" => set_login(!login_on()),
+            "hide_menu_bar" => {
+                {
+                    let mut p = app.prefs.borrow_mut();
+                    p.hide_menu_bar = true;
+                    p.save(&dirs());
+                }
+                unsafe { keys_set_menu_bar_visible(0) };
+            }
             "quit" => return Ok(true),
             _ if id.starts_with("shown=") => {
                 let n: usize = id.trim_start_matches("shown=").parse().map_err(|_| format!("bad {id}"))?;

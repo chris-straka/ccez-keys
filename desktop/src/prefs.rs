@@ -41,6 +41,8 @@ pub struct Prefs {
     pub words_hide_shots: bool,
     /// ⌥⏎ translates in place into the first learning language. Retain the original preference key.
     pub chat_swap: bool,
+    /// Hide the menu bar status item. Translation, shortcuts and Services stay on.
+    pub hide_menu_bar: bool,
 }
 
 impl Default for Prefs {
@@ -62,6 +64,7 @@ impl Default for Prefs {
             words_video: true,
             words_hide_shots: true,
             chat_swap: true,
+            hide_menu_bar: false,
         }
     }
 }
@@ -111,11 +114,12 @@ impl Prefs {
             words_video: v["words_video"].as_bool().unwrap_or(d.words_video),
             words_hide_shots: v["words_hide_shots"].as_bool().unwrap_or(d.words_hide_shots),
             chat_swap: v["chat_swap"].as_bool().unwrap_or(d.chat_swap),
+            hide_menu_bar: v["hide_menu_bar"].as_bool().unwrap_or(d.hide_menu_bar),
         }
     }
 
     pub fn save(&self, dir: &std::path::Path) {
-        let v = serde_json::json!({"shown": self.shown, "readings": self.readings, "off": self.off, "on": self.on, "paused": self.paused, "shortcut": self.shortcut, "login_set": self.login_set, "selection": self.selection, "speak": self.speak, "words_on_screen": self.words_on_screen, "words_break": self.words_break, "words_langs": self.words_langs, "words_typing": self.words_typing, "words_video": self.words_video, "words_hide_shots": self.words_hide_shots, "chat_swap": self.chat_swap});
+        let v = serde_json::json!({"shown": self.shown, "readings": self.readings, "off": self.off, "on": self.on, "paused": self.paused, "shortcut": self.shortcut, "login_set": self.login_set, "selection": self.selection, "speak": self.speak, "words_on_screen": self.words_on_screen, "words_break": self.words_break, "words_langs": self.words_langs, "words_typing": self.words_typing, "words_video": self.words_video, "words_hide_shots": self.words_hide_shots, "chat_swap": self.chat_swap, "hide_menu_bar": self.hide_menu_bar});
         let tmp = path(dir).with_extension("tmp");
         if std::fs::write(&tmp, v.to_string()).is_ok() {
             let _ = std::fs::rename(&tmp, path(dir));
@@ -164,6 +168,18 @@ mod tests {
         assert!(!p.listening(false));
         assert!(!p.toggle_translation(true));
         assert!(!p.paused);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn hide_menu_bar_defaults_off_and_remembers_true() {
+        let dir = std::env::temp_dir().join(format!("keys-menu-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        assert!(!Prefs::default().hide_menu_bar);
+        let mut p = Prefs::default();
+        p.hide_menu_bar = true;
+        p.save(&dir);
+        assert!(Prefs::load(&dir).hide_menu_bar);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

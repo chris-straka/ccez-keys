@@ -208,8 +208,13 @@ want. Pause is not the right word for it." So:
   selection, word actions and in-place translation. “Off in [app]” appears in
   automatic mode. With “Only after ⌘⌘” on, it appears only for blocked
   apps so you can clear an exclusion that would prevent ⌘⌘ from working.
-  Words on screen, Open at login and Quit belong to ccez-keys. There is
-  no shared menu socket or dependency on ccez-clip.
+  Words on screen, Open at login, Hide Menu Bar Icon and Quit belong to
+  ccez-keys. There is no shared menu socket or dependency on ccez-clip.
+- **Hide Menu Bar Icon** removes the status item at once and is remembered
+  in `mac.json` (`hide_menu_bar`). Previews, shortcuts and Services stay on;
+  only the menu bar menu is gone. To bring the icon back, set
+  `"hide_menu_bar": false` in `~/Library/Application Support/ccez-keys/mac.json`
+  and restart Keys Translate.
 
 ## Translate as I type
 

@@ -174,6 +174,7 @@ pub fn build_menu(s: &MenuState) -> Vec<Node> {
     items.push(Node::Sep);
     items.push(Node::Action { id: "keyboard_settings".into(), title: "Open Keyboard Settings…".into(), arg: None });
     items.push(Node::Check { id: "login".into(), title: "Open at login".into(), checked: s.login_on, arg: None });
+    items.push(Node::Action { id: "hide_menu_bar".into(), title: "Hide Menu Bar Icon".into(), arg: None });
     items.push(Node::Action { id: "quit".into(), title: "Quit Keys Translate".into(), arg: None });
     items
 }
@@ -230,8 +231,10 @@ mod tests {
         assert_eq!(json[2]["title"], "Previous language");
         assert_eq!(json[3]["items"][0]["id"], "shortcut");
         let n = json.len();
-        assert_eq!(json[n - 3]["id"], "keyboard_settings");
-        assert_eq!(json[n - 2]["id"], "login");
+        assert_eq!(json[n - 4]["id"], "keyboard_settings");
+        assert_eq!(json[n - 3]["id"], "login");
+        assert_eq!(json[n - 2]["id"], "hide_menu_bar");
+        assert_eq!(json[n - 2]["title"], "Hide Menu Bar Icon");
         assert_eq!(json[n - 1]["id"], "quit");
     }
 
