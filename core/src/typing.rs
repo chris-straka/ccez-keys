@@ -99,7 +99,7 @@ impl Lang {
         self.lex.knows(word) && !self.removed(word)
     }
 
-    fn removed(&self, word: &str) -> bool {
+    pub(crate) fn removed(&self, word: &str) -> bool {
         !self.user.removed.is_empty() && self.user.removed.contains(&word.to_lowercase())
     }
 }
@@ -320,13 +320,15 @@ fn rank(lang: &Lang, others: &[&Lang], typed: &str, ctx: &Context, keys: &Neighb
     ranked.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
     // A fix taken back (backspace after it) teaches the word as typed: trusted from then on.
     let taught = lang.user.words.get(typed).or_else(|| lang.user.used.get(typed)).is_some_and(|n| *n >= ACCEPT);
-    let fix = lang.fixes.get(&typed.to_lowercase()).filter(|f| !taught && (!editing || !lang.removed(f))).map(|f| with_case(typed, f));
+    let fix = lang.fixes.get(&typed.to_lowercase()).filter(|f| !taught && !lang.removed(f)).map(|f| with_case(typed, f));
     // Two words typed as one ("Donnezmoi", "jesuis"), when it's no word anywhere.
     // A rare "word" of the lists that is two very common words run together
     // ("inthe", "ofthe": the web writes them) counts as no word for this.
     let run_together = own.is_some_and(|o| o < RARE) && other.is_none();
     let joined = if (own.is_none() && !typed_known || run_together) && n >= 3 {
-        join(lang, typed, keys).filter(|j| !run_together || j.sure && j.word.contains(' ') && own.is_some_and(|o| j.score >= o + RUN_TOGETHER))
+        join(lang, typed, keys)
+            .filter(|j| !lang.removed(&j.word))
+            .filter(|j| !run_together || j.sure && j.word.contains(' ') && own.is_some_and(|o| j.score >= o + RUN_TOGETHER))
     } else {
         None
     };
@@ -699,7 +701,7 @@ pub fn forget(user: &mut UserWords, word: &str) -> bool {
 
 /// Takes `word` out of the suggestions (a word saved by mistake,
 /// "ccezkeys" for "ccez-keys"): forgotten if typing taught it, and never
-/// offered again, until it's typed and held to save it.
+/// offered again until explicitly saved.
 pub fn remove(lang: &mut Lang, word: &str) {
     forget(&mut lang.user, word);
     let lower = word.to_lowercase();
@@ -708,7 +710,7 @@ pub fn remove(lang: &mut Lang, word: &str) {
 }
 
 /// A word the owner kept. `strong` when they undid a correction to keep
-/// it, or held it to save it: trusted at once (and back in the
+/// it, or picked it as typed: trusted at once (and back in the
 /// suggestions if it was taken out).
 pub fn learn(lang: &mut Lang, prev: &str, word: &str, strong: bool) {
     if !word.chars().any(|c| c.is_alphabetic()) || word.chars().count() > 40 {

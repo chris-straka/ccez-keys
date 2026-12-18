@@ -48,8 +48,6 @@ class UiState {
     var voice by mutableStateOf<uk.ccez.keys.learn.VoiceState?>(null)
     /** An Ask chat is open: the keys type into it. */
     var ask by mutableStateOf<uk.ccez.keys.learn.AskState?>(null)
-    /** A suggestion held: the bar offers to take it out of the suggestions. */
-    var remove by mutableStateOf<String?>(null)
     /** A picture held in the clipboard panel, shown large. */
     var bigPicture by mutableStateOf<android.net.Uri?>(null)
 }

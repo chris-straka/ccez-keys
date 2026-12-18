@@ -94,6 +94,7 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
         set(v) { if (field != v) { field = v; invalidate() } }
     /** Swipe typing (Settings). */
     var swipe = false
+    var countTaps = false
     private var swiping = false
     private val trail = android.graphics.Path()
     private var swipePath = StringBuilder()
@@ -322,6 +323,7 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
     override fun onTouchEvent(e: MotionEvent): Boolean {
         when (e.actionMasked) {
             MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> {
+                val delay = android.os.SystemClock.uptimeMillis() - e.eventTime
                 // A second finger: the first one's key counts as typed now.
                 if (pressed != null) release(commit = popup == null && !held)
                 val i = e.actionIndex
@@ -331,7 +333,10 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
                 downX = e.getX(i)
                 downY = e.getY(i)
                 downAt = android.os.SystemClock.uptimeMillis()
-                if (p.key.kind == KeyKind.CHAR) Stats.tap((downX - p.face.centerX()) / p.face.width(), (downY - p.face.centerY()) / p.face.height(), p.row)
+                if (countTaps && p.key.kind == KeyKind.CHAR) {
+                    Stats.tap((downX - p.face.centerX()) / p.face.width(), (downY - p.face.centerY()) / p.face.height(),
+                        p.row, p.cell.centerX() < width / 2f, e.actionMasked == MotionEvent.ACTION_POINTER_DOWN, delay)
+                }
                 swiped = 0f
                 held = false
                 listener.onPress(p.key)
@@ -391,7 +396,10 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
             MotionEvent.ACTION_UP, MotionEvent.ACTION_POINTER_UP -> {
                 if (e.getPointerId(e.actionIndex) == pointerId) release(commit = true)
             }
-            MotionEvent.ACTION_CANCEL -> release(commit = false)
+            MotionEvent.ACTION_CANCEL -> {
+                if (countTaps && pressed?.key?.kind == KeyKind.CHAR) Stats.cancelledTap()
+                release(commit = false)
+            }
         }
         return true
     }

@@ -16,6 +16,17 @@ Swipe the suggestions for camera and dictation. The middle suggests
 sentence starters on a new line and after a sentence. Over time, words
 you often start with move up the list.
 
+One or two suggestions use the whole space between the clipboard buttons.
+Hold a suggestion to remove it. Tap your spelling to keep it. Type `pizza`
+and tap 🍕 to replace the word. After a space, tapping 🍕 keeps the word
+and adds the emoji. `:pizza` still works.
+
+The face key opens 😀, with 🥳 🎉 🎊 🎈 near the top. Tap 👍 for hands or
+`(˶ᵔ ᵕ ᵔ˶)` for text faces. In the [picker](docs/layout.html#emoji), tap
+the sparkle to browse combinations. Tap to save, tap again to deselect,
+then ✓ to see your choices first. Tap a saved face to type it. Backspace
+immediately afterwards removes the face and its added spaces together.
+
 Private browser searches use the phone's translator. The preview is
 read-only there, with no saved translations, learning, AI or Mac requests.
 Passwords and secret-looking text get no preview. Punctuation is grey.

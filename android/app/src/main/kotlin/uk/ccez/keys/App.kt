@@ -45,6 +45,7 @@ class App : Application() {
         log("info", "start", "version" to BuildConfig.VERSION_NAME)
         keepMainThreadAlive()
         loadLanguages()
+        scope.launch { uk.ccez.keys.learn.Emoji.prepare() }
         scope.launch { Pronunciations.discardLegacy(cacheDir) }
     }
 
@@ -166,7 +167,12 @@ object Stats {
     // sums only, never which keys (for tuning the keys to the owner's thumbs).
     private var taps = 0
     private var edge = 0
+    private var overlaps = 0
+    private var cancelled = 0
+    private var late = 0
     private var sumDx = 0f
+    private val sideDx = FloatArray(2)
+    private val sideN = IntArray(2)
     private val rowDy = FloatArray(4)
     private val rowN = IntArray(4)
     val deletes = java.util.concurrent.atomic.AtomicInteger()
@@ -175,22 +181,37 @@ object Stats {
     val picks = java.util.concurrent.atomic.AtomicInteger()
 
     /** A letter tapped: how far from its key's centre (in key widths and heights, down and right positive), on which row. */
-    @Synchronized fun tap(dx: Float, dy: Float, row: Int) {
+    @Synchronized fun tap(dx: Float, dy: Float, row: Int, left: Boolean, overlap: Boolean, delayMs: Long) {
         taps++
+        if (overlap) overlaps++
+        if (delayMs >= 32) late++
         sumDx += dx
+        // Opposite offsets on the two halves can cancel in the overall mean.
+        val side = if (left) 0 else 1
+        sideDx[side] += dx
+        sideN[side]++
         if (row in rowDy.indices) { rowDy[row] += dy; rowN[row]++ }
         if (kotlin.math.abs(dx) > 0.35f || kotlin.math.abs(dy) > 0.35f) edge++
     }
+
+    @Synchronized fun cancelledTap() { cancelled++ }
 
     @Synchronized private fun flushTaps() {
         val d = deletes.getAndSet(0)
         val f = fixes.getAndSet(0)
         val u = undone.getAndSet(0)
         val p = picks.getAndSet(0)
-        if (taps < 20) { taps = 0; edge = 0; sumDx = 0f; rowDy.fill(0f); rowN.fill(0); return }
         fun pct(v: Float) = (v * 100).toInt()
-        val rows = rowN.indices.filter { rowN[it] > 0 }.joinToString(" ") { "${it}:${pct(rowDy[it] / rowN[it])}" }
-        App.instance.log("info", "typing-taps", "taps" to taps, "dx_pct" to pct(sumDx / taps), "dy_pct_by_row" to rows, "edge_pct" to edge * 100 / taps, "deletes" to d, "fixes" to f, "undone" to u, "picks" to p)
+        if (taps >= 20) {
+            val rows = rowN.indices.filter { rowN[it] > 0 }.joinToString(" ") { "${it}:${pct(rowDy[it] / rowN[it])}" }
+            val sides = sideN.indices.filter { sideN[it] >= 5 }.joinToString(" ") { "${it}:${pct(sideDx[it] / sideN[it])}" }
+            App.instance.log("info", "typing-taps", "taps" to taps, "dx_pct" to pct(sumDx / taps), "dy_pct_by_row" to rows,
+                "dx_pct_by_side" to sides,
+                "edge_pct" to edge * 100 / taps, "deletes" to d, "fixes" to f, "undone" to u, "picks" to p,
+                "overlaps" to overlaps, "cancelled" to cancelled, "late_32ms" to late)
+        }
+        overlaps = 0; cancelled = 0; late = 0
+        sideDx.fill(0f); sideN.fill(0)
         taps = 0; edge = 0; sumDx = 0f; rowDy.fill(0f); rowN.fill(0)
     }
 

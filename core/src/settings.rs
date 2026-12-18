@@ -97,7 +97,7 @@ pub const DEFS: &[Def] = &[
         about: "The owner's update service (it installs new releases over adb when the keyboard is closed). Empty: none.",
     },
     Def { key: "updates.self", kind: Kind::Bool, default: || json!(false), about: "The keyboard installs releases itself (Android's Play Protect may ask each time)." },
-    Def { key: "apps.chat", kind: Kind::List, default: || json!(CHAT_APPS), about: "Apps where the face key opens kaomoji first." },
+    Def { key: "apps.chat", kind: Kind::List, default: || json!(CHAT_APPS), about: "Apps where a message can suggest a matching kaomoji." },
 ];
 
 pub fn def(key: &str) -> Option<&'static Def> {

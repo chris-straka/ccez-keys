@@ -57,6 +57,9 @@ figure, section { scroll-margin-top: 80px; }
 /* suggestions */
 .sugg { display: grid; grid-template-columns: 1fr 1.25fr 1fr; align-items: stretch; height: 46px; border-bottom: 1px solid #1c1c1c; }
 .sugg:not(.tall) { grid-template-columns: 44px 1fr 1.25fr 1fr 44px; }
+.sugg.pair { grid-template-columns: 44px 1fr 1fr 44px; }
+.sugg.pair > div { font-size: 13px; overflow-wrap: anywhere; text-align: center; line-height: 17px; }
+.sugg .emoji { font-size: 24px; cursor: pointer; }
 .sugg > span { display: grid; place-items: center; color: var(--k-mut); }
 .sugg > span:first-child, .tools > span:first-child { color: var(--k-acc); }
 .sugg > div { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px; font-size: 15px; min-width: 0; padding: 0 4px; position: relative; }
@@ -149,11 +152,18 @@ svg.i { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-widt
 .key.face svg.i { width: 18px; height: 18px; }
 /* kaomoji panel */
 .kpanel { padding: 6px 5px 0; display: grid; gap: 9px; }
-.ktabs { display: flex; gap: 4px; overflow: hidden; font-size: 11px; color: var(--k-mut); }
-.ktabs span { padding: 5px 7px; border-radius: 12px; white-space: nowrap; }
-.ktabs .on { background: #2c2c2e; color: var(--k-fg); }
-.kgrid { display: flex; flex-wrap: wrap; gap: 6px; height: 108px; overflow: hidden; align-content: flex-start; }
-.kgrid span { flex: 1 1 auto; text-align: center; background: var(--k-key); border-radius: 8px; padding: 8px; line-height: 16px; font-size: 13.5px; white-space: nowrap; }
+.etabs { display: flex; justify-content: center; gap: 8px; }
+.etabs button { background: transparent; border: 0; width: 56px; height: 32px; font-size: 19px; border-radius: 12px; cursor: pointer; }
+.etabs [aria-pressed=true] { background: var(--k-key); }
+.etabs button:nth-child(3) { width: 108px; color: var(--k-fg); font-size: 15px; }
+.etabs button:last-child { color: var(--k-acc); font-size: 22px; }
+.egrid { display: grid; grid-template-columns: repeat(8, 1fr); grid-auto-rows: 42px; height: 126px; overflow-y: auto; scroll-snap-type: y mandatory; scrollbar-width: none; }
+.egrid span { display: grid; place-items: center; font-size: 25px; scroll-snap-align: start; }
+.egrid.text { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.egrid button { border-radius: 8px; background: var(--k-key); color: var(--k-fg); font: 15px Arial, "Hiragino Sans", sans-serif; border: none; margin: 3px; white-space: pre; cursor: pointer; scroll-snap-align: start; padding: 0; }
+.egrid button[aria-pressed=true] { background: #3a2a2a; color: var(--k-acc); box-shadow: inset 0 0 0 1px var(--k-acc); }
+.egrid .wide { grid-column: 1 / -1; }
+.egrid .flower { letter-spacing: 1px; font-size: 17px; }
 .kbottom { display: flex; gap: 5px; padding: 0 2px; }
 .kbottom .key { height: 38px; }
 /* camera text */
@@ -512,13 +522,45 @@ svg.i { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-widt
       <figcaption><b>Typing Japanese</b>Romaji in, kana and kanji out, as on SwiftKey. Each choice shows its reading and meaning. The strip shows what you wrote in English, so you can check it says what you meant.</figcaption>
     </figure>
 
+    <figure id="emoji">
+      <div class="ph">
+        <div class="app">
+          <div class="appbar"><span class="av" style="background:#7a4a5a">L</span>Léa · Messages</div>
+          <div class="bub">On mange quoi ce soir ?</div>
+          <div class="field"><span class="t">Une <span id="pizza">pizza</span><span class="caret"></span></span><span class="send"></span></div>
+        </div>
+        <div class="kb">
+          <div class="sugg"><div>pizzas</div><div class="mid">pizza</div><div class="emoji">🍕</div></div>
+          <div class="kpanel">
+            <div class="etabs"><button>😀</button><button>👍</button><button>(˶ᵔ ᵕ ᵔ˶)</button><button aria-label="Add text faces">✧</button></div>
+            <div class="egrid"></div>
+            <div class="kbottom2" data-space="Français"></div>
+          </div>
+        </div>
+      </div>
+      <figcaption><b>Emoji and text faces</b>Tap 🍕 to replace pizza. Tap ✧ and pick as many text faces as you like. Tap ✓ for your collection.</figcaption>
+    </figure>
+
+    <figure id="two-words">
+      <div class="ph">
+        <div class="app">
+          <div class="field"><span class="t">accompagnemen<span class="caret"></span></span><span class="send"></span></div>
+        </div>
+        <div class="kb">
+          <div class="sugg pair"><div>accompagnemen</div><div class="mid">accompagnement</div></div>
+          <div class="keys" data-space="Français"></div>
+        </div>
+      </div>
+      <figcaption><b>Two suggestions</b>Two words split the row. Hold a suggestion to remove it.</figcaption>
+    </figure>
+
     <!-- D: kaomoji in a chat app -->
     <figure id="kaomoji">
       <div class="ph">
         <div class="app">
           <div class="appbar"><span class="av" style="background:#3a7a5a">J</span>Jess · TextNow</div>
-          <div class="bub">soooo??? did they call</div>
-          <div class="field"><span class="t">omg i got the job (ﾉ◕ヮ◕)ﾉ*:･ﾟ✧<span class="caret"></span></span><span class="send"></span></div>
+          <div class="bub">Alors, ils ont appelé ?</div>
+          <div class="field"><span class="t">J’ai eu le poste ! <span id="picked-face">(ﾉ◕ヮ◕)ﾉ*:･ﾟ✧</span><span class="caret"></span></span><span class="send"></span></div>
         </div>
         <div class="kb">
           <div class="strip">
@@ -537,19 +579,10 @@ svg.i { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-widt
             <div class="mid">!!</div>
             <div class="kao">ᕦ(ò_óˇ)ᕤ</div>
           </div>
-          <div class="kpanel">
-            <div class="ktabs"><span class="on">recent</span><span>(◕‿◕)</span><span>(╥﹏╥)</span><span>♡</span><span>(╬ Ò﹏Ó)</span><span>ʕ•ᴥ•ʔ</span><span>¯\_(ツ)_/¯</span></div>
-            <div class="kgrid">
-              <span>(ﾉ◕ヮ◕)ﾉ*:･ﾟ✧</span><span>٩(ˊᗜˋ*)و</span><span>(ᵔᴥᵔ)</span>
-              <span>(╥﹏╥)</span><span>¯\_(ツ)_/¯</span><span>(っ˘ω˘ς)</span>
-              <span>(￣▽￣)ノ</span><span>( ˘ ³˘)♥</span><span>ʕ•ᴥ•ʔ</span>
-              <span>(｡•̀ᴗ-)✧</span><span>(•_•)</span><span>(✿◠‿◠)</span>
-            </div>
-            <div class="kbottom2" data-space="English"></div>
-          </div>
+          <div class="kpanel"></div>
         </div>
       </div>
-      <figcaption><b>Kaomoji</b>The face key swaps the keys for kaomoji in the same space, so your message keeps its room. ABC, in the same spot, swaps back. Tap pastes. In chat apps (TextNow, Messages, Discord, Telegram, WeChat, WhatsApp, Messenger, Instagram) it opens kaomoji first, elsewhere emoji, and kaomoji turn up in suggestions when a message fits one.</figcaption>
+      <figcaption><b>Kaomoji</b>Open (˶ᵔ ᵕ ᵔ˶) to type a saved face. ABC returns to the keys. In chat apps a matching kaomoji can appear in suggestions.</figcaption>
     </figure>
 
     <!-- F: starting another sentence -->
@@ -865,6 +898,51 @@ svg.i { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-widt
 </div>
 
 <script>
+const samples = [
+  '😀 😂 🤣 😊 😍 🥰 😘 😎 🥳 🎉 🎊 🎈 🤔 😅 😭 😢 😡 😴 🥲 🙃 😉 😌 😬 🙄 😮 😳 🥺 🤯 🤗 🤭 😇 🤤 😤 🫠 🫡 😃 😄 😁 😆 🙂',
+  '👍 👎 👏 🙌 🙏 👌 ✌️ 🤞 🤟 🤙 👊 ✊ 💪 👋 🤝 ☝️ 👉 👈 👆 👇 ✋ 🤲 🫶 ✍️ 🤚 🖐️ 🖖 🫱 🫲 🫳 🫴 🫷 🫸 🤌 🤏 🫰 🤘 🖕 🫵 🤛 🤜 👐 💅 🤳'
+];
+const designs = ['˶˃ ᵕ ˂˶','˶ᵔ ᵕ ᵔ˶','｡•̀ᴗ-','˶◎ ᵕ ◎˶','๑˃ᴗ˂๑','˶◍ ᵕ ◍˶','˶@ ᵕ @˶','˶ᵕ ᴗ ᵕ˶','˶◉ ᵕ ◉˶','˶꩜ ᵕ ꩜˶','˶ᵒ ᵕ ᵒ˶','˶• ᴗ •˶','˶> ᵕ <˶','˶˘ ³˘˶','˶✧ ᵕ ✧˶','◕‿◕✿','@_@',',,> ᴗ <,,','๑❛ᴗ❛๑','๑•ᴗ•๑'];
+const poses = [f => `٩(${f})۶`, f => `(っ${f})っ☆`, f => `(ﾉ${f})ﾉ✧`, f => `ヾ(${f})ノ⋆`, f => `(づ${f})づ☆`, f => `(${f})و ̑̑`, f => `٩(${f})و`, f => `ପ(${f})ଓ✧`, f => `(${f})`];
+const generated = new Set([
+  '٩(◕‿◕✿)۶','(っ˶˃ ᵕ ˂˶)っ☆','(ﾉ,,> ᴗ <,,)ﾉ✧','ヾ(๑❛ᴗ❛๑)ノ⋆','(づ@_@)づ☆','(˶ᵔ ᵕ ᵔ˶)و ̑̑',
+  '(◕‿◕✿)','(@_@)','(,,> ᴗ <,,)','٩(๑❛ᴗ❛๑)۶','⊹ ₊  ⁺‧₊˚ ♡ ପ(๑•ᴗ•๑)ଓ ♡˚₊‧⁺ ₊ ⊹',
+  ...poses.flatMap((_, j) => designs.map((f, i) => poses[(i+j)%poses.length](f)))
+]);
+const stock = ['(｡•̀ᴗ-)✧','٩(ˊᗜˋ*)و','(•̀ᴗ•́)و ̑̑','(ﾉ◕ヮ◕)ﾉ*:･ﾟ✧','(◕‿◕)','(ᵔᴥᵔ)','(✿◠‿◠)','(＾▽＾)','(￣▽￣)ノ'];
+document.querySelector('#kaomoji .kpanel').replaceWith(document.querySelector('#emoji .kpanel').cloneNode(true));
+function initFaces(panel, output, initial) {
+  const emojiTabs = panel.querySelectorAll('.etabs button');
+  const grid = panel.querySelector('.egrid');
+  const saved = new Set();
+  function openFaces(i) {
+    emojiTabs.forEach((t, n) => t.setAttribute('aria-pressed', i === n));
+    emojiTabs[3].textContent = i === 3 ? '✓' : '✧';
+    emojiTabs[3].setAttribute('aria-label', i === 3 ? 'Done' : 'Add text faces');
+    grid.classList.toggle('text', i >= 2);
+    grid.replaceChildren();
+    const items = i < 2 ? samples[i].split(' ') : i === 3 ? generated : new Set([...saved, ...stock]);
+    for (const face of items) {
+      const tile = document.createElement(i < 2 ? 'span' : 'button');
+      tile.textContent = face.replace('◕‿◕', '◕ ‿ ◕');
+      if (face.length > 22) tile.className = 'wide';
+      if (face.includes('◕‿◕')) tile.classList.add('flower');
+      if (i === 3) tile.setAttribute('aria-pressed', saved.has(face));
+      tile.onclick = () => {
+        if (i !== 3) { output.textContent = face; return; }
+        if (saved.has(face)) saved.delete(face); else saved.add(face);
+        tile.setAttribute('aria-pressed', saved.has(face));
+      };
+      grid.append(tile);
+    }
+    grid.scrollTop = 0;
+  }
+  emojiTabs.forEach((tab, i) => tab.onclick = () => openFaces(i === 3 && tab.textContent === '✓' ? 2 : i));
+  openFaces(initial);
+}
+initFaces(document.querySelector('#emoji'), document.querySelector('#pizza'), 0);
+initFaces(document.querySelector('#kaomoji'), document.querySelector('#picked-face'), 2);
+document.querySelector('#emoji .emoji').onclick = () => document.querySelector('#pizza').textContent = '🍕';
 for (const row of document.querySelectorAll('.card .acts')) {
   const choices = row.querySelectorAll('button');
   for (const button of choices) button.onclick = () => {
@@ -1123,7 +1201,7 @@ function bottom(space, auto, abc) {
   const dot = auto ? '<span class="auto"></span>' : '';
   return `<div class="row"><span class="key mod" style="flex:1.3">?123</span>${face}<span class="key mod" style="flex:.8">,</span><span class="key space"><span class="lg"><em>‹</em><span>${space}${dot}</span><em>›</em></span></span><span class="key mod" style="flex:.8">.</span><span class="key enter">↵</span></div>`;
 }
-document.querySelectorAll('.kbottom2').forEach(k => { k.innerHTML = bottom(k.dataset.space, false, true); });
+document.querySelectorAll('.kbottom2').forEach(k => { k.innerHTML = '<div class="kbottom"><span class="key mod face" style="flex:1.3">ABC</span><span class="key mod" style="flex:.8">,</span><span class="key space"></span><span class="key mod" style="flex:.8">.</span><span class="key mod" style="flex:1.3">⌫</span><span class="key enter">↵</span></div>'; });
 document.querySelectorAll('.keys').forEach(k => {
   if (k.dataset.space === 'العربية') {
     k.innerHTML = ['ضصثقفغعهخحج', 'شسيبلاتنمكط', 'ئءؤرىةوزظد'].map((row, i) =>

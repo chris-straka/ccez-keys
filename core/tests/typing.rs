@@ -342,7 +342,7 @@ fn a_word_taken_out_of_the_suggestions() {
     e.remove_word("fr".into(), "ccezkeys".into());
     assert!(!offered("ccezk").contains(&"ccezkeys".to_string()));
     assert!(!e.knows_word("fr".into(), "ccezkeys".into()));
-    // Typing it again doesn't bring it back; holding it to save it does.
+    // Typing it again doesn't bring it back; picking it as typed does.
     e.learn("fr".into(), "".into(), "ccezkeys".into(), false);
     assert!(!offered("ccezk").contains(&"ccezkeys".to_string()));
     e.learn("fr".into(), "".into(), "ccezkeys".into(), true);
@@ -352,6 +352,11 @@ fn a_word_taken_out_of_the_suggestions() {
     e.remove_word("fr".into(), "bonjour".into());
     assert!(!offered("bonj").contains(&"bonjour".to_string()));
     assert_eq!(fix(&e, "fr", "bonjoru").as_deref().filter(|w| *w == "bonjour"), None);
+    // The space between two words can be supplied outside the lexicon.
+    assert!(offered("jesuis").contains(&"je suis".to_string()));
+    e.remove_word("fr".into(), "Je suis".into());
+    assert!(!offered("jesuis").contains(&"je suis".to_string()));
+    assert_ne!(fix(&e, "fr", "jesuis").as_deref(), Some("je suis"));
 }
 
 #[test]

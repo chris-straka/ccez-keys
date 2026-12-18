@@ -1,6 +1,7 @@
 package uk.ccez.keys
 
 import uk.ccez.keys.learn.ImageDelivery
+import uk.ccez.keys.learn.Emoji
 
 import android.media.AudioManager
 import android.os.Build
@@ -24,8 +25,14 @@ sealed interface Bar {
     data object Buttons : Bar
     /** Japanese/Chinese: words for what's typed, the first the likeliest. */
     data class Convert(val words: List<uk.ccez.keys.core.Conversion>) : Bar
-    /** Three cells; `typed` marks the cell that keeps the word as typed. */
-    data class Words(val left: String?, val mid: String?, val right: String?, val midIsFix: Boolean, val typed: String?) : Bar
+    /** Only populated cells share the row. A plain-word emoji leaves the typed spelling available. */
+    data class Words(
+        val left: String?, val mid: String?, val right: String?,
+        val typed: String? = null, val emoji: String? = null, val byName: Boolean = false,
+    ) : Bar {
+        fun visible(face: String?): List<String> =
+            listOfNotNull(left, mid, emoji ?: face ?: right).distinct()
+    }
 }
 
 /**
@@ -133,6 +140,7 @@ class Typist(private val service: KeysService, private val ui: UiState) : Keyboa
     private fun telexOn() = lang == "vi" && app.flag("typing.telex")
 
     private fun clearWord() {
+        dismissedTyped = null
         resumed = null
         resumedEnd = -1
         word.setLength(0)
@@ -177,7 +185,6 @@ class Typist(private val service: KeysService, private val ui: UiState) : Keyboa
         actedAt = SystemClock.uptimeMillis()
         editingWord = false
         deleting = false
-        ui.remove = null
         ui.pictureNotice = null
         if (keepReview) return
         // Typing: the word to review gives way to the translation strip.
@@ -193,9 +200,9 @@ class Typist(private val service: KeysService, private val ui: UiState) : Keyboa
         if (ui.review == null && ui.ask == null && !noLearn && !numeric && !rawKeys && app.flag("learning.strip") && fieldEmpty()) review(null)
     }
 
-    /** The field's connection, its text before the cursor remembered between edits (CachedInput). */
+    /** The field's connection, its text around the cursor remembered between edits (CachedInput). */
     private var cached: CachedInput? = null
-    private val ic: InputConnection? get() {
+    private val ic: CachedInput? get() {
         val raw = service.currentInputConnection ?: return null
         if (raw is CachedInput) return raw
         return cached?.takeIf { it.base === raw } ?: CachedInput(raw).also { it.base = raw; cached = it }
@@ -226,6 +233,7 @@ class Typist(private val service: KeysService, private val ui: UiState) : Keyboa
         swiped = null
         page = if (cls == InputType.TYPE_CLASS_NUMBER || cls == InputType.TYPE_CLASS_PHONE || cls == InputType.TYPE_CLASS_DATETIME) Page.SYMBOLS else Page.LETTERS
         clearWord()
+        lastFace = null
         fix = null
         autoSpace = false
         recent.clear()
@@ -238,7 +246,6 @@ class Typist(private val service: KeysService, private val ui: UiState) : Keyboa
         romajiSwitch = null
         ui.panel = Panel.KEYS
         ui.tools = false
-        ui.remove = null
         ui.face = null
         ui.pictureNotice = null
         ui.bigPicture = null
@@ -363,6 +370,7 @@ class Typist(private val service: KeysService, private val ui: UiState) : Keyboa
         view.layout = layout
         view.scale = (engine.setting("keyboard.height").toIntOrNull() ?: 100) / 100f
         view.swipe = app.flag("typing.swipe") && !converting()
+        view.countTaps = learnsHere() && !numeric && !rawKeys
         val langs = engine.typingLanguages()
         view.spaceLabel = uk.ccez.keys.ui.Langs.of(service, lang)?.own ?: lang
         view.showArrows = langs.size > 1
@@ -463,7 +471,8 @@ class Typist(private val service: KeysService, private val ui: UiState) : Keyboa
         // The strip, tips and capitals as after any word; then the swipe's other words in the bar.
         updateShift()
         updateBar()
-        ui.bar = Bar.Words(words.getOrNull(1), w, words.getOrNull(2), false, null)
+        ui.bar = Bar.Words(words.getOrNull(1), w, words.getOrNull(2))
+        ui.face = null
         autoSpace = true
     }
 
@@ -793,8 +802,7 @@ class Typist(private val service: KeysService, private val ui: UiState) : Keyboa
      * Words typed here may be learned: not where learning is refused, nor
      * where addresses, usernames and codes go (email and web fields, a single
      * line with no suggestions). Those went into the word store and the
-     * nightly backup (review, 2026-11-13). Saving a word by holding it is
-     * the owner's own act, and stays.
+     * nightly backup (review, 2026-11-13).
      */
     private fun learnsHere() = !noLearn && !noCorrect
 
@@ -1073,29 +1081,21 @@ class Typist(private val service: KeysService, private val ui: UiState) : Keyboa
         updateBar()
     }
 
-    /**
-     * A suggestion held: the word as typed, when it's no word yet, is saved
-     * to the suggestions (a buzz and a toast); any other word offers its removal.
-     */
-    fun holdWord(text: String, isTyped: Boolean) {
-        if (noLearn || password) return
-        buzz(HapticFeedbackConstants.LONG_PRESS)
-        if (isTyped && !engine.knowsWord(lang, text)) {
-            learn(lang, prevWord(word.length), text, true)
-            toast("Saved")
-            updateBar()
-        } else {
-            ui.remove = text
-        }
-    }
+    // The literal spelling normally stays available even outside the dictionary.
+    // Hide it for this composition too if it was the one the owner just removed.
+    private var dismissedTyped: String? = null
 
-    /** The held suggestion out of the suggestions. */
-    fun removeWord(text: String) {
-        ui.remove = null
-        engine.removeWord(lang, text)
-        app.scope.launch { engine.save() }
+    fun holdWord(text: String) {
+        val bar = ui.bar as? Bar.Words ?: return
+        if (noLearn || password || bar.byName || text == bar.emoji || text !in bar.visible(ui.face)) return
+        if (text == bar.typed) dismissedTyped = text
+        // A literal address or code shouldn't end up in the saved exclusion list.
+        if (text != bar.typed || learnsHere()) {
+            engine.removeWord(lang, text)
+            app.scope.launch { engine.save() }
+        }
         lastSuggest = null
-        buzz(HapticFeedbackConstants.CONFIRM)
+        buzz(HapticFeedbackConstants.LONG_PRESS)
         toast("Removed")
         updateBar()
     }
@@ -1172,6 +1172,29 @@ class Typist(private val service: KeysService, private val ui: UiState) : Keyboa
     /** The face just put in, as it went in (spaces too): backspace right after takes it all. */
     private var lastFace: String? = null
 
+    /** Before space, replace only the word still being composed. After space, append. */
+    fun pickEmoji(bar: Bar.Words) {
+        val face = bar.emoji ?: return
+        if (ui.bar != bar || password) return
+        if (bar.typed == null) {
+            insertFace(face)
+            return
+        }
+        val input = ic ?: return
+        val (head, typed) = lastWordOf(word.toString())
+        if (typed != bar.typed || input.getTextBeforeCursor(typed.length, 0)?.toString() != typed ||
+            !input.getSelectedText(0).isNullOrEmpty() || input.getTextAfterCursor(1, 0)?.firstOrNull()?.let(::isWordChar) == true) return
+        acted()
+        tick()
+        input.commitText(head + face, 1)
+        clearWord()
+        lastFace = face
+        fix = null
+        autoSpace = false
+        updateShift()
+        updateBar()
+    }
+
     fun insertFace(text: String) {
         acted()
         endWord(correct = false)
@@ -1188,7 +1211,6 @@ class Typist(private val service: KeysService, private val ui: UiState) : Keyboa
         val out = gap + text + tail
         ic.commitText(out, 1)
         lastFace = out
-        uk.ccez.keys.ui.Faces.used(service, text)
         updateShift()
         updateBar()
     }
@@ -1240,6 +1262,9 @@ class Typist(private val service: KeysService, private val ui: UiState) : Keyboa
             showConv()
             return
         }
+        if (word.isNotEmpty() && learnsHere() && !numeric && !rawKeys && !noSpaces()) {
+            ic?.readForSuggestions(word.toString())
+        }
         val sentence = if (password || newLine) "" else sentence()
         val plain = stripHere(sentence)
         // When the AI may be asked (owner, 2026-12-10: "too many DeepSeek requests"):
@@ -1252,7 +1277,9 @@ class Typist(private val service: KeysService, private val ui: UiState) : Keyboa
         tips.update(if (aiField) sentence else "", lang, allowed = plain && aiField, ended = sentence.trimEnd().lastOrNull()?.let { it in ".!?。！？" } == true, settled = settled, midWord = midWord)
         if (password) { ui.bar = Bar.Buttons; return }
         updateWords(newLine)
-        ui.face = if (ui.chatApp && app.flag("buttons.face")) uk.ccez.keys.learn.Kaomoji.suggest(service, sentence, uk.ccez.keys.ui.Faces.recent(service)) else null
+        ui.face = if (ui.chatApp && !noLearn && colon == null && (ui.bar as? Bar.Words)?.emoji == null && app.flag("buttons.face")) {
+            uk.ccez.keys.learn.Kaomoji.suggest(service, sentence)
+        } else null
     }
 
     /**
@@ -1271,6 +1298,7 @@ class Typist(private val service: KeysService, private val ui: UiState) : Keyboa
         around = null
         colon = null
         runsInto = null
+        var insideWord = false
         if (word.isNotEmpty() && !password && !numeric) {
             val ic = ic
             val typed = word.toString()
@@ -1279,17 +1307,18 @@ class Typist(private val service: KeysService, private val ui: UiState) : Keyboa
                 val found = uk.ccez.keys.learn.Emoji.named(typed)
                 if (found.isNotEmpty()) {
                     colon = typed
-                    ui.bar = Bar.Words(found.getOrNull(1), found[0], found.getOrNull(2), false, null)
+                    ui.bar = Bar.Words(found.getOrNull(1), found[0], found.getOrNull(2), byName = true)
                     return
                 }
             }
             // Typed in front of a word's end (owner, 2026-11-15: "dictatio|n"): whole words, the end in mind.
             val after = if (noSpaces() || noCorrect) "" else ic?.getTextAfterCursor(40, 0)?.toString().orEmpty().takeWhile(::isWordChar)
+            insideWord = after.isNotEmpty()
             if (after.isNotEmpty() && after.length < 40) {
                 val w = engine.suggestAround(lang, lastWordOf(typed).second, after, 3u)
                 if (w.isNotEmpty()) {
                     runsInto = after
-                    ui.bar = Bar.Words(w.getOrNull(1), w[0], w.getOrNull(2), false, null)
+                    ui.bar = Bar.Words(w.getOrNull(1), w[0], w.getOrNull(2))
                     return
                 }
             }
@@ -1313,7 +1342,7 @@ class Typist(private val service: KeysService, private val ui: UiState) : Keyboa
                 }
                 if (offered.isNotEmpty()) {
                     around = tail to head
-                    ui.bar = Bar.Words(offered.getOrNull(1), offered[0], offered.getOrNull(2), true, null)
+                    ui.bar = Bar.Words(offered.getOrNull(1), offered[0], offered.getOrNull(2))
                     return
                 }
             }
@@ -1325,7 +1354,13 @@ class Typist(private val service: KeysService, private val ui: UiState) : Keyboa
             val rest = s.words.filter { !it.equals(mid, ignoreCase = true) }
             val left = if (s.correction != null || !s.typedKnown && mid != typed) typed else rest.getOrNull(0)
             val right = rest.firstOrNull { !it.equals(left, ignoreCase = true) && !it.equals(typed, ignoreCase = true) }
-            ui.bar = Bar.Words(left, mid, right, s.correction != null, typed)
+            val emoji = if (learnsHere() && !insideWord) Emoji.forWord(typed)?.takeIf { app.flag("buttons.face") } else null
+            val bar = Bar.Words(left, mid, right, typed, emoji)
+            ui.bar = if (typed != dismissedTyped) bar else {
+                val remaining = listOfNotNull(left, mid, right).filterNot { it.equals(typed, ignoreCase = true) }
+                if (remaining.isEmpty() && emoji == null) Bar.Buttons
+                else Bar.Words(remaining.getOrNull(1), remaining.firstOrNull(), remaining.getOrNull(2), typed, emoji)
+            }
             return
         }
         val prev = when {
@@ -1336,7 +1371,10 @@ class Typist(private val service: KeysService, private val ui: UiState) : Keyboa
         val next = if (prev.isEmpty()) emptyList() else engine.predict(lang, prev).map {
             if (prev == SENTENCE_START && caps) it.replaceFirstChar { c -> c.uppercase() } else it
         }
-        ui.bar = if (next.isEmpty()) Bar.Buttons else Bar.Words(next.getOrNull(1), next[0], next.getOrNull(2), false, null)
+        val emoji = if (prev.isNotBlank() && learnsHere() && app.flag("buttons.face") &&
+            ic?.getTextBeforeCursor(1, 0)?.lastOrNull() == ' ') Emoji.forWord(prev) else null
+        ui.bar = if (next.isEmpty() && emoji == null) Bar.Buttons
+        else Bar.Words(next.getOrNull(1), next.firstOrNull(), next.getOrNull(2), emoji = emoji)
     }
 
     // --- capitals and the selection ---
@@ -1396,6 +1434,10 @@ class Typist(private val service: KeysService, private val ui: UiState) : Keyboa
     fun onSelection(oldStart: Int, newStart: Int, newEnd: Int, candStart: Int, candEnd: Int) {
         // The text may have changed without us (the app, another cursor): read it afresh.
         cached?.forget()
+        // The editor already confirmed our composition. A synchronous snapshot
+        // couldn't change this decision, even if the next key has arrived.
+        val composing = word.isNotEmpty() || conv.isNotEmpty() || romaji.isNotEmpty()
+        if (composing && candEnd != -1 && newStart == candEnd && newEnd == candEnd) return
         val now = selectionNow()
         // Old news (from an edit before the last keys): a newer report is on its way.
         if (now != null && (now.first != newStart || now.second != newEnd)) return
@@ -1403,9 +1445,7 @@ class Typist(private val service: KeysService, private val ui: UiState) : Keyboa
         // usual grace period for a key's own selection notification.
         val movedBack = !deleting && newStart in 0 until oldStart && newStart == newEnd
         val ours = !movedBack && SystemClock.uptimeMillis() - actedAt < 400
-        val composing = word.isNotEmpty() || conv.isNotEmpty() || romaji.isNotEmpty()
         if (composing) {
-            if (candEnd != -1 && newStart == candEnd && newEnd == candEnd) return
             // Late news of an edit before the word was taken up again: the app has it composing, the cursor at its end.
             val end = if (composingEnd != -1) composingEnd else resumedEnd
             if (ours && now != null && end != -1 && now.first == end && now.second == end) return

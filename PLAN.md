@@ -1,3 +1,28 @@
+# Android suggestions and faces, 2026-12-18
+
+- Hold a suggestion once to remove it. Tapping the spelling as typed keeps
+  it. Collapse empty cells, use equal halves for two choices, and fit long
+  spellings on up to two lines.
+- Offer 🍕 for `pizza` directly. Tapping it replaces the composing word;
+  after a space it adds the emoji instead. The phone matches whole words
+  locally. A colon still searches by prefix.
+- The two emoji tabs are faces and hands. Put celebrations with faces.
+  No Recent tab or automatic rearrangement. Display complete rows and skip
+  emoji that the phone would render as separate pieces.
+- The text-face tab combines the old groups. The sparkle opens a gallery of
+  expressions with different hands, stars and wings. Each tap toggles one
+  saved face. The checkmark returns to the collection. Keep the original
+  characters, including spaces and punctuation, when inserting.
+- During ordinary composition, read the two sides of the cursor in one
+  call when supported. A selection report that already confirms the end
+  of the composing word needs no extra call. `typing-taps` counts
+  overlapping presses, cancellations and presses delivered at least
+  32 ms late. `dx_pct_by_side` separates horizontal offsets for the left
+  and right halves (0 and 1, positive to the right, at least five taps
+  per half). Only field totals for at least 20 taps, with no key names.
+  These counts cover events that reach Keys. They can't see a tap the
+  touchscreen never registered.
+
 # Android keyboard, 2026-12-17
 
 - Paste reads the system clipboard on tap. History and its settings gear
@@ -99,16 +124,14 @@ into another word. Now 79.3% fixed, 324 wrong; the typo benchmark and
 - Tried and dropped: one vowel for another at 0.75 ("calculater"): +19
   misspellings, but 0.5-1 point off the thumb typos in each language.
 
-Not done, and what would tell: the keys take a tap where the finger went
-down and know nothing of where on the key it landed. `keys log` now has a
+Keys uses the position where the finger went down. `keys log` has a
 `typing-taps` line per field (sums only, never which keys): taps, their
 mean offset from the key's centre across and per row down (% of the key),
 the share landing in a key's outer part, deletes, fixes, fixes taken back,
 bar picks. A week of those says whether the keys should lean (thumbs
 usually land low and toward the middle) and how often a fix is undone.
-Each key also costs 14-17 ms in apps that answer slowly (two or three
-text reads per key: the cache is dropped on every edit and the text
-after the cursor isn't cached); in the test field it's 5 ms.
+In the December 11 test, handling a key took 14-17 ms in apps that
+answered slowly (two or three text reads per key) and 5 ms in the test field.
 
 # Owner notes, 2026-12-10 (from ccez-keeps): done
 
@@ -149,7 +172,7 @@ after the cursor isn't cached); in the test field it's 5 ms.
   sentence comes back. Corrections, the strip's wordings, card glosses and
   Ask all stay.
 
-# Owner note, 2026-12-01 (from ccez-keeps): emoji
+# Owner note, 2026-12-01 (from ccez-keeps): emoji (superseded December 18)
 
 "Not enough emojis on keyboard like no thumbs up. Idk what that plus
 button does in the emoji menu." This reverses 2026-11-15's "just faces":
@@ -338,7 +361,7 @@ Done, checked on the S24: QWERTY with accents (hold a key) for en/fr/de/es,
 autocorrect and suggestions (accents back: deja → déjà; j'ai; German
 capitals and ß), backspace undoes a correction and trusts the word,
 next words from own typing, double-space period, capitals, space-bar
-swipe between languages, face panel (emoji, kaomoji first in chat apps),
+swipe between languages, face panel (emoji and saved kaomoji),
 settings panel (buttons, typing, size, languages, licences), clipboard
 chip, `keys` CLI, log, haptics (keys, held-key choices, language switch,
 undo) and short fades (bar, panels, held-key choices). Tests: core, 13.

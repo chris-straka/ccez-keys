@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.systemGestures
 import androidx.compose.foundation.layout.tappableElement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
@@ -40,6 +41,15 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.gestures.snapping.SnapPosition
+import androidx.compose.foundation.gestures.snapping.rememberSnapFlingBehavior
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.foundation.text.BasicText
+import androidx.compose.foundation.text.TextAutoSize
+import androidx.compose.foundation.text.modifiers.TextAutoSizeLayoutScope
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
@@ -48,6 +58,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.foundation.layout.heightIn
@@ -71,10 +82,18 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.em
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import android.speech.tts.TextToSpeech
@@ -213,26 +232,6 @@ private fun BarRow(ui: UiState, typist: Typist, version: Int) {
         },
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        val removing = ui.remove
-        if (removing != null && ui.panel == Panel.KEYS) {
-            // A held suggestion: Remove takes it out of the suggestions; a tap elsewhere keeps it.
-            Row(
-                Modifier.fillMaxSize().combinedClickable(onClick = { ui.remove = null }).padding(horizontal = 12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(removing, color = Colors.fg, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                Row(
-                    Modifier.clip(RoundedCornerShape(14.dp)).background(Colors.chip).combinedClickable(onClick = { typist.removeWord(removing) })
-                        .padding(horizontal = 12.dp, vertical = 7.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Icon(Icons.trash, null, tint = Colors.muted, modifier = Modifier.size(15.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("Remove", color = Colors.fg, fontSize = 13.sp)
-                }
-            }
-            return@Row
-        }
         if (bar is Bar.Convert && ui.panel == Panel.KEYS) {
             Row(Modifier.fillMaxSize().horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically) {
                 bar.words.forEachIndexed { i, c ->
@@ -255,12 +254,13 @@ private fun BarRow(ui: UiState, typist: Typist, version: Int) {
         if (notice != null && clipboard) {
             Text(notice, color = Colors.fg, fontSize = 13.sp, textAlign = TextAlign.Center, modifier = Modifier.weight(1f))
         } else if (bar is Bar.Words && !tools) {
-            Cell(bar.left, false, bar.typed, typist, 1f)
-            Divider()
-            Cell(bar.mid, true, bar.typed, typist, 1.25f)
-            Divider()
             val face = ui.face
-            if (face != null) FaceCell(face, typist) else Cell(bar.right, false, bar.typed, typist, 1f)
+            val choices = bar.visible(face)
+            choices.forEachIndexed { i, text ->
+                if (i != 0) Divider()
+                if (text == face) FaceCell(text, typist)
+                else Cell(text, bar, typist, if (choices.size == 3 && text == bar.mid) 1.25f else 1f)
+            }
         } else {
             Spacer(Modifier.weight(1f))
             if (ui.panel == Panel.KEYS) ui.face?.let { FaceCell(it, typist) }
@@ -310,28 +310,42 @@ private fun androidx.compose.foundation.layout.BoxScope.BigPicture(uri: android.
     }
 }
 
+/** Prefer one line. Use the second line for long words before shrinking further. */
+private data object SuggestionSize : TextAutoSize {
+    override fun TextAutoSizeLayoutScope.getFontSize(constraints: Constraints, text: AnnotatedString): TextUnit {
+        var wrapped: TextUnit? = null
+        for (size in 15 downTo 10) {
+            val layout = performLayout(constraints, text, size.sp)
+            if (!layout.hasVisualOverflow) {
+                if (layout.lineCount == 1) return size.sp
+                if (wrapped == null) wrapped = size.sp
+            }
+            if (size <= 12 && wrapped != null) return wrapped
+        }
+        return 10.sp
+    }
+}
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun RowScope.Cell(text: String?, mid: Boolean, typed: String?, typist: Typist, weight: Float) {
-    Column(
-        Modifier.weight(weight).fillMaxHeight().let { m ->
-            // Hold: the word as typed saved to the suggestions, or another taken out.
-            if (text == null) m else m.combinedClickable(onClick = { typist.pick(text, text == typed) }, onLongClick = { typist.holdWord(text, text == typed) })
-        },
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center,
+private fun RowScope.Cell(text: String, bar: Bar.Words, typist: Typist, weight: Float) {
+    val emoji = bar.byName || text == bar.emoji
+    Box(
+        Modifier.weight(weight).fillMaxHeight().combinedClickable(
+            onClick = { if (text == bar.emoji) typist.pickEmoji(bar) else typist.pick(text, text == bar.typed) },
+            onLongClick = if (emoji) null else ({ typist.holdWord(text) }),
+            onLongClickLabel = if (emoji) null else "Remove suggestion",
+        ).padding(horizontal = 3.dp),
+        contentAlignment = Alignment.Center,
     ) {
-        if (text != null) {
-            Text(
-                text,
-                color = Colors.fg,
-                fontSize = 15.sp,
-                fontWeight = if (mid) FontWeight.SemiBold else FontWeight.Normal,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.padding(horizontal = 4.dp),
-            )
-        }
+        if (emoji) Text(text, fontSize = 24.sp, maxLines = 1)
+        else BasicText(
+            text, maxLines = 2, autoSize = SuggestionSize,
+            style = TextStyle(
+                color = Colors.fg, textAlign = TextAlign.Center, lineHeight = 1.2.em,
+                fontWeight = if (text == bar.mid) FontWeight.SemiBold else FontWeight.Normal,
+            ),
+        )
     }
 }
 
@@ -339,7 +353,7 @@ private fun RowScope.Cell(text: String?, mid: Boolean, typed: String?, typist: T
 @Composable
 private fun RowScope.FaceCell(face: String, typist: Typist) {
     Box(Modifier.weight(1f).fillMaxHeight().combinedClickable(onClick = { typist.insertFace(face) }), contentAlignment = Alignment.Center) {
-        Text(face, color = Colors.fg, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(horizontal = 4.dp))
+        BasicText(face, style = TextStyle(color = Colors.fg), maxLines = 1, autoSize = FaceSize)
     }
 }
 
@@ -385,16 +399,23 @@ internal object Faces {
         val o = JSONObject(ctx.assets.open("faces.json").bufferedReader().readText())
         fun lists(name: String) = o.getJSONArray(name).let { a -> (0 until a.length()).map { i -> a.getJSONArray(i).let { l -> (0 until l.length()).map(l::getString) } } }
         kaomoji = lists("kaomoji")
-        emoji = lists("emoji")
+        // Don't show a missing glyph or the separate pieces of a joined emoji
+        // on Android versions whose system font predates it.
+        val paint = android.graphics.Paint()
+        emoji = lists("emoji").map { list -> list.take(1) + list.drop(1).filter(paint::hasGlyph) }
     }
 
     private fun prefs(ctx: Context) = ctx.getSharedPreferences("faces", Context.MODE_PRIVATE)
     private fun list(ctx: Context, key: String) = prefs(ctx).getString(key, "").orEmpty().split('\n').filter { it.isNotEmpty() }
     private fun put(ctx: Context, key: String, l: List<String>) = prefs(ctx).edit().putString(key, l.joinToString("\n")).apply()
 
-    fun recent(ctx: Context): List<String> = list(ctx, "recent") - hidden(ctx).toSet()
+    fun saved(ctx: Context) = list(ctx, "saved")
 
-    fun used(ctx: Context, face: String) = put(ctx, "recent", (listOf(face) + list(ctx, "recent").filter { it != face }).take(24))
+    fun toggle(ctx: Context, face: String) {
+        val current = saved(ctx)
+        put(ctx, "saved", if (face in current) current - face else current + face)
+        put(ctx, "hidden", hidden(ctx) - face)
+    }
 
     /** Faces taken out of the panel (held, Remove). */
     fun hidden(ctx: Context): List<String> = list(ctx, "hidden")
@@ -413,10 +434,13 @@ internal object Faces {
         put(ctx, "added.$tab", listOf(face) + added(ctx, tab).filter { it != face })
     }
 
-    fun remove(ctx: Context, tab: String?, face: String) {
-        if (tab != null && face in added(ctx, tab)) put(ctx, "added.$tab", added(ctx, tab) - face)
-        else put(ctx, "hidden", (hidden(ctx) + face).distinct())
-        put(ctx, "recent", list(ctx, "recent") - face)
+    fun remove(ctx: Context, face: String) {
+        if (face in saved(ctx)) put(ctx, "saved", saved(ctx) - face)
+        for (group in emoji + kaomoji) {
+            val tab = group.first()
+            if (face in added(ctx, tab)) put(ctx, "added.$tab", added(ctx, tab) - face)
+        }
+        put(ctx, "hidden", (hidden(ctx) + face).distinct())
     }
 
     /** The face on the clipboard, if what's copied could be one (never a sensitive copy or a key). */
@@ -437,89 +461,131 @@ internal object Faces {
             t.any { !it.isLetterOrDigit() && !it.isWhitespace() && it !in ".,!?'\"-:;" }
 }
 
+private val FaceSize = TextAutoSize.StepBased(9.sp, 15.sp, 1.sp)
+private val FlowerSize = TextAutoSize.StepBased(10.sp, 17.sp, 1.sp)
+private enum class FaceTab(val label: String, val title: String) {
+    SMILES("😀", "Faces"), HANDS("👍", "Hands"), TEXT("(˶ᵔ ᵕ ᵔ˶)", "Text faces"), ADD("", "Add text faces"),
+}
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun FacePanel(ui: UiState, typist: Typist) {
     val ctx = LocalContext.current
     Faces.load(ctx)
-    val groups = if (ui.chatApp) Faces.kaomoji + Faces.emoji else Faces.emoji + Faces.kaomoji
     var change by remember { mutableStateOf(0) }
-    val recent = remember(change) { Faces.recent(ctx) }
-    var tab by remember { mutableStateOf(if (recent.isEmpty()) 1 else 0) }
-    val tabs = listOf("recent") + groups.map { it.first() }
-    val group = groups.getOrNull(tab - 1)
-    val items = remember(change, tab) { if (group == null) recent else Faces.of(ctx, group) }
+    var tab by remember { mutableStateOf(FaceTab.SMILES) }
+    val adding = tab == FaceTab.ADD
+    val text = adding || tab == FaceTab.TEXT
+    val saved = remember(change) { Faces.saved(ctx) }
+    val items = remember(change, tab) {
+        when (tab) {
+            FaceTab.SMILES -> Faces.of(ctx, Faces.emoji[0])
+            FaceTab.HANDS -> Faces.of(ctx, Faces.emoji[1])
+            FaceTab.ADD -> uk.ccez.keys.learn.Kaomoji.designs
+            FaceTab.TEXT -> (saved + Faces.kaomoji.flatMap { Faces.of(ctx, it) }).distinct()
+        }
+    }
+    val copied = remember(change, tab, ui.inboxVersion) {
+        if (tab == FaceTab.TEXT) Faces.copied(ctx)?.takeIf { it !in items } else null
+    }
     // A face held: Remove takes it out (owner, 2026-11-15: "add and remove emoticons").
     var holding by remember { mutableStateOf<String?>(null) }
     Column(Modifier.fillMaxWidth().height(ui.keysHeightDp.dp).padding(start = 5.dp, end = 5.dp, top = 6.dp)) {
         val held = holding
         if (held != null) {
             Row(
-                Modifier.fillMaxWidth().height(28.dp).combinedClickableCompat { holding = null }.padding(start = 6.dp),
+                Modifier.fillMaxWidth().height(34.dp).combinedClickableCompat { holding = null }.padding(start = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(held, color = Colors.fg, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
                 Action("Remove") {
-                    Faces.remove(ctx, group?.first(), held)
+                    Faces.remove(ctx, held)
                     holding = null
                     change++
                 }
             }
         } else {
-            Row(Modifier.fillMaxWidth().height(28.dp).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
-                tabs.forEachIndexed { i, t ->
-                    Text(
-                        t,
-                        color = if (i == tab) Colors.fg else Colors.muted,
-                        fontSize = 12.sp,
-                        maxLines = 1,
-                        modifier = Modifier.clip(RoundedCornerShape(12.dp)).background(if (i == tab) Colors.key else Color.Transparent)
-                            .combinedClickableCompat { tab = i }.padding(horizontal = 8.dp, vertical = 5.dp),
-                    )
+            Row(Modifier.fillMaxWidth().height(34.dp), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)) {
+                for (target in FaceTab.entries) {
+                    val done = adding && target == FaceTab.ADD
+                    Box(
+                        Modifier.width(if (target == FaceTab.TEXT) 108.dp else 56.dp).fillMaxHeight()
+                            .clip(RoundedCornerShape(12.dp)).background(if (target == tab) Colors.key else Color.Transparent)
+                            .semantics { contentDescription = if (done) "Done" else target.title; selected = tab == target }
+                            .combinedClickableCompat { typist.tick(); tab = if (done) FaceTab.TEXT else target },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        when (target) {
+                            FaceTab.ADD -> Icon(if (done) Icons.check else Icons.spark, null, tint = Colors.accent, modifier = Modifier.size(23.dp))
+                            FaceTab.TEXT -> BasicText(target.label, style = TextStyle(color = Colors.fg), autoSize = FaceSize, maxLines = 1)
+                            else -> Text(target.label, fontSize = 19.sp, maxLines = 1)
+                        }
+                    }
                 }
             }
         }
-        FlowRow(
-            Modifier.weight(1f).fillMaxWidth().padding(vertical = 8.dp).verticalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            // A face copied (from a page, a message) joins this tab: "+ (ツ)" while one is
-            // copied and not in the tab yet (owner, 2026-12-01: a bare + said nothing).
-            val copied = remember(change, tab, ui.inboxVersion) { Faces.copied(ctx) }?.takeIf { it !in items }
-            if (group != null && copied != null) {
-                Text(
-                    "+ $copied",
-                    color = Colors.accent,
-                    fontSize = 16.sp,
-                    maxLines = 1,
-                    modifier = Modifier.clip(RoundedCornerShape(8.dp)).background(Colors.key)
-                        .combinedClickableCompat {
-                            Faces.add(ctx, group.first(), copied)
-                            change++
+        // Fit a whole number of rows and settle at row boundaries. Each tab starts at the top.
+        key(tab) {
+            BoxWithConstraints(Modifier.weight(1f).fillMaxWidth().padding(vertical = 5.dp)) {
+                val rows = (maxHeight / 38.dp).toInt().coerceAtLeast(1)
+                val columns = if (text) 2 else (maxWidth / 41.dp).toInt().coerceIn(1, 10)
+                val rowHeight = maxHeight / rows
+                val state = rememberLazyGridState()
+                LazyVerticalGrid(
+                    columns = GridCells.Fixed(columns), state = state,
+                    flingBehavior = rememberSnapFlingBehavior(state, SnapPosition.Start),
+                    modifier = Modifier.fillMaxSize(),
+                ) {
+                    if (copied != null) item(span = { GridItemSpan(maxLineSpan) }) {
+                        Box(
+                            Modifier.height(rowHeight).padding(3.dp).clip(RoundedCornerShape(8.dp)).background(Colors.key)
+                                .combinedClickableCompat {
+                                    typist.tick()
+                                    Faces.add(ctx, Faces.kaomoji.first().first(), copied)
+                                    change++
+                                }, contentAlignment = Alignment.Center,
+                        ) { BasicText("+ $copied", style = TextStyle(color = Colors.accent), autoSize = FaceSize, maxLines = 1) }
+                    }
+                    items(items.size, span = { i -> GridItemSpan(if (text && items[i].length > 22) maxLineSpan else 1) }) { i ->
+                        val f = items[i]
+                        val picked = adding && f in saved
+                        val bg = when {
+                            f == holding -> Colors.popupSel
+                            picked -> Colors.faceOn
+                            text -> Colors.key
+                            else -> Color.Transparent
                         }
-                        .padding(horizontal = 10.dp, vertical = 5.dp),
-                )
-            }
-            items.forEach { f ->
-                val emoji = f.codePointCount(0, f.length) <= 4 && f.any { Character.isSurrogate(it) || it.code > 0x2000 } && !f.any { it.isLetterOrDigit() && it.code < 0x2000 }
-                Text(
-                    f,
-                    color = Colors.fg,
-                    fontSize = if (emoji) 24.sp else 14.sp,
-                    textAlign = TextAlign.Center,
-                    maxLines = 1,
-                    modifier = Modifier.clip(RoundedCornerShape(8.dp)).background(if (f == holding) Colors.popupSel else if (emoji) Color.Transparent else Colors.key)
-                        .combinedClickable(
-                            onClick = {
-                                holding = null
-                                typist.insertFace(f)
-                                change++
-                            },
-                            onLongClick = { typist.holdBuzz(); holding = f },
-                        )
-                        .padding(horizontal = if (emoji) 4.dp else 9.dp, vertical = if (emoji) 2.dp else 8.dp),
-                )
+                        Box(
+                            Modifier.height(rowHeight).padding(if (text) 3.dp else 0.dp)
+                                .clip(RoundedCornerShape(8.dp)).background(bg)
+                                .then(if (picked) Modifier.border(1.dp, Colors.accent, RoundedCornerShape(8.dp)) else Modifier)
+                                .semantics { if (adding) selected = picked }
+                                .combinedClickable(
+                                    onClick = {
+                                        holding = null
+                                        if (adding) {
+                                            typist.tick()
+                                            Faces.toggle(ctx, f)
+                                            change++
+                                        } else typist.insertFace(f)
+                                    },
+                                    onLongClick = if (adding) null else ({ typist.holdBuzz(); holding = f }),
+                                ).padding(horizontal = 2.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            if (text) {
+                                val flower = "◕‿◕" in f
+                                // Display spacing only. Use the original face for saving and typing.
+                                BasicText(
+                                    if (flower) f.replace("◕‿◕", "◕\u2009‿\u2009◕") else f,
+                                    style = TextStyle(color = if (picked) Colors.accent else Colors.fg, letterSpacing = if (flower) 1.sp else 0.sp),
+                                    autoSize = if (flower) FlowerSize else FaceSize, maxLines = 1,
+                                )
+                            }
+                            else Text(f, fontSize = 25.sp, maxLines = 1)
+                        }
+                    }
+                }
             }
         }
         Row(Modifier.fillMaxWidth().height(44.dp).padding(bottom = 6.dp), horizontalArrangement = Arrangement.spacedBy(5.dp)) {

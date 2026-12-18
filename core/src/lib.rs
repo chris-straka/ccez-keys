@@ -484,7 +484,8 @@ impl Engine {
     /// Words for a swipe over `path` (the letters passed, in order).
     pub fn swipe(&self, lang: String, path: String) -> Vec<String> {
         let s = self.lock();
-        s.langs.get(&lang).map(|l| swipe::decode(&l.lex, &path, 4)).unwrap_or_default()
+        let Some(l) = s.langs.get(&lang) else { return vec![] };
+        swipe::decode(&l.lex, &path, 4).into_iter().filter(|w| !l.removed(w)).collect()
     }
 
     /// Words that followed `prev` before. A newline means a sentence start.

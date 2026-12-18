@@ -6,7 +6,7 @@ import android.view.inputmethod.InputConnection
 import android.view.inputmethod.InputConnectionWrapper
 
 /**
- * The app's text connection, remembering the text before the cursor until
+ * The app's text connection, remembering the text around the cursor until
  * something changes it: each read is a call into the app, and one key used
  * to make up to four (the sentence, the word before, capitals). Edits made
  * through it, and `forget()` (the cursor moved), drop what it remembers.
@@ -15,10 +15,36 @@ class CachedInput(target: InputConnection) : InputConnectionWrapper(target, fals
     /** The connection it wraps (to know when the field changes). */
     var base: InputConnection? = null
     private var before: String? = null
+    private var after: String? = null
+    private var supportsSurrounding = android.os.Build.VERSION.SDK_INT >= 31
     /** It holds everything before the cursor (the field's start is in it). */
     private var whole = false
 
-    fun forget() { before = null }
+    fun forget() { before = null; after = null }
+
+    /** Suggestions read both sides after every letter. One trip to the editor
+     * suffices when it supports surrounding text. Only prime a collapsed,
+     * up-to-date selection; otherwise use the ordinary reads below. */
+    fun readForSuggestions(composing: String) {
+        if (android.os.Build.VERSION.SDK_INT < 31 || !supportsSurrounding || before != null) return
+        val snapshot = runCatching { super.getSurroundingText(READ, AFTER, 0) }.getOrNull()
+        if (snapshot == null) {
+            supportsSurrounding = false
+            return
+        }
+        val pos = snapshot.selectionStart
+        if (pos != snapshot.selectionEnd || pos !in 0..snapshot.text.length) return
+        val prefix = snapshot.text.subSequence(0, pos).toString()
+        if (!prefix.endsWith(composing)) return
+        before = prefix
+        whole = prefix.length < READ
+        after = snapshot.text.subSequence(pos, snapshot.text.length).toString()
+    }
+
+    override fun getTextAfterCursor(n: Int, flags: Int): CharSequence? {
+        if (flags == 0 && n in 0..AFTER) after?.let { return it.take(n) }
+        return super.getTextAfterCursor(n, flags)
+    }
 
     override fun getTextBeforeCursor(n: Int, flags: Int): CharSequence? {
         if (flags != 0) return super.getTextBeforeCursor(n, flags)
@@ -51,5 +77,6 @@ class CachedInput(target: InputConnection) : InputConnectionWrapper(target, fals
     companion object {
         /** Enough for the sentence (300) and the word before. */
         const val READ = 320
+        private const val AFTER = 40
     }
 }
