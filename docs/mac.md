@@ -212,9 +212,13 @@ want. Pause is not the right word for it." So:
   ccez-keys. There is no shared menu socket or dependency on ccez-clip.
 - **Hide Menu Bar Icon** removes the status item at once and is remembered
   in `mac.json` (`hide_menu_bar`). Previews, shortcuts and Services stay on;
-  only the menu bar menu is gone. To bring the icon back, set
-  `"hide_menu_bar": false` in `~/Library/Application Support/ccez-keys/mac.json`
-  and restart Keys Translate.
+  only the menu bar menu is gone.
+- **Agent settings**: `keys mac schema`, `keys mac get [key]` and
+  `keys mac set <key> <value>` read and change every Keys Translate setting
+  (`mac.json` and the shared `learning.comeback` setting) without the menu.
+  Changes apply live while the app is running and persist across restarts.
+  For example, `keys mac set hide_menu_bar false` brings the icon back;
+  `keys mac set login false` turns off Open at login.
 
 ## Translate as I type
 

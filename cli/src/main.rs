@@ -24,6 +24,7 @@
 //!     keys clip rm <id>            out of the history; off the clipboard if it's on it
 //!                                  (an agent's put: what was there before comes back)
 //!     keys clip clear              empties the clipboard (the history stays)
+//!     keys mac schema | get [key] | set <key> <value>   Keys Translate Mac settings
 //!
 //! The clipboard works with the keyboard closed: nothing opens on the phone.
 //!
@@ -59,6 +60,7 @@ Usage: keys <command> [arguments]
   clip [now|ls|get <id>]           Inspect the phone clipboard
   clip put <text|-> | rm <id> | clear      Change the phone clipboard
   backup [dir] | restore <file>    Save settings or restore and restart
+  mac [schema|get|set]             Read or change Keys Translate Mac settings
   -h, --help                       Print this menu without contacting a device
 
 Set KEYS_SERIAL to select an authorized adb device. Treat clipboard data,
@@ -109,6 +111,13 @@ fn main() {
             }
             return;
         }
+        ["mac"] | ["mac", "help" | "--help" | "-h"] => {
+            println!("{MAC_HELP}");
+            return;
+        }
+        ["mac", rest @ ..] => {
+            exit(mac(rest));
+        }
         ["clip", "put", rest @ ..] => {
             let text = match rest {
                 [] | ["-"] => {
@@ -152,6 +161,42 @@ fn main() {
         Err(e) => {
             eprintln!("{e}");
             exit(1);
+        }
+    }
+}
+
+const MAC_HELP: &str = "Read or change Keys Translate (Mac app) settings.
+
+Usage: keys mac <command> [arguments]
+  schema                    Every setting with its kind, default and meaning
+  get [key]                 Every setting, or one, as JSON
+  set <key> <value>         Change a setting (true, 4, '[\"com.example.app\"]')
+  -h, --help                Print this menu without contacting the app
+
+Changes apply live while Keys Translate is running and persist across restarts.";
+
+fn mac(args: &[&str]) -> i32 {
+    use std::path::PathBuf;
+    let bin = std::env::var("KEYS_MAC_BIN")
+        .ok()
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| {
+            let home = std::env::var("HOME").ok()?;
+            ["Applications/ccez-keys.app/Contents/MacOS/ccez-keys-mac", "Applications/Hidden.noindex/ccez-keys.app/Contents/MacOS/ccez-keys-mac"]
+                .iter()
+                .map(|rel| PathBuf::from(&home).join(rel))
+                .find(|p| p.is_file())
+        });
+    let Some(bin) = bin else {
+        eprintln!("Keys Translate app not found; set KEYS_MAC_BIN to its ccez-keys-mac executable");
+        return 1;
+    };
+    match Command::new(bin).arg("--prefs").args(args).status() {
+        Ok(status) => status.code().unwrap_or(1),
+        Err(e) => {
+            eprintln!("couldn't run Keys Translate: {e}");
+            1
         }
     }
 }

@@ -185,6 +185,9 @@ mod app {
         preview_element: Cell<u64>,
         click_timer: Cell<Option<objc2::rc::Retained<NSTimer>>>,
         ui_timer: Cell<Option<objc2::rc::Retained<NSTimer>>>,
+        prefs_raw: RefCell<Vec<u8>>,
+        settings_raw: RefCell<Vec<u8>>,
+        prefs_timer: Cell<Option<objc2::rc::Retained<NSTimer>>>,
     }
 
     #[derive(Clone, Copy, PartialEq, Eq)]
@@ -1067,6 +1070,9 @@ mod app {
     pub fn run() {
         let mtm = MainThreadMarker::new().expect("main thread");
         let args: Vec<String> = std::env::args().collect();
+        if args.get(1).map(String::as_str) == Some("--prefs") {
+            std::process::exit(prefs_command(&args[2..], &dirs()));
+        }
         // `--click x y` (screen points, top-left): a click there, for checks.
         // `--probe`: what the focused field reports (frame, cursor, length), to
         // the log; reads only, never its text.
@@ -1275,13 +1281,21 @@ mod app {
             if !p.login_set {
                 set_login(true);
                 p.login_set = true;
+                p.login = Some(login_on());
                 p.save(&dirs());
+            } else if let Some(want) = p.login {
+                if login_on() != want {
+                    set_login(want);
+                }
             }
         }
         let awake = Arc::new(AtomicBool::new(true));
         let front_quiet = Arc::new(AtomicBool::new(false));
         let ask_in_flight = Arc::new(AtomicBool::new(false));
-        let prefs = crate::prefs::Prefs::load(&dirs());
+        let data_dir = dirs();
+        let prefs = crate::prefs::Prefs::load(&data_dir);
+        let prefs_raw = std::fs::read(crate::prefs::path(&data_dir)).unwrap_or_default();
+        let settings_raw = std::fs::read(data_dir.join("settings.json")).unwrap_or_default();
         // "Translate as I type" is kept across restarts and updates; with
         // "Only after ⌘⌘" nothing is read until ⌘⌘.
         let ax_paused = Arc::new(AtomicBool::new(!prefs.listening(false)));
@@ -1323,6 +1337,9 @@ mod app {
             preview_element: Cell::new(0),
             click_timer: Cell::new(None),
             ui_timer: Cell::new(None),
+            prefs_raw: RefCell::new(prefs_raw),
+            settings_raw: RefCell::new(settings_raw),
+            prefs_timer: Cell::new(None),
         }));
         APP_REF.with(|c| c.set(Some(app)));
         crate::speak::set_on(app.prefs.borrow().speak);
@@ -1788,7 +1805,13 @@ mod app {
             "languages" => {
                 let _ = std::process::Command::new("open").arg("x-apple.systempreferences:com.apple.Localization-Settings.extension").spawn();
             }
-            "login" => set_login(!login_on()),
+            "login" => {
+                let on = !login_on();
+                set_login(on);
+                let mut p = app.prefs.borrow_mut();
+                p.login = Some(on);
+                p.save(&dirs());
+            }
             "hide_menu_bar" => {
                 {
                     let mut p = app.prefs.borrow_mut();
@@ -1911,7 +1934,206 @@ mod app {
         ensure_ui_timer(app, needs_ui_timer(app));
     }
 
+    fn come_back(dir: &std::path::Path) -> u64 {
+        std::fs::read_to_string(dir.join("settings.json")).ok().and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok()).and_then(|v| v["learning.comeback"].as_u64()).unwrap_or(2)
+    }
+
+    fn set_come_back(dir: &std::path::Path, n: u64) -> Result<u64, String> {
+        if !(1..=5).contains(&n) {
+            return Err("words_comeback takes a whole number from 1 to 5".into());
+        }
+        let path = dir.join("settings.json");
+        let mut v: serde_json::Value = std::fs::read_to_string(&path).ok().and_then(|t| serde_json::from_str(&t).ok()).filter(serde_json::Value::is_object).unwrap_or_else(|| serde_json::json!({}));
+        v["learning.comeback"] = serde_json::json!(n);
+        let tmp = path.with_extension("tmp");
+        let text = serde_json::to_string_pretty(&v).map_err(|e| e.to_string())?;
+        std::fs::write(&tmp, text).and_then(|_| std::fs::rename(&tmp, &path)).map_err(|e| format!("{}: {e}", path.display()))?;
+        Ok(n)
+    }
+
+    /// `keys mac ...`: read and change every Keys Translate setting without a menu.
+    fn prefs_command(args: &[String], dir: &std::path::Path) -> i32 {
+        let fail = |e: String| {
+            eprintln!("{e}");
+            1
+        };
+        match args.iter().map(String::as_str).collect::<Vec<_>>().as_slice() {
+            ["help" | "--help" | "-h"] => {
+                println!("usage: keys mac schema | get [key] | set <key> <value>");
+                0
+            }
+            ["schema"] => {
+                println!("{}", crate::prefs::schema());
+                0
+            }
+            ["get"] => {
+                let p = crate::prefs::Prefs::load(dir);
+                let mut v = p.values();
+                v["words_comeback"] = serde_json::json!(come_back(dir));
+                v["login"] = serde_json::json!(login_on());
+                println!("{v}");
+                0
+            }
+            ["get", key] => {
+                let p = crate::prefs::Prefs::load(dir);
+                let v = match *key {
+                    "login" => serde_json::json!(login_on()),
+                    "words_comeback" => serde_json::json!(come_back(dir)),
+                    k => match p.get(k) {
+                        Ok(v) => v,
+                        Err(e) => return fail(e),
+                    },
+                };
+                println!("{v}");
+                0
+            }
+            ["set", key, raw] => {
+                let value: serde_json::Value = serde_json::from_str(raw).unwrap_or_else(|_| serde_json::Value::String(raw.to_string()));
+                match *key {
+                    "login" => {
+                        let Some(on) = value.as_bool() else { return fail("login takes true or false".into()) };
+                        let mut p = crate::prefs::Prefs::load(dir);
+                        p.login = Some(on);
+                        p.save(dir);
+                        if login_on() != on {
+                            set_login(on);
+                        }
+                        let mut got = login_on();
+                        for _ in 0..15 {
+                            if got == on {
+                                break;
+                            }
+                            std::thread::sleep(std::time::Duration::from_millis(100));
+                            got = login_on();
+                        }
+                        if got != on {
+                            return fail("couldn't change Open at login".into());
+                        }
+                        println!("{got}");
+                    }
+                    "words_comeback" => {
+                        let Some(n) = value.as_u64().filter(|n| (1..=5).contains(n)) else {
+                            return fail("words_comeback takes a whole number from 1 to 5".into());
+                        };
+                        match set_come_back(dir, n) {
+                            Ok(n) => println!("{n}"),
+                            Err(e) => return fail(e),
+                        }
+                    }
+                    k => {
+                        let mut p = crate::prefs::Prefs::load(dir);
+                        let v = match p.set(k, &value) {
+                            Ok(v) => v,
+                            Err(e) => return fail(e),
+                        };
+                        p.save(dir);
+                        println!("{v}");
+                    }
+                }
+                0
+            }
+            _ => {
+                eprintln!("usage: keys mac schema | get [key] | set <key> <value>");
+                2
+            }
+        }
+    }
+
+    fn poll_prefs(app: &'static App) {
+        let dir = dirs();
+        let raw = std::fs::read(crate::prefs::path(&dir)).unwrap_or_default();
+        let changed = {
+            let mut seen = app.prefs_raw.borrow_mut();
+            if *seen == raw {
+                false
+            } else {
+                *seen = raw;
+                true
+            }
+        };
+        if changed {
+            let new = crate::prefs::Prefs::load(&dir);
+            if *app.prefs.borrow() != new {
+                apply_prefs(app, new);
+                log("info", "prefs reloaded");
+            }
+        }
+        let raw = std::fs::read(dir.join("settings.json")).unwrap_or_default();
+        let changed = {
+            let mut seen = app.settings_raw.borrow_mut();
+            if *seen == raw {
+                false
+            } else {
+                *seen = raw.clone();
+                true
+            }
+        };
+        if changed {
+            if let Ok(v) = serde_json::from_slice::<serde_json::Value>(&raw) {
+                let n = v["learning.comeback"].as_u64().unwrap_or(2);
+                let current = app.engine.setting("learning.comeback".into()).ok().and_then(|s| s.parse::<u64>().ok()).unwrap_or(2);
+                if n != current {
+                    let _ = app.engine.set_setting("learning.comeback".into(), n.to_string());
+                    *app.settings_raw.borrow_mut() = std::fs::read(dir.join("settings.json")).unwrap_or_default();
+                    log("info", "prefs reloaded");
+                }
+            }
+        }
+    }
+
+    fn apply_prefs(app: &'static App, new: crate::prefs::Prefs) {
+        let old = app.prefs.replace(new.clone());
+        if old.readings != new.readings || old.shown != new.shown || old.selection != new.selection {
+            app.preview.borrow_mut().redo();
+        }
+        if old.speak != new.speak {
+            crate::speak::set_on(new.speak);
+        }
+        if old.chat_swap != new.chat_swap {
+            app.chat_swap_on.store(new.chat_swap, Ordering::Relaxed);
+        }
+        if old.hide_menu_bar != new.hide_menu_bar {
+            unsafe { keys_set_menu_bar_visible((!new.hide_menu_bar) as u8) };
+        }
+        if old.login != new.login {
+            if let Some(on) = new.login {
+                if login_on() != on {
+                    set_login(on);
+                }
+            }
+        }
+        if old.shortcut != new.shortcut {
+            end_session(app);
+            app.preview.borrow_mut().reset(Instant::now());
+            sync_front_app(app);
+        } else if old.paused != new.paused {
+            if new.paused {
+                app.card.take();
+                app.view.dismiss();
+            } else {
+                app.ax_signal.0.lock().unwrap().update(None, 0);
+                app.preview.borrow_mut().activate(Instant::now());
+            }
+        }
+        if old.paused != new.paused || old.shortcut != new.shortcut {
+            sync_listening(app);
+        }
+        if old.off != new.off || old.on != new.on {
+            sync_front_app(app);
+        }
+        wake_main();
+    }
+
     fn start_observers(app: &'static App) {
+        // Poll the settings file so an agent's `keys mac set` applies without a restart.
+        let watch = RcBlock::new(move |_t: NonNull<NSTimer>| {
+            if MainThreadMarker::new().is_some() {
+                autoreleasepool(|_| poll_prefs(app));
+            }
+        });
+        let timer = unsafe { NSTimer::scheduledTimerWithTimeInterval_repeats_block(0.5, true, &watch) };
+        app.prefs_timer.set(Some(timer));
+
         // Global monitors exclude our panels. A click on the preview,
         // including a different word, also dismisses the old card.
         let down_mask = NSEventMask::LeftMouseDown | NSEventMask::RightMouseDown | NSEventMask::OtherMouseDown;
@@ -2081,7 +2303,15 @@ mod app {
     }
 
     fn login_on() -> bool {
-        launcher().and_then(|l| l.is_enabled().ok()).unwrap_or(false)
+        if launcher().and_then(|l| l.is_enabled().ok()).unwrap_or(false) {
+            return true;
+        }
+        // SMAppService status can read false from a direct helper invocation;
+        // fall back to the registered login item's path.
+        let bundle = std::env::current_exe().ok().and_then(|e| e.ancestors().find(|p| p.extension().is_some_and(|x| x == "app")).map(|p| p.to_string_lossy().into_owned()));
+        let Some(bundle) = bundle else { return false };
+        let out = std::process::Command::new("osascript").args(["-e", "tell application \"System Events\" to get the path of every login item"]).output();
+        out.ok().filter(|o| o.status.success()).is_some_and(|o| String::from_utf8_lossy(&o.stdout).split(',').any(|p| p.trim() == bundle))
     }
 
     fn set_login(on: bool) {

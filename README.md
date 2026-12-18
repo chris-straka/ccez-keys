@@ -80,6 +80,7 @@ See the [keyboard layout](docs/layout.html#preview) and [project notes](PLAN.md)
     keys sync                   # vocabulary and reviews, route and incoming counts
     keys clip put <text|-> | now | ls | get <id> | rm <id> | clear   # the phone's clipboard
     keys key add <name> | ls | rm <name> | test [<name>]   # API keys, once, everywhere (below)
+    keys mac schema | get [key] | set <key> <value>        # Keys Translate Mac settings
 
 Paired keyboards use [Connect](docs/connect.md) for word statuses and review
 schedules. Clear `words.server` to keep both local.

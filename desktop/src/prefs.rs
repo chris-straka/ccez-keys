@@ -2,7 +2,9 @@
 
 use std::path::PathBuf;
 
-#[derive(Clone, Debug)]
+use serde_json::{Value, json};
+
+#[derive(Clone, Debug, PartialEq)]
 pub struct Prefs {
     /// How many languages the preview shows (0: all of them).
     pub shown: usize,
@@ -22,6 +24,8 @@ pub struct Prefs {
     /// "Open at login" was set on the first start (on, as decided); after
     /// that it's the owner's, from the menu.
     pub login_set: bool,
+    /// A pending Open at login change from `keys mac set login`, applied by the app.
+    pub login: Option<bool>,
     /// Selected text gets a preview too.
     pub selection: bool,
     /// Speech for left-clicks in the preview and grades on screen words.
@@ -55,6 +59,7 @@ impl Default for Prefs {
             paused: false,
             shortcut: false,
             login_set: false,
+            login: None,
             selection: true,
             speak: true,
             words_on_screen: 0,
@@ -73,7 +78,106 @@ pub fn path(dir: &std::path::Path) -> PathBuf {
     dir.join(if cfg!(target_os = "macos") { "mac.json" } else { "desktop.json" })
 }
 
+/// Every setting an agent can read or change with `keys mac`.
+pub fn schema() -> String {
+    let defs = json!([
+        {"key": "shown", "kind": "int", "values": [0, 1, 2, 4, 6, 8], "default": 1, "about": "How many languages the preview shows at once (0: all)."},
+        {"key": "readings", "kind": "bool", "default": true, "about": "Furigana and pinyin over Japanese and Chinese."},
+        {"key": "off", "kind": "strings", "default": [], "about": "Apps turned off, as bundle identifiers."},
+        {"key": "on", "kind": "strings", "default": [], "about": "Quiet-by-default apps turned back on, as bundle identifiers."},
+        {"key": "paused", "kind": "bool", "default": false, "about": "Translate as I type is off."},
+        {"key": "shortcut", "kind": "bool", "default": false, "about": "Only translate after double-tap Command."},
+        {"key": "selection", "kind": "bool", "default": true, "about": "Preview selected text too."},
+        {"key": "speak", "kind": "bool", "default": true, "about": "Pronounce words on left-click."},
+        {"key": "chat_swap", "kind": "bool", "default": true, "about": "Option-Return translates in place."},
+        {"key": "hide_menu_bar", "kind": "bool", "default": false, "about": "Hide the Keys Translate menu bar icon. Previews, shortcuts and Services stay on."},
+        {"key": "words_on_screen", "kind": "int", "min": 0, "max": 12, "default": 0, "about": "Learning words on screen at once (0: off)."},
+        {"key": "words_break", "kind": "int", "min": 0, "max": 86400, "default": 0, "about": "Seconds to pause after the screen words are cleared (0: off)."},
+        {"key": "words_langs", "kind": "int", "min": 0, "max": 24, "default": 0, "about": "Screen words come from the first N learning languages (0: all)."},
+        {"key": "words_typing", "kind": "bool", "default": true, "about": "Keep screen words while typing."},
+        {"key": "words_video", "kind": "bool", "default": true, "about": "Keep screen words while a video plays."},
+        {"key": "words_hide_shots", "kind": "bool", "default": true, "about": "Keep screen words out of screenshots."},
+        {"key": "words_comeback", "kind": "int", "min": 1, "max": 5, "default": 2, "about": "Minutes until a word answered Again comes back."},
+        {"key": "login", "kind": "bool", "default": true, "about": "Open Keys Translate at login."}
+    ]);
+    serde_json::to_string_pretty(&defs).unwrap_or_default()
+}
+
 impl Prefs {
+    /// Every preference as JSON, without the internal login-set flag.
+    pub fn values(&self) -> Value {
+        json!({
+            "shown": self.shown,
+            "readings": self.readings,
+            "off": self.off,
+            "on": self.on,
+            "paused": self.paused,
+            "shortcut": self.shortcut,
+            "selection": self.selection,
+            "speak": self.speak,
+            "words_on_screen": self.words_on_screen,
+            "words_break": self.words_break,
+            "words_langs": self.words_langs,
+            "words_typing": self.words_typing,
+            "words_video": self.words_video,
+            "words_hide_shots": self.words_hide_shots,
+            "chat_swap": self.chat_swap,
+            "hide_menu_bar": self.hide_menu_bar
+        })
+    }
+
+    pub fn get(&self, key: &str) -> Result<Value, String> {
+        self.values().get(key).cloned().ok_or_else(|| format!("no setting called {key}; `keys mac schema` lists them"))
+    }
+
+    /// Validate and set one preference; returns its stored value as JSON.
+    pub fn set(&mut self, key: &str, value: &Value) -> Result<Value, String> {
+        let bool_value = |key: &str| value.as_bool().ok_or_else(|| format!("{key} takes true or false"));
+        let int_value = |key: &str, min: i64, max: i64| -> Result<i64, String> {
+            let n = value.as_i64().ok_or_else(|| format!("{key} takes a whole number from {min} to {max}"))?;
+            if !(min..=max).contains(&n) {
+                return Err(format!("{key} takes a whole number from {min} to {max}"));
+            }
+            Ok(n)
+        };
+        match key {
+            "shown" => {
+                let n = int_value(key, 0, 8)?;
+                if !matches!(n, 0 | 1 | 2 | 4 | 6 | 8) {
+                    return Err("shown takes one of 0, 1, 2, 4, 6, 8".into());
+                }
+                self.shown = n as usize;
+            }
+            "readings" => self.readings = bool_value(key)?,
+            "off" | "on" => {
+                let list = value.as_array().ok_or_else(|| format!("{key} takes a list of app bundle identifiers"))?;
+                if !list.iter().all(Value::is_string) {
+                    return Err(format!("{key} takes a list of app bundle identifiers"));
+                }
+                let items: Vec<String> = list.iter().filter_map(|v| v.as_str().map(str::to_string)).collect();
+                if key == "off" {
+                    self.off = items;
+                } else {
+                    self.on = items;
+                }
+            }
+            "paused" => self.paused = bool_value(key)?,
+            "shortcut" => self.shortcut = bool_value(key)?,
+            "selection" => self.selection = bool_value(key)?,
+            "speak" => self.speak = bool_value(key)?,
+            "words_on_screen" => self.words_on_screen = int_value(key, 0, 12)? as usize,
+            "words_break" => self.words_break = int_value(key, 0, 86400)? as u64,
+            "words_langs" => self.words_langs = int_value(key, 0, 24)? as usize,
+            "words_typing" => self.words_typing = bool_value(key)?,
+            "words_video" => self.words_video = bool_value(key)?,
+            "words_hide_shots" => self.words_hide_shots = bool_value(key)?,
+            "chat_swap" => self.chat_swap = bool_value(key)?,
+            "hide_menu_bar" => self.hide_menu_bar = bool_value(key)?,
+            _ => return Err(format!("no setting called {key}; `keys mac schema` lists them")),
+        }
+        self.get(key)
+    }
+
     #[cfg(target_os = "macos")]
     pub fn listening(&self, summoned: bool) -> bool {
         !self.paused && (!self.shortcut || summoned)
@@ -105,6 +209,7 @@ impl Prefs {
             paused: v["paused"].as_bool().unwrap_or(false),
             shortcut: v["shortcut"].as_bool().unwrap_or(d.shortcut),
             login_set: v["login_set"].as_bool().unwrap_or(false),
+            login: v.get("login").and_then(Value::as_bool),
             selection: v["selection"].as_bool().unwrap_or(d.selection),
             speak: v["speak"].as_bool().unwrap_or(d.speak),
             words_on_screen: v["words_on_screen"].as_u64().map(|n| n as usize).unwrap_or(if v["idle_words"].as_bool() == Some(false) { 0 } else { d.words_on_screen }),
@@ -119,7 +224,7 @@ impl Prefs {
     }
 
     pub fn save(&self, dir: &std::path::Path) {
-        let v = serde_json::json!({"shown": self.shown, "readings": self.readings, "off": self.off, "on": self.on, "paused": self.paused, "shortcut": self.shortcut, "login_set": self.login_set, "selection": self.selection, "speak": self.speak, "words_on_screen": self.words_on_screen, "words_break": self.words_break, "words_langs": self.words_langs, "words_typing": self.words_typing, "words_video": self.words_video, "words_hide_shots": self.words_hide_shots, "chat_swap": self.chat_swap, "hide_menu_bar": self.hide_menu_bar});
+        let v = serde_json::json!({"shown": self.shown, "readings": self.readings, "off": self.off, "on": self.on, "paused": self.paused, "shortcut": self.shortcut, "login_set": self.login_set, "login": self.login, "selection": self.selection, "speak": self.speak, "words_on_screen": self.words_on_screen, "words_break": self.words_break, "words_langs": self.words_langs, "words_typing": self.words_typing, "words_video": self.words_video, "words_hide_shots": self.words_hide_shots, "chat_swap": self.chat_swap, "hide_menu_bar": self.hide_menu_bar});
         let tmp = path(dir).with_extension("tmp");
         if std::fs::write(&tmp, v.to_string()).is_ok() {
             let _ = std::fs::rename(&tmp, path(dir));
@@ -181,5 +286,26 @@ mod tests {
         p.save(&dir);
         assert!(Prefs::load(&dir).hide_menu_bar);
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn agent_prefs_validate_and_round_trip() {
+        let mut p = Prefs::default();
+        assert_eq!(p.set("hide_menu_bar", &json!(true)).unwrap(), json!(true));
+        assert_eq!(p.get("hide_menu_bar").unwrap(), json!(true));
+        assert!(p.set("shown", &json!(3)).is_err());
+        assert_eq!(p.set("shown", &json!(0)).unwrap(), json!(0));
+        assert_eq!(p.set("shown", &json!(1)).unwrap(), json!(1));
+        assert_eq!(p.set("off", &json!(["com.example.app"])).unwrap(), json!(["com.example.app"]));
+        assert!(p.set("off", &json!([1])).is_err());
+        assert!(p.set("words_comeback", &json!(2)).is_err());
+        assert!(p.set("readings", &json!("yes")).is_err());
+        let schema: Value = serde_json::from_str(&schema()).unwrap();
+        for d in schema.as_array().unwrap() {
+            let key = d["key"].as_str().unwrap();
+            if !matches!(key, "login" | "words_comeback") {
+                assert!(p.get(key).is_ok(), "schema key {key} is missing from values");
+            }
+        }
     }
 }
