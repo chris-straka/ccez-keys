@@ -22,7 +22,8 @@ and tap 🍕 to replace the word. After a space, tapping 🍕 keeps the word
 and adds the emoji. `:pizza` still works.
 
 The face key opens 😀, with 🥳 🎉 🎊 🎈 near the top. Tap 👍 for hands.
-Pick [text faces](docs/faces.html) in your phone browser. Tap **Use in Keys**
+Pick [text faces](docs/faces.html) in your phone browser. Try
+[Hearts](docs/faces.html#hearts) for `(っ˶˃ ᵕ ˂˶)っ♡`. Tap **Use in Keys**
 and confirm **Save**. Your picks appear in tap order under `(˶ᵔ ᵕ ᵔ˶)`
 in the [keyboard](docs/layout.html#kaomoji). Tap a face to type it.
 Backspace immediately afterwards removes the face and its added spaces.

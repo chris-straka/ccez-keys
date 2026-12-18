@@ -37,10 +37,11 @@
 </style>
 <header><h1>Text faces</h1><span aria-hidden="true">(˶ᵔ ᵕ ᵔ˶)</span></header>
 <nav aria-label="Show faces">
-  <button aria-pressed="true">New</button>
-  <button aria-pressed="false">Stars</button>
-  <button aria-pressed="false">Classics</button>
-  <button aria-pressed="false">Picks</button>
+  <button data-group="new" aria-pressed="true">New</button>
+  <button data-group="stars" aria-pressed="false">Stars</button>
+  <button data-group="hearts" aria-pressed="false">Hearts</button>
+  <button data-group="classics" aria-pressed="false">Classics</button>
+  <button data-group="picks" aria-pressed="false">Picks</button>
 </nav>
 <main></main>
 <footer><div><output></output><a>Use in Keys</a></div></footer>
@@ -57,6 +58,14 @@ const poses = [
 ];
 const stars = ['˶˃ ᵕ ˂˶', '˶ᵔ ᵕ ᵔ˶', '˶ᵔ ᵕ -˶', '˶◎ ᵕ ◎˶', '˶꩜ ᵕ ꩜˶', '˶✧ ᵕ ✧˶', '˶ᵕ ᴗ ᵕ˶', '˶˘ ³˘˶']
   .map(f => `(ﾉ${f})ﾉ*:･ﾟ✧`);
+const hearts = [
+  '(っ˶˃ ᵕ ˂˶)っ♡', '(ﾉ˶ᵔ ᵕ ᵔ˶)ﾉ*:･ﾟ♡',
+  '(づ˶˘ ³˘˶)づ♡', '(ﾉ˶ᵔ ᵕ -˶)ﾉ*:･ﾟ♡',
+  '(っ˶◎ ᵕ ◎˶)っ♡', '(ﾉ˶˃ ᵕ ˂˶)ﾉ*:･ﾟ♡',
+  '(っ˶ᵕ ᴗ ᵕ˶)っ♡♡', '(ﾉ˶꩜ ᵕ ꩜˶)ﾉ*:･ﾟ♡',
+  '(づ˶✧ ᵕ ✧˶)づ♡', 'ヾ(˶ᵔ ᵕ ᵔ˶)ノ⋆♡',
+  '(っ˶ᵔ ᵕ -˶)っ♡', '(ﾉ˶˘ ³˘˶)ﾉ*:･ﾟ♡',
+];
 const designs = [...new Set([
   '٩(◕‿◕✿)۶', '(っ˶˃ ᵕ ˂˶)っ☆', ...stars,
   '(ﾉ,,> ᴗ <,,)ﾉ✧','ヾ(๑❛ᴗ❛๑)ノ⋆','(づ@_@)づ☆','(˶ᵔ ᵕ ᵔ˶)و ̑̑',
@@ -68,7 +77,8 @@ const tabs = document.querySelectorAll('nav button');
 const link = document.querySelector('footer a');
 const count = document.querySelector('output');
 const storageKey = 'keys.text-faces.v1';
-let classics = [], active = 0, changed = false;
+const groups = { new: designs, stars: designs.filter(f => /[☆✧⋆⊹]/.test(f)), hearts, classics: [] };
+let active = 'new', changed = false;
 let picks = new Set();
 function loadPicks() {
   try {
@@ -90,11 +100,11 @@ function update() {
   link.href = `intent://faces/v1/${text}#Intent;scheme=ccezkeys;package=uk.ccez.keys;end`;
 }
 function render() {
-  const items = [designs, designs.filter(f => /[☆✧⋆⊹]/.test(f)), classics, [...picks]][active];
+  const items = active === 'picks' ? [...picks] : groups[active];
   grid.replaceChildren();
   if (!items.length) {
     const empty = document.createElement('p');
-    empty.textContent = active === 3 ? 'No picks yet' : 'Classics unavailable';
+    empty.textContent = active === 'picks' ? 'No picks yet' : 'Classics unavailable';
     grid.append(empty);
   }
   for (const face of items) {
@@ -108,7 +118,7 @@ function render() {
       if (picks.has(face)) picks.delete(face); else picks.add(face);
       changed = true;
       try { localStorage.setItem(storageKey, JSON.stringify([...picks])); } catch {}
-      if (active === 3) render();
+      if (active === 'picks') render();
       else tile.setAttribute('aria-pressed', picks.has(face));
       update();
     };
@@ -123,22 +133,24 @@ function fit() {
   for (const [tile, size] of sizes) tile.style.fontSize = `${size}px`;
 }
 window.addEventListener('resize', fit);
-tabs.forEach((button, index) => button.onclick = () => {
-  active = index;
+tabs.forEach(button => button.onclick = () => {
+  active = button.dataset.group;
   tabs.forEach(b => b.setAttribute('aria-pressed', b === button));
   render();
   window.scrollTo(0, 0);
 });
 async function loadClassics() {
-  tabs[2].disabled = true;
+  const tab = document.querySelector('[data-group="classics"]');
+  tab.disabled = true;
   try {
     const response = await fetch('../data/faces.json');
     const data = await response.json();
-    classics = [...new Set(data.kaomoji.flatMap(group => group.slice(1)))];
-    tabs[2].disabled = false;
-  } catch { tabs[2].hidden = true; }
+    groups.classics = [...new Set(data.kaomoji.flatMap(group => group.slice(1)))];
+    tab.disabled = false;
+  } catch { tab.hidden = true; }
 }
 loadPicks();
 loadClassics();
+if (location.hash === '#hearts') document.querySelector('[data-group="hearts"]').click();
 </script>
 </html>

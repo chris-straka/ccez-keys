@@ -12,9 +12,10 @@
 - Choose text faces on the web only (`docs/faces.html`). No gallery,
   sparkle or checkmark in the keyboard. Only picked faces and the owner's
   own additions appear in its text tab. Hide the tab when empty.
-- Pair `ﾉ*:･ﾟ✧` with eight of the soft-cheek expressions. Keep the flower
-  face, simpler stars, wings and classics available. Preserve spaces and
-  punctuation. The browser remembers the picks and sends the selection to
+- Pair `ﾉ*:･ﾟ✧` with eight of the soft-cheek expressions. The Hearts tab
+  has twelve faces sending `♡`. Keep the flower face, simpler stars, wings
+  and classics available. Preserve spaces and punctuation.
+  The browser remembers the picks and sends the selection to
   Android for confirmation. Only a tap on Save or Clear changes the list.
 - During ordinary composition, read the two sides of the cursor in one
   call when supported. A selection report that already confirms the end
