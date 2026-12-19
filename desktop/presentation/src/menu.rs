@@ -81,6 +81,8 @@ pub struct MenuState {
     pub words_hide_shots: bool,
     pub lang_count: usize,
     pub chat_swap: bool,
+    /// The preview was dragged away from the typed text (can be put back).
+    pub preview_moved: bool,
     /// `(bundle, display_name, currently_quiet)`, omitted for own apps or ccez-clip.
     pub front: Option<(String, String, bool)>,
     pub missing_flags: Vec<String>,
@@ -169,6 +171,11 @@ pub fn build_menu(s: &MenuState) -> Vec<Node> {
     {
         settings.insert(1, Node::Check { id: "off_in".into(), title: format!("Off in {name}"), checked: *is_quiet, arg: Some(bundle.clone()) });
     }
+    if s.preview_moved {
+        // After the other settings, before the separator above "Translation languages…".
+        let at = settings.len().saturating_sub(2);
+        settings.insert(at, Node::Action { id: "put_preview_back".into(), title: "Put Preview Back".into(), arg: None });
+    }
     items.push(Node::Submenu { title: "Translation settings".into(), items: settings });
     items.push(Node::Submenu { title: "Words on screen".into(), items: words_items });
     items.push(Node::Sep);
@@ -201,6 +208,7 @@ mod tests {
             words_hide_shots: true,
             lang_count: 3,
             chat_swap: true,
+            preview_moved: false,
             front: Some(("com.google.antigravity".into(), "Antigravity".into(), false)),
             missing_flags: vec!["🇫🇷".into()],
             login_on: true,
@@ -286,5 +294,26 @@ mod tests {
             assert!(!format!("{items:?}").contains("off_in"), "{pkg} leaked off_in");
         }
         assert_eq!(Node::Info { title: "v1".into() }.to_json(), json!({ "kind": "info", "title": "v1" }));
+    }
+
+    #[test]
+    fn put_preview_back_shows_only_while_the_preview_is_dragged_away() {
+        let settings = |s: &MenuState| {
+            let items = build_menu(s);
+            let Some(Node::Submenu { items, .. }) = items.iter().find(|n| matches!(n, Node::Submenu { title, .. } if title == "Translation settings")) else {
+                panic!("missing Translation settings submenu");
+            };
+            items.clone()
+        };
+        let mut s = sample_state();
+        assert!(!settings(&s).iter().any(|n| matches!(n, Node::Action { id, .. } if id == "put_preview_back")));
+        s.preview_moved = true;
+        let items = settings(&s);
+        let at = items.iter().position(|n| matches!(n, Node::Action { id, .. } if id == "put_preview_back")).expect("missing put_preview_back");
+        // Last setting, before the separator that leads to Translation languages….
+        assert!(matches!(&items[at], Node::Action { title, .. } if title == "Put Preview Back"));
+        assert!(matches!(items.get(at + 1), Some(Node::Sep)));
+        let langs_next = items.get(at + 2).is_some_and(|n| matches!(n, Node::Action { id, .. } if id == "languages"));
+        assert!(langs_next);
     }
 }

@@ -47,6 +47,9 @@ pub struct Prefs {
     pub chat_swap: bool,
     /// Hide the menu bar status item. Translation, shortcuts and Services stay on.
     pub hide_menu_bar: bool,
+    /// Where the owner dragged the preview to: its top-left in points from the
+    /// top-left of the main screen. None: it follows the typed text.
+    pub preview_position: Option<(f64, f64)>,
 }
 
 impl Default for Prefs {
@@ -70,6 +73,7 @@ impl Default for Prefs {
             words_hide_shots: true,
             chat_swap: true,
             hide_menu_bar: false,
+            preview_position: None,
         }
     }
 }
@@ -91,6 +95,7 @@ pub fn schema() -> String {
         {"key": "speak", "kind": "bool", "default": true, "about": "Pronounce words on left-click."},
         {"key": "chat_swap", "kind": "bool", "default": true, "about": "Option-Return translates in place."},
         {"key": "hide_menu_bar", "kind": "bool", "default": false, "about": "Hide the Keys Translate menu bar icon. Previews, shortcuts and Services stay on."},
+        {"key": "preview_position", "kind": "array", "default": null, "about": "Where the preview was dragged to: [x, y] in points from the top-left of the main screen, or null to sit by the text."},
         {"key": "words_on_screen", "kind": "int", "min": 0, "max": 12, "default": 0, "about": "Learning words on screen at once (0: off)."},
         {"key": "words_break", "kind": "int", "min": 0, "max": 86400, "default": 0, "about": "Seconds to pause after the screen words are cleared (0: off)."},
         {"key": "words_langs", "kind": "int", "min": 0, "max": 24, "default": 0, "about": "Screen words come from the first N learning languages (0: all)."},
@@ -122,7 +127,8 @@ impl Prefs {
             "words_video": self.words_video,
             "words_hide_shots": self.words_hide_shots,
             "chat_swap": self.chat_swap,
-            "hide_menu_bar": self.hide_menu_bar
+            "hide_menu_bar": self.hide_menu_bar,
+            "preview_position": self.preview_position.map(|(x, y)| json!([x, y]))
         })
     }
 
@@ -173,6 +179,17 @@ impl Prefs {
             "words_hide_shots" => self.words_hide_shots = bool_value(key)?,
             "chat_swap" => self.chat_swap = bool_value(key)?,
             "hide_menu_bar" => self.hide_menu_bar = bool_value(key)?,
+            "preview_position" => {
+                if value.is_null() {
+                    self.preview_position = None;
+                } else {
+                    let pair = value.as_array().filter(|a| a.len() == 2).and_then(|a| Some((a[0].as_f64()?, a[1].as_f64()?)));
+                    let Some((x, y)) = pair.filter(|(x, y)| x.is_finite() && y.is_finite()) else {
+                        return Err("preview_position takes [x, y] in points, or null".into());
+                    };
+                    self.preview_position = Some((x, y));
+                }
+            }
             _ => return Err(format!("no setting called {key}; `keys mac schema` lists them")),
         }
         self.get(key)
@@ -220,11 +237,12 @@ impl Prefs {
             words_hide_shots: v["words_hide_shots"].as_bool().unwrap_or(d.words_hide_shots),
             chat_swap: v["chat_swap"].as_bool().unwrap_or(d.chat_swap),
             hide_menu_bar: v["hide_menu_bar"].as_bool().unwrap_or(d.hide_menu_bar),
+            preview_position: v["preview_position"].as_array().filter(|a| a.len() == 2).and_then(|a| Some((a[0].as_f64()?, a[1].as_f64()?))),
         }
     }
 
     pub fn save(&self, dir: &std::path::Path) {
-        let v = serde_json::json!({"shown": self.shown, "readings": self.readings, "off": self.off, "on": self.on, "paused": self.paused, "shortcut": self.shortcut, "login_set": self.login_set, "login": self.login, "selection": self.selection, "speak": self.speak, "words_on_screen": self.words_on_screen, "words_break": self.words_break, "words_langs": self.words_langs, "words_typing": self.words_typing, "words_video": self.words_video, "words_hide_shots": self.words_hide_shots, "chat_swap": self.chat_swap, "hide_menu_bar": self.hide_menu_bar});
+        let v = serde_json::json!({"shown": self.shown, "readings": self.readings, "off": self.off, "on": self.on, "paused": self.paused, "shortcut": self.shortcut, "login_set": self.login_set, "login": self.login, "selection": self.selection, "speak": self.speak, "words_on_screen": self.words_on_screen, "words_break": self.words_break, "words_langs": self.words_langs, "words_typing": self.words_typing, "words_video": self.words_video, "words_hide_shots": self.words_hide_shots, "chat_swap": self.chat_swap, "hide_menu_bar": self.hide_menu_bar, "preview_position": self.preview_position.map(|(x, y)| json!([x, y]))});
         let tmp = path(dir).with_extension("tmp");
         if std::fs::write(&tmp, v.to_string()).is_ok() {
             let _ = std::fs::rename(&tmp, path(dir));

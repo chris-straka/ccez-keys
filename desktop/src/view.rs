@@ -2,8 +2,11 @@
 
 use objc2::rc::Retained;
 use objc2::{MainThreadMarker, MainThreadOnly};
-use objc2_app_kit::{NSBackingStoreType, NSBox, NSBoxType, NSButton, NSColor, NSFont, NSPanel, NSScreen, NSTextField, NSTitlePosition, NSWindowCollectionBehavior, NSWindowStyleMask};
-use objc2_foundation::{NSPoint, NSRect, NSSize, NSString};
+use objc2_app_kit::{
+    NSApplication, NSBackingStoreType, NSBox, NSBoxType, NSButton, NSColor, NSEvent, NSEventMask, NSEventType, NSFont, NSPanel, NSScreen, NSTextField, NSTitlePosition,
+    NSWindowCollectionBehavior, NSWindowStyleMask,
+};
+use objc2_foundation::{NSDate, NSPoint, NSRect, NSSize, NSString};
 
 use crate::badges::{Badge, Features};
 use crate::model::{Place, Rect};
@@ -39,14 +42,32 @@ pub enum Press {
 }
 
 type PreviewClick = Box<dyn Fn(isize, Press)>;
+/// The preview was dragged: its top-left now (points from the top-left of the
+/// first screen), and whether the drag just ended (`true`) or is still moving.
+type PreviewMoved = Box<dyn Fn(f64, f64, bool)>;
 
 fn fire(tag: isize, press: Press) {
     CLICK.with(|c| if let Some(f) = c.borrow().as_ref() { f(tag, press) });
 }
 
+fn moved(x: f64, y: f64, done: bool) {
+    MOVED.with(|m| if let Some(f) = m.borrow().as_ref() { f(x, y, done) });
+}
+
 thread_local! {
     /// What a click on a word or a card button does (set by the app).
     pub static CLICK: std::cell::RefCell<Option<PreviewClick>> = const { std::cell::RefCell::new(None) };
+    /// The preview was dragged (set by the app): where its top-left sits.
+    pub static MOVED: std::cell::RefCell<Option<PreviewMoved>> = const { std::cell::RefCell::new(None) };
+}
+
+/// How far the pointer moves before a press on the preview becomes a drag.
+const DRAG_SLOP: f64 = 3.0;
+
+/// The preview's own words and the gaps beside them can be dragged; card
+/// actions and the toast's Undo stay ordinary buttons.
+fn drags_preview(tag: isize) -> bool {
+    tag >= 0 || tag <= row_tag(0)
 }
 
 objc2::define_class!(
@@ -135,11 +156,15 @@ objc2::define_class!(
         }
 
         // Treat Control-click as a secondary click, even if Control is
-        // released before mouse-up. Keep normal button tracking otherwise.
+        // released before mouse-up. A preview word or gap is held still for a
+        // click (and double-click) or dragged to move the panel; card buttons
+        // and Undo keep NSButton's normal tracking.
         #[unsafe(method(mouseDown:))]
         fn mouse_down(&self, event: &objc2_app_kit::NSEvent) {
             if event.modifierFlags().contains(objc2_app_kit::NSEventModifierFlags::Control) {
                 fire(self.tag(), Press::Right);
+            } else if drags_preview(self.tag()) {
+                self.drag(event);
             } else {
                 unsafe { let _: () = objc2::msg_send![super(self), mouseDown: event]; }
             }
@@ -162,6 +187,95 @@ impl LineButton {
             layer.setBackgroundColor(on.then(|| tint.CGColor()).as_deref());
         }
     }
+
+    /// Watches the pointer after a press on a preview word or gap, until it is
+    /// released. Still (under `DRAG_SLOP` points) it is a click, counted as
+    /// the button counts clicks, so double-click replacement is unchanged.
+    /// Pulled past that, the panel follows the pointer (owner, 2026-12-19),
+    /// stays inside the screen it is on, and the release ends the drag without
+    /// clicking the word.
+    fn drag(&self, down: &NSEvent) {
+        use objc2_app_kit::{NSCursor, NSApplication, NSEventTrackingRunLoopMode};
+        let Some(window) = self.window() else { return };
+        let app = NSApplication::sharedApplication(self.mtm());
+        let start = window.convertPointToScreen(down.locationInWindow());
+        let clicks = down.clickCount();
+        let origin = window.frame().origin;
+        let (w, h) = (window.frame().size.width, window.frame().size.height);
+        let far = NSDate::distantFuture();
+        let mask = NSEventMask::LeftMouseDragged | NSEventMask::LeftMouseUp;
+        let mut dragging = false;
+        let mut at: Option<(f64, f64)> = None;
+        loop {
+            let Some(event) = app.nextEventMatchingMask_untilDate_inMode_dequeue(mask, Some(&far), unsafe { &NSEventTrackingRunLoopMode }, true) else { break };
+            if event.r#type() == NSEventType::LeftMouseDragged {
+                let p = window.convertPointToScreen(event.locationInWindow());
+                let travel = (p.x - start.x, p.y - start.y);
+                if !dragging {
+                    if travel.0.hypot(travel.1) < DRAG_SLOP {
+                        continue;
+                    }
+                    dragging = true;
+                    NSCursor::closedHandCursor().set();
+                }
+                let frames: Vec<Rect> = NSScreen::screens(self.mtm())
+                    .iter()
+                    .map(|s| {
+                        let f = s.visibleFrame();
+                        Rect { x: f.origin.x, y: f.origin.y, w: f.size.width, h: f.size.height }
+                    })
+                    .collect();
+                let (ox, oy) = dragged_origin((origin.x, origin.y), travel, (w, h), (p.x, p.y), &frames);
+                if at != Some((ox, oy)) {
+                    window.setFrameOrigin(NSPoint::new(ox, oy));
+                    at = Some((ox, oy));
+                    if ox != origin.x || oy != origin.y {
+                        moved(ox, primary_h(self.mtm()) - (oy + h), false);
+                    }
+                }
+            } else if event.r#type() == NSEventType::LeftMouseUp {
+                if dragging {
+                    NSCursor::arrowCursor().set();
+                    if let Some((ox, oy)) = at {
+                        moved(ox, primary_h(self.mtm()) - (oy + h), true);
+                    }
+                } else {
+                    fire(self.tag(), Press::Left(clicks));
+                }
+                break;
+            } else {
+                break;
+            }
+        }
+    }
+}
+
+/// The main screen's height, in points.
+fn primary_h(mtm: MainThreadMarker) -> f64 {
+    NSScreen::screens(mtm).firstObject().map(|s| s.frame().size.height).unwrap_or(900.0)
+}
+
+/// Where a dragged panel goes (Cocoa coordinates, from the foot of the first
+/// screen): its `origin` moved by the pointer's `travel`, slid inside the
+/// visible frame of the screen the pointer is on (else the one it overlaps,
+/// else left where it fell).
+fn dragged_origin(origin: (f64, f64), travel: (f64, f64), size: (f64, f64), pointer: (f64, f64), screens: &[Rect]) -> (f64, f64) {
+    let (x, y) = (origin.0 + travel.0, origin.1 + travel.1);
+    let inside = |s: &&Rect, x: f64, y: f64| x >= s.x && x < s.x + s.w && y >= s.y && y < s.y + s.h;
+    let on = screens
+        .iter()
+        .find(|s| inside(s, pointer.0, pointer.1))
+        .or_else(|| screens.iter().find(|s| x + size.0 > s.x && x < s.x + s.w && y + size.1 > s.y && y < s.y + s.h));
+    on.map_or((x, y), |s| (x.clamp(s.x, (s.x + s.w - size.0).max(s.x)), y.clamp(s.y, (s.y + s.h - size.1).max(s.y))))
+}
+
+/// Where a dragged preview sits: its top-left as kept (`at`, from the top of
+/// the first screen), slid inside the visible frame `vis` (Cocoa coordinates)
+/// of the screen it is on.
+fn pinned_spot((w, h): (f64, f64), at: (f64, f64), primary_h: f64, vis: Rect) -> (f64, f64) {
+    let x = at.0.clamp(vis.x, (vis.x + vis.w - w).max(vis.x));
+    let y = (primary_h - at.1 - h).clamp(vis.y, (vis.y + vis.h - h).max(vis.y));
+    (x, y)
 }
 
 /// Fades a panel in (from wherever it is) or out (then takes it off screen,
@@ -319,6 +433,10 @@ pub struct View {
     layout: std::cell::Cell<(f64, usize)>,
     editor: std::cell::Cell<Editor>,
     place: std::cell::Cell<Place>,
+    /// Where the owner dragged the preview to (top-left, from the top of the
+    /// first screen, in points). While set, the preview stays there; `spot()`
+    /// only places it until the first drag or after "Put preview back".
+    pinned: std::cell::Cell<Option<(f64, f64)>>,
     toast: Retained<NSPanel>,
     toast_bg: Retained<NSBox>,
     toast_until: std::rc::Rc<std::cell::Cell<Option<std::time::Instant>>>,
@@ -871,6 +989,7 @@ impl View {
             layout: Default::default(),
             editor: Default::default(),
             place: std::cell::Cell::new(Place::default()),
+            pinned: Default::default(),
             toast,
             toast_bg,
             toast_until: std::rc::Rc::new(std::cell::Cell::new(None)),
@@ -1149,7 +1268,20 @@ impl View {
             *self.rows.borrow_mut() = rows.to_vec();
         }
         let (w, h) = self.size.get();
-        let (x, y) = spot((w, h), place, primary_h, Rect { x: vis.origin.x, y: vis.origin.y, w: vis.size.width, h: vis.size.height }, editor);
+        let (x, y) = match self.pinned.get() {
+            Some(at) => {
+                // A dragged preview stays where it was put, kept on a screen
+                // (its visible part's middle, else the main screen's).
+                let mid = (at.0 + w / 2.0, primary_h - (at.1 + h / 2.0));
+                let on = screens.iter().find(|s| {
+                    let f = s.frame();
+                    mid.0 >= f.origin.x && mid.0 < f.origin.x + f.size.width && mid.1 > f.origin.y && mid.1 <= f.origin.y + f.size.height
+                });
+                let vf = on.or_else(|| screen.as_ref()).or_else(|| NSScreen::mainScreen(mtm).as_ref()).map(|m| m.visibleFrame()).unwrap_or(rect(0.0, 0.0, 1200.0, 800.0));
+                pinned_spot((w, h), at, primary_h, Rect { x: vf.origin.x, y: vf.origin.y, w: vf.size.width, h: vf.size.height })
+            }
+            None => spot((w, h), place, primary_h, Rect { x: vis.origin.x, y: vis.origin.y, w: vis.size.width, h: vis.size.height }, editor),
+        };
         self.panel.setFrame_display(rect(x, y, w, h), true);
         self.bg.setFrame(rect(0.0, 0.0, w, h));
         if self.card_open() {
@@ -1190,6 +1322,17 @@ impl View {
         self.card_word.set(tag);
     }
 
+    /// Where the preview is pinned after a drag (top-left, points from the top
+    /// of the first screen); None lets it follow the typed text again.
+    pub fn pin(&self, at: Option<(f64, f64)>) {
+        self.pinned.set(at);
+    }
+
+    /// The preview's pinned spot, if it has been dragged.
+    pub fn pinned(&self) -> Option<(f64, f64)> {
+        self.pinned.get()
+    }
+
     fn place_card(&self, mtm: MainThreadMarker) {
         let Some(screen) = self.panel.screen().or_else(|| NSScreen::mainScreen(mtm)) else { return };
         let bounds = |r: NSRect| Rect { x: r.origin.x, y: r.origin.y, w: r.size.width, h: r.size.height };
@@ -1205,9 +1348,23 @@ impl View {
         let word_x = preview.x + local_x.unwrap_or(preview.w / 2.0);
         let primary_h = NSScreen::screens(mtm).firstObject().map_or(900.0, |s| s.frame().size.height);
         let place = self.place.get();
-        let above = place.caret.or(place.frame).is_none_or(|f| preview.y >= primary_h - f.y - f.h);
+        // Free of the text field when following it; once dragged, the side of
+        // the preview with more room on its screen.
+        let above = if self.pinned.get().is_some() {
+            let vis = bounds(screen.visibleFrame());
+            preview.y + preview.h - vis.y > vis.y + vis.h - preview.y
+        } else {
+            place.caret.or(place.frame).is_none_or(|f| preview.y >= primary_h - f.y - f.h)
+        };
         let (x, y) = card_spot(preview, word_x, (w, h), bounds(screen.visibleFrame()), above);
         self.card.setFrame_display(rect(x, y, w, h), true);
+    }
+
+    /// The preview panel was moved (dragged): keep an open word card with it.
+    pub fn preview_moved(&self, mtm: MainThreadMarker) {
+        if self.card_open() {
+            self.place_card(mtm);
+        }
     }
 
     pub fn card_open(&self) -> bool {
@@ -1675,5 +1832,63 @@ mod tests {
         let caret = Rect { x: 1900.0, y: 300.0, w: 1.0, h: 16.0 };
         let (x, _) = spot(SIZE, Place { caret: Some(caret), frame: None }, H, VIS, Editor::Standard);
         assert!(x + SIZE.0 <= VIS.w);
+    }
+
+    #[test]
+    fn only_preview_words_gaps_and_cards_are_draggable_targets() {
+        // Words (tags >= 0) and the gaps between them (row tags) drag the
+        // preview; card actions, toast Undo and other negative tags do not.
+        assert!(drags_preview(WORDS + 3));
+        assert!(drags_preview(0));
+        assert!(drags_preview(row_tag(0)));
+        assert!(drags_preview(row_tag(2)));
+        assert!(!drags_preview(UNDO_TAG));
+        assert!(!drags_preview(COPY_TAG));
+        assert!(!drags_preview(DICTIONARY_TAG));
+        assert!(!drags_preview(CardAction::LEARNING.tag));
+        assert!(!drags_preview(CardAction::KNOWN.tag));
+    }
+
+    /// One 1920×1080 screen with a 30 pt menu bar (Cocoa coordinates).
+    const SCREENS: [Rect; 1] = [Rect { x: 0.0, y: 0.0, w: 1920.0, h: 1050.0 }];
+
+    #[test]
+    fn a_dragged_panel_follows_the_pointer_and_stays_on_a_screen() {
+        let origin = (700.0, 400.0);
+        // Free movement.
+        assert_eq!(dragged_origin(origin, (40.0, 15.0), SIZE, (1000.0, 500.0), &SCREENS), (740.0, 415.0));
+        // Past the right/top edge: slid inside the visible frame.
+        assert_eq!(dragged_origin(origin, (5000.0, 5000.0), SIZE, (5000.0, 5000.0), &SCREENS), (1920.0 - 400.0, 1050.0 - 150.0));
+        // Past the left/bottom edge: slid to 0.
+        assert_eq!(dragged_origin(origin, (-5000.0, -5000.0), SIZE, (-5000.0, -5000.0), &SCREENS), (0.0, 0.0));
+        // Off every screen with the pointer: left where it fell.
+        assert_eq!(dragged_origin(origin, (40.0, 15.0), SIZE, (-4000.0, 99.0), &SCREENS), (740.0, 415.0));
+    }
+
+    #[test]
+    fn a_second_screen_pushes_the_panel_in_too() {
+        // A screen left of the first: its top-left is at x -1440 (Cocoa).
+        let screens = [Rect { x: 0.0, y: 0.0, w: 1920.0, h: 1050.0 }, Rect { x: -1440.0, y: 0.0, w: 1440.0, h: 900.0 }];
+        // Dragged across onto it, but past its far edge.
+        assert_eq!(dragged_origin((100.0, 400.0), (-5000.0, 0.0), SIZE, (-1000.0, 500.0), &screens), (-1440.0, 400.0));
+        // On it, inside.
+        assert_eq!(dragged_origin((100.0, 400.0), (-600.0, 20.0), SIZE, (-500.0, 500.0), &screens), (-500.0, 420.0));
+    }
+
+    #[test]
+    fn a_pinned_preview_keeps_its_world_position_on_its_screen() {
+        // Kept from the top of the first screen; spot() works in Cocoa
+        // coordinates from the foot of it.
+        let at = (300.0, 120.0);
+        // On the first screen (visible frame 0..1050): y = 1080 - 120 - 150.
+        assert_eq!(pinned_spot(SIZE, at, H, VIS), (300.0, 810.0));
+        // Off the right: slid in, not off the screen.
+        assert_eq!(pinned_spot(SIZE, (1900.0, 120.0), H, VIS), (1920.0 - 400.0, 810.0));
+        // Above the menu bar or below the dock: slid to the visible edge.
+        assert_eq!(pinned_spot(SIZE, (300.0, -50.0), H, VIS), (300.0, 1050.0 - 150.0));
+        assert_eq!(pinned_spot(SIZE, (300.0, 5000.0), H, VIS), (300.0, 0.0));
+        // A screen smaller than the preview: its top-left edge.
+        let tiny = Rect { x: 0.0, y: 0.0, w: 100.0, h: 100.0 };
+        assert_eq!(pinned_spot(SIZE, at, H, tiny), (0.0, 0.0));
     }
 }

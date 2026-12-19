@@ -1342,6 +1342,7 @@ mod app {
             prefs_timer: Cell::new(None),
         }));
         APP_REF.with(|c| c.set(Some(app)));
+        app.view.pin(app.prefs.borrow().preview_position);
         crate::speak::set_on(app.prefs.borrow().speak);
 
         // Screenshot UI state without polling proc_listallpids.
@@ -1459,6 +1460,23 @@ mod app {
 
         crate::view::CLICK.with(|c| {
             *c.borrow_mut() = Some(Box::new(move |tag, press| handle_press(app, tag, press)));
+        });
+        // The preview was dragged: keep it there (and remember it across
+        // restarts). A drag that ends where the preview already sat (a click
+        // on a word while it's pinned: moved's live updates are only sent when
+        // the panel really moves) changes nothing.
+        crate::view::MOVED.with(|m| {
+            *m.borrow_mut() = Some(Box::new(move |x: f64, y: f64, done: bool| {
+                app.view.pin(Some((x, y)));
+                if let Some(mtm) = MainThreadMarker::new() {
+                    app.view.preview_moved(mtm);
+                }
+                if done {
+                    let mut p = app.prefs.borrow_mut();
+                    p.preview_position = Some((x, y));
+                    p.save(&dirs());
+                }
+            }));
         });
 
         drain_and_tick(mtm, app);
@@ -1723,6 +1741,7 @@ mod app {
             words_hide_shots: p.words_hide_shots,
             lang_count: app.langs.len(),
             chat_swap: p.chat_swap,
+            preview_moved: p.preview_position.is_some(),
             front,
             missing_flags: missing_flags(app),
             login_on: login_on(),
@@ -1819,6 +1838,15 @@ mod app {
                     p.save(&dirs());
                 }
                 unsafe { keys_set_menu_bar_visible(0) };
+            }
+            "put_preview_back" => {
+                {
+                    let mut p = app.prefs.borrow_mut();
+                    p.preview_position = None;
+                    p.save(&dirs());
+                }
+                app.view.pin(None);
+                ensure_ui_timer(app, needs_ui_timer(app));
             }
             "quit" => return Ok(true),
             _ if id.starts_with("shown=") => {
@@ -2083,6 +2111,9 @@ mod app {
 
     fn apply_prefs(app: &'static App, new: crate::prefs::Prefs) {
         let old = app.prefs.replace(new.clone());
+        if old.preview_position != new.preview_position {
+            app.view.pin(new.preview_position);
+        }
         if old.readings != new.readings || old.shown != new.shown || old.selection != new.selection {
             app.preview.borrow_mut().redo();
         }
