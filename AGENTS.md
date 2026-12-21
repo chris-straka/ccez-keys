@@ -4,7 +4,9 @@ Read `~/AGENTS.md` and `~/SWE/AGENTS.md` first, then `PLAN.md`.
 
 - The layout is the owner's call: change `docs/layout.html` and show it
   (as an Artifact link, with the screens) before building UI that differs.
-- Check on the owner's S24 (`adb -s <serial>`, never a bare adb).
+- Use the Android emulator specified in `~/SWE/AGENTS.md` for keyboard checks.
+  Leave the owner's phone alone unless explicitly asked to use it.
+  Set `KEYS_SERIAL` to the emulator and always use `adb -s "$KEYS_SERIAL"`.
   Dark only. Tests and examples in the languages the owner learns, not English.
 - A keyboard sees everything typed: never log typed text, never send it
   anywhere from a password or no-learning field, and say in the commit when
@@ -15,8 +17,10 @@ Read `~/AGENTS.md` and `~/SWE/AGENTS.md` first, then `PLAN.md`.
 
 ## Building and checking
 
-- `scripts/build.sh` builds the release APK (key in `~/.config/ccez-keys`,
-  never regenerate it) and installs it on the connected phone.
+- `NO_INSTALL=1 scripts/build.sh` builds the signed APK without installing
+  it (key in `~/.config/ccez-keys`, never regenerate it). Install on the
+  emulator by serial. Running the script without this flag can install
+  on a connected phone.
 - `keys status | get | set | schema | log` (cli/) talks to the keyboard
   over adb; `keys log` holds its events and errors (never typed text).
 - `keys backup [dir]` / `keys restore <file>`: settings, words learned,
@@ -29,22 +33,11 @@ Read `~/AGENTS.md` and `~/SWE/AGENTS.md` first, then `PLAN.md`.
   android/; on the emulator, `KEYS_SERIAL=emulator-5554 scripts/typing-check.sh`
   types real keys in every script and checks the field; `scripts/perf.sh` for
   CPU and dropped frames.
-- `scripts/phone-type.py "deja "` types on the phone by tapping keys, for
-  checks; screenshot with `adb exec-out screencap -p`. The test field is
-  in the app's own screen (`am start -n uk.ccez.keys/.MainActivity`, field
-  at about 540,570). Don't tap above it: "Choose" opens Android's keyboard
-  picker, and the next tap can switch the phone to another keyboard. After
-  a check, `settings get secure default_input_method` must still be ccez-keys.
-- Before a check on the owner's phone note `keys status` (current language)
-  and put it back after (`keys use <lang>`); reset any word status you
-  changed (`keys word <lang> <word> new`): statuses sync to all their apps.
-  A word a check taught the keyboard (an undone correction or switch):
-  `keys forget <lang> <word>`. Clear the test field when done.
-  mInputShown=true doesn't mean the owner is typing (the keyboard stays
-  up in an idle app); in a session with the owner, go ahead (owner,
-  2026-11-08: "just cut me off, I'm not using it").
-- An emulator on the Mac can reach the owner's real word list (the Mac's
-  ccez-words through 10.0.2.2): `keys get words.server` first and set it to
+- `scripts/type.py "deja "` taps the selected emulator's keys. Use the
+  test field in `uk.ccez.keys/.MainActivity`. Check its bounds and focus
+  before typing. The Choose button above opens the keyboard picker.
+- An emulator can reach the owner's real word list. Check
+  `keys get words.server` first and set it to
   `""` before a check that changes words or grades (2026-11-14: a check
   marked a real word Known).
 - Never `am force-stop uk.ccez.keys` while it's the chosen keyboard:
