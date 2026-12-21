@@ -1,10 +1,10 @@
 import AppKit
 import Carbon
 
-// These callbacks are synchronous. Rust owns the translation state and
-// passes menu descriptions only. Draft text never enters this bridge.
+// These callbacks are synchronous. Only submitted words cross the bridge.
 typealias Populate = @convention(c) (UnsafeMutableRawPointer) -> Void
 typealias Action = @convention(c) (UnsafePointer<CChar>, UnsafePointer<CChar>?) -> Void
+typealias SaveWord = @convention(c) (UnsafePointer<CChar>, UnsafePointer<CChar>) -> Bool
 
 private struct Node: Decodable {
     let kind: String
@@ -104,11 +104,111 @@ private struct Input {
     @objc(toggle) optional func viewerToggle()
 }
 
+struct LearningLanguage: Decodable {
+    let id: String
+    let title: String
+}
+
+// Match the core's selection limit and never truncate at a C string terminator.
+private func canPassWord(_ text: String) -> Bool {
+    !text.isEmpty && text.utf8.count <= 512 && !text.utf8.contains(0)
+}
+
+// An accessory app has no Edit menu to route these shortcuts to the field editor.
+private final class WordField: NSTextField {
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        guard event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command,
+            let editor = currentEditor()
+        else { return super.performKeyEquivalent(with: event) }
+        switch event.charactersIgnoringModifiers {
+        case "a": editor.selectAll(nil)
+        case "x": editor.cut(nil)
+        case "c": editor.copy(nil)
+        case "v": editor.paste(nil)
+        default: return super.performKeyEquivalent(with: event)
+        }
+        return true
+    }
+}
+
 @MainActor
-final class KeyboardMenu: NSObject, NSMenuDelegate {
+final class WordEntry: NSViewController, NSTextFieldDelegate {
+    let field: NSTextField = WordField()
+    let language = NSPopUpButton()
+    let save = NSButton(title: "Save", target: nil, action: nil)
+    private let heading = NSTextField(labelWithString: "Add to Learning")
+    private let submit: (String, String) -> Bool
+    private let close: () -> Void
+
+    init(languages: [LearningLanguage], submit: @escaping (String, String) -> Bool,
+         close: @escaping () -> Void) {
+        self.submit = submit
+        self.close = close
+        super.init(nibName: nil, bundle: nil)
+        for item in languages {
+            language.addItem(withTitle: item.title)
+            language.lastItem?.representedObject = item.id
+        }
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func loadView() {
+        view = NSView(frame: NSRect(x: 0, y: 0, width: 304, height: 124))
+        heading.frame = NSRect(x: 14, y: 91, width: 276, height: 19)
+        heading.font = .systemFont(ofSize: 13, weight: .semibold)
+        field.frame = NSRect(x: 14, y: 51, width: 276, height: 30)
+        field.bezelStyle = .roundedBezel
+        field.font = .systemFont(ofSize: 15)
+        field.placeholderString = "Word"
+        field.setAccessibilityLabel("Word")
+        field.delegate = self
+        field.target = self
+        field.action = #selector(saveWord)
+        language.frame = NSRect(x: 11, y: 10, width: 189, height: 30)
+        language.setAccessibilityLabel("Language")
+        language.target = self
+        language.action = #selector(refresh)
+        save.frame = NSRect(x: 208, y: 10, width: 85, height: 30)
+        save.keyEquivalent = "\r"
+        save.target = self
+        save.action = #selector(saveWord)
+        for control in [heading, field, language, save] { view.addSubview(control) }
+        refresh()
+    }
+
+    override func viewDidAppear() {
+        super.viewDidAppear()
+        view.window?.makeFirstResponder(field)
+    }
+
+    func controlTextDidChange(_ obj: Notification) { refresh() }
+
+    @objc private func refresh() {
+        heading.stringValue = "Add to Learning"
+        save.isEnabled = !field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    @objc private func saveWord() {
+        guard save.isEnabled, let lang = language.selectedItem?.representedObject as? String else { return }
+        let word = field.stringValue
+        guard canPassWord(word), submit(lang, word) else {
+            heading.stringValue = "Check the word and language"
+            view.window?.makeFirstResponder(field)
+            return
+        }
+        close()
+    }
+
+    override func cancelOperation(_ sender: Any?) { close() }
+}
+
+@MainActor
+final class KeyboardMenu: NSObject, NSMenuDelegate, NSPopoverDelegate {
     private let populate: Populate
     private let action: Action
     private var status: NSStatusItem?
+    private let wordPopover = NSPopover()
     private var definitionLanguage: String?
     private static let viewer: AnyObject? = {
         let path = "/System/Library/PrivateFrameworks/TextInputMenuUI.framework/TextInputMenuUI"
@@ -151,13 +251,33 @@ final class KeyboardMenu: NSObject, NSMenuDelegate {
         _ pasteboard: NSPasteboard, userData: String?,
         error: AutoreleasingUnsafeMutablePointer<NSString?>
     ) {
-        guard let word = pasteboard.string(forType: .string),
-            !word.isEmpty, word.utf8.count <= 512, !word.utf8.contains(0)
-        else {
+        guard let word = pasteboard.string(forType: .string), canPassWord(word) else {
             error.pointee = "Select one word"
             return
         }
         action("selected_word", word)
+    }
+
+    @objc private func addWord() { action("add_word", nil) }
+
+    func showWordEntry(_ languages: [LearningLanguage], save: @escaping SaveWord) {
+        guard let button = status?.button else { return }
+        guard !languages.isEmpty else {
+            showWords(nil, "No learning languages")
+            return
+        }
+        wordPopover.delegate = self
+        wordPopover.behavior = .transient
+        wordPopover.animates = false
+        wordPopover.contentViewController = WordEntry(
+            languages: languages, submit: { save($0, $1) },
+            close: { [weak self] in self?.wordPopover.close() })
+        NSApp.activate()
+        wordPopover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
+    }
+
+    func popoverDidClose(_ notification: Notification) {
+        wordPopover.contentViewController = nil
     }
 
     @objc private func learnCopiedWord() {
@@ -303,6 +423,7 @@ final class KeyboardMenu: NSObject, NSMenuDelegate {
                 for item in menu.items where item.image != nil { item.preferredImageVisibility = .visible }
             }
         #endif
+        _ = add("Add Word to Learning…", to: menu, action: #selector(addWord))
         _ = add("Add Copied Word to Learning", to: menu, action: #selector(learnCopiedWord))
         menu.addItem(.separator())
         populate(Unmanaged.passUnretained(menu).toOpaque())
@@ -329,6 +450,12 @@ func appendMenu(_ menu: UnsafeMutableRawPointer, _ bytes: UnsafePointer<UInt8>, 
     owner?.append(Data(bytes: bytes, count: length), to: target)
 }
 
+@MainActor @_cdecl("keys_show_word_entry")
+func showWordEntry(_ bytes: UnsafePointer<UInt8>, _ length: Int, _ save: @escaping SaveWord) {
+    let data = Data(bytes: bytes, count: length)
+    guard let languages = try? JSONDecoder().decode([LearningLanguage].self, from: data) else { return }
+    owner?.showWordEntry(languages, save: save)
+}
 
 // Dictionary lookups happen on a worker. Copy the bytes before it returns.
 @_cdecl("keys_show_words")

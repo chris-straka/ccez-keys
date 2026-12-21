@@ -1616,6 +1616,7 @@ mod app {
         fn keys_start_menu(populate: extern "C" fn(*mut c_void), action: extern "C" fn(*const c_char, *const c_char), visible: u8);
         fn keys_set_menu_bar_visible(visible: u8);
         fn keys_show_words(bytes: *const u8, len: usize);
+        fn keys_show_word_entry(bytes: *const u8, len: usize, save: extern "C" fn(*const c_char, *const c_char) -> bool);
         fn keys_append_menu(menu: *mut c_void, bytes: *const u8, len: usize);
     }
 
@@ -1645,6 +1646,40 @@ mod app {
         }
     }
 
+    fn language_title(names: &serde_json::Value, lang: &str) -> String {
+        let name = names["languages"].as_array().and_then(|all| all.iter().find(|l| l[0] == lang));
+        name.map(|l| format!("{} {}", l[3].as_str().unwrap_or(""), l[1].as_str().unwrap_or(lang))).unwrap_or_else(|| lang.to_owned())
+    }
+
+    fn word_languages(engine: &ccez_keys_core::Engine) -> Vec<serde_json::Value> {
+        let names = serde_json::from_str(include_str!("../../data/languages.json")).unwrap_or_default();
+        engine
+            .setting_strings("languages.learning".into())
+            .into_iter()
+            .filter(|lang| lang != "en")
+            .map(|lang| serde_json::json!({"id": lang, "title": language_title(&names, &lang)}))
+            .collect()
+    }
+
+    #[test]
+    fn word_entry_preserves_learning_order_and_normalizes_accents() {
+        let root = std::env::temp_dir().join(format!("keys-word-entry-{}", std::process::id()));
+        let engine = ccez_keys_core::Engine::new(root.to_string_lossy().into_owned());
+        engine.set_setting("languages.learning".into(), r#"["de","en","fr"]"#.into()).unwrap();
+        let languages = word_languages(&engine);
+        assert_eq!(languages, [serde_json::json!({"id":"de","title":"🇩🇪 German"}), serde_json::json!({"id":"fr","title":"🇫🇷 French"})]);
+        let lang = languages[1]["id"].as_str().unwrap();
+        assert!(!engine.learn_selection(lang.into(), "deux mots".into()));
+        assert!(engine.learn_selection(lang.into(), "e\u{301}touffe\u{301}".into()));
+        assert!(engine.learn_selection(lang.into(), "étouffé".into()));
+        let words = engine.learning_words();
+        assert_eq!(words.len(), 1);
+        assert_eq!(words[0].lang, "fr");
+        assert_eq!(words[0].word, "étouffé");
+        drop(engine);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
     fn selection_menu(engine: &ccez_keys_core::Engine, text: String) -> Vec<crate::menu::Node> {
         use crate::menu::Node;
         let Some(selected) = engine.selected_word(text) else {
@@ -1658,8 +1693,7 @@ mod app {
             }
             items.push(Node::Sep);
             for lang in langs {
-                let name = names["languages"].as_array().and_then(|all| all.iter().find(|l| l[0] == lang));
-                let title = name.map(|l| format!("{} {}", l[3].as_str().unwrap_or(""), l[1].as_str().unwrap_or(&lang))).unwrap_or_else(|| lang.clone());
+                let title = language_title(&names, &lang);
                 items.push(Node::Action { id: "learn_word".into(), title, arg: Some(format!("{lang}\n{}", selected.word)) });
             }
         }
@@ -1667,6 +1701,27 @@ mod app {
             items.push(Node::Info { title: "No match".into() });
         }
         items
+    }
+
+    fn save_word(app: &App, lang: &str, word: &str) -> bool {
+        if !app.engine.learn_selection(lang.into(), word.into()) {
+            return false;
+        }
+        app.preview.borrow_mut().redo();
+        let engine = app.engine.clone();
+        std::thread::spawn(move || {
+            let _ = engine.sync_words("ccez-keys-mac".into());
+        });
+        wake_main();
+        true
+    }
+
+    extern "C" fn save_entry(lang: *const c_char, word: *const c_char) -> bool {
+        let Some(app) = APP_REF.with(|c| c.get()) else { return false };
+        // The focused word field supplies both strings only on Save.
+        let Ok(lang) = unsafe { CStr::from_ptr(lang) }.to_str() else { return false };
+        let Ok(word) = unsafe { CStr::from_ptr(word) }.to_str() else { return false };
+        save_word(app, lang, word)
     }
 
     extern "C" fn menu_action(id: *const c_char, arg: *const c_char) {
@@ -1677,6 +1732,12 @@ mod app {
         }
         let Ok(id) = unsafe { CStr::from_ptr(id) }.to_str() else { return };
         let arg = if arg.is_null() { None } else { unsafe { CStr::from_ptr(arg) }.to_str().ok() };
+        if id == "add_word" {
+            if let Ok(data) = serde_json::to_vec(&word_languages(&app.engine)) {
+                unsafe { keys_show_word_entry(data.as_ptr(), data.len(), save_entry) };
+            }
+            return;
+        }
         if id == "selected_word" {
             let engine = app.engine.clone();
             let text = arg.unwrap_or_default().to_owned();
@@ -1685,14 +1746,7 @@ mod app {
         }
         if id == "learn_word" {
             let Some((lang, word)) = arg.and_then(|s| s.split_once('\n')) else { return };
-            if app.engine.learn_selection(lang.into(), word.into()) {
-                app.preview.borrow_mut().redo();
-                let engine = app.engine.clone();
-                std::thread::spawn(move || {
-                    let _ = engine.sync_words("ccez-keys-mac".into());
-                });
-                wake_main();
-            } else {
+            if !save_word(app, lang, word) {
                 show_words(vec![crate::menu::Node::Info { title: "Couldn't save".into() }]);
             }
             return;

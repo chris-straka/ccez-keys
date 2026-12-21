@@ -220,6 +220,19 @@ want. Pause is not the right word for it." So:
   For example, `keys mac set hide_menu_bar false` brings the icon back;
   `keys mac set login false` turns off Open at login.
 
+## Add Word to Learning
+
+Choose **Add Word to Learning…** in the [keyboard menu](layout.html#mac-menu).
+Type or paste one word in the [field](layout.html#mac-add-word). The picker
+starts on the first of your learning languages. Press Return or click
+**Save**. Escape or clicking outside discards the draft. If the word
+doesn't match, you can edit it or change languages and try again.
+
+Only Save sends a word to the same local check used by **Add Copied Word
+to Learning** and the **Add to Learning** Service. A successful save starts
+word sync. Inflected forms share an entry, so French *étouffé* appears under
+*étouffer*. Saving it again keeps its review schedule.
+
 ## Translate as I type
 
 Previews start automatically in enabled apps. Double-tap ⌘ or click

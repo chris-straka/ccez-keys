@@ -127,7 +127,12 @@ Copy keeps the original spelling. Letter forms and marks work offline.
 Drag sideways along the preview to scroll or swipe up and down to change
 languages. Keys skips missing translations and ones that repeat the original.
 
-Select a word in another app and choose **Add to Learning**. On Android
+On Mac, choose [**Add Word to Learning…**](docs/layout.html#mac-add-word)
+from the Keys Translate menu bar. Type or paste a word, check the language
+and press Return to save. Keys starts with your first learning language.
+The list uses dictionary forms, so look for *étouffé* under *étouffer*.
+
+You can also select a word in another app and choose **Add to Learning**. On Android
 look in the selection menu or Share. On Mac look under Services. If an
 app has a custom menu, copy the word and choose **Add Copied Word to
 Learning** in the Keys Translate menu bar. Pick its language to save it.

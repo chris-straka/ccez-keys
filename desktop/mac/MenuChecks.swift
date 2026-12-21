@@ -51,6 +51,48 @@ struct MenuChecks {
         precondition(actions.last?.0 == "selected_word" && actions.last?.1 == "épingle")
         precondition(selection.string(forType: .string) == "épingle")
         precondition(controller.responds(to: NSSelectorFromString("learnWord:userData:error:")))
-        print("PASS · input sources, badge, menu refresh, shortcuts and callbacks")
+        let add = menu.indexOfItem(withTitle: "Add Word to Learning…")
+        precondition(add >= 0)
+        menu.performActionForItem(at: add)
+        precondition(actions.count == 5 && actions.last?.0 == "add_word" && actions.last?.1 == nil)
+        checkWordEntry()
+        print("PASS · input sources, badge, menu refresh, shortcuts, word entry and callbacks")
+    }
+
+    @MainActor private static func checkWordEntry() {
+        var attempts = [(String, String)]()
+        var closed = 0
+        let entry = WordEntry(
+            languages: [.init(id: "fr", title: "🇫🇷 French"), .init(id: "de", title: "🇩🇪 German")],
+            submit: { lang, word in
+                attempts.append((lang, word))
+                return word == "étouffé"
+            },
+            close: { closed += 1 })
+        _ = entry.view
+        func type(_ text: String) {
+            entry.field.stringValue = text
+            entry.controlTextDidChange(Notification(name: NSControl.textDidChangeNotification, object: entry.field))
+        }
+        precondition(entry.field.stringValue.isEmpty && !entry.save.isEnabled)
+        type("  ")
+        precondition(!entry.save.isEnabled)
+        for invalid in ["mot\0clé", String(repeating: "é", count: 257)] {
+            type(invalid)
+            entry.save.performClick(nil)
+        }
+        precondition(attempts.isEmpty && closed == 0)
+        type("étouffé")
+        precondition(entry.save.isEnabled && entry.save.keyEquivalent == "\r")
+        precondition(attempts.isEmpty)
+        entry.field.sendAction(entry.field.action, to: entry.field.target)
+        precondition(attempts.count == 1 && attempts[0] == ("fr", "étouffé") && closed == 1)
+        entry.language.selectItem(at: 1)
+        type("zwei Wörter")
+        entry.save.performClick(nil)
+        precondition(attempts.count == 2 && attempts[1] == ("de", "zwei Wörter"))
+        precondition(closed == 1 && entry.field.stringValue == "zwei Wörter")
+        entry.cancelOperation(nil)
+        precondition(closed == 2 && attempts.count == 2)
     }
 }

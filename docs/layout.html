@@ -267,6 +267,13 @@ svg.i.dictation { width: 24px; height: 24px; }
 .keys-menu .bar i { background: none; color: white; border: 1px solid; font: 500 11px/14px system-ui; border-radius: 5px }
 .keys-menu hr { border: 0; border-top: 1px solid #535355; margin: 5px 8px }
 .keys-menu small { float: right; font: inherit; color: #d0d0d0 }
+.keys-menu a { text-decoration: none; color: inherit }
+#mac-add-word form { display: grid; grid-template-columns: 1fr auto; padding: 14px; gap: 12px; margin-top: 6px }
+#mac-add-word label, #mac-add-word input { grid-column: 1 / -1 }
+#mac-add-word label { font-weight: 600 }
+#mac-add-word input, #mac-add-word select, #mac-add-word button { font: inherit; margin: 0; color: inherit; border: 0; border-radius: 7px; background: #48484a; padding: 4px 8px }
+#mac-add-word input { min-width: 0; background: #1d1d1f; outline: 2px solid #3589eb }
+#mac-add-word button { background: #126bd3; padding-inline: 18px }
 </style>
 
 <svg width="0" height="0" style="position:absolute" aria-hidden="true">
@@ -785,6 +792,8 @@ svg.i.dictation { width: 24px; height: 24px; }
         <div class="row"><i>한</i>2-Set Korean</div><hr>
         <div class="row">⌨　Show Emoji &amp; Symbols</div>
         <div class="row">⌨　Show Keyboard Viewer</div><hr>
+        <a class="row" href="#mac-add-word">Add Word to Learning…</a>
+        <div class="row">Add Copied Word to Learning</div><hr>
         <div class="row on"><small>⌘⌘</small>Translate as I type</div>
         <div class="row"><small>⌘⇧</small>Next language</div>
         <div class="row"><small>⌘⌃⇧</small>Previous language</div>
@@ -792,8 +801,21 @@ svg.i.dictation { width: 24px; height: 24px; }
         <div class="row"><small>❯</small>Words on screen</div><hr>
         <div class="row">Open Keyboard Settings…</div>
         <div class="row on">Open at login</div>
+        <div class="row">Hide Menu Bar Icon</div>
         <div class="row">Quit Keys Translate</div>
       </div>
+    </div>
+  </section>
+  <section id="mac-add-word">
+    <h2>Mac · Add Word to Learning</h2>
+    <div class="keys-menu">
+      <div class="bar"><i>US</i></div>
+      <form class="list" action="#mac-menu">
+        <label for="new-word">Add to Learning</label>
+        <input id="new-word" value="étouffé" placeholder="Word" required autocomplete="off">
+        <select aria-label="Language"><option>🇫🇷 French</option><option>🇩🇪 German</option><option>🇪🇸 Spanish</option><option>🇯🇵 Japanese</option></select>
+        <button>Save</button>
+      </form>
     </div>
   </section>
   <section id="mac-translation-settings">
