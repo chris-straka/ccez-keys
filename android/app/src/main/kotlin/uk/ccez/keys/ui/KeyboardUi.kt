@@ -45,6 +45,7 @@ import androidx.compose.foundation.gestures.snapping.SnapPosition
 import androidx.compose.foundation.gestures.snapping.rememberSnapFlingBehavior
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.text.BasicText
@@ -146,14 +147,16 @@ fun KeyboardUi(ui: UiState, typist: Typist) {
         if (ask == null && ui.panel == Panel.KEYS && !ui.password && stripOn) StripBand(ui, typist)
     Box(Modifier.fillMaxWidth()) {
         Column(Modifier.fillMaxWidth()) {
-            if (ui.ask == null) BarRow(ui, typist, version)
+            // The tabs and grid share one selection for this opening of the picker.
+            val picker = remember(ui.panel) { FacePickerState() }
+            if (ui.ask == null) BarRow(ui, typist, version, picker)
             AnimatedContent(ui.panel, transitionSpec = { fadeIn(tween(120)) togetherWith fadeOut(tween(90)) }, label = "panel") { panel ->
                 when (panel) {
                     Panel.KEYS -> AndroidView(
                         factory = { typist.view.also { (it.parent as? ViewGroup)?.removeView(it) } },
                         modifier = Modifier.fillMaxWidth(),
                     )
-                    Panel.FACE -> FacePanel(ui, typist)
+                    Panel.FACE -> FacePanel(ui, typist, picker)
                     Panel.SETTINGS -> SettingsPanel(ui, typist, version)
                     Panel.CLIPS -> ClipsPanel(ui, typist)
                     Panel.VOICE -> VoicePanel(ui, typist)
@@ -223,7 +226,7 @@ private fun PopupLayer(ui: UiState) {
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun BarRow(ui: UiState, typist: Typist, version: Int) {
+private fun BarRow(ui: UiState, typist: Typist, version: Int, picker: FacePickerState) {
     val bar = ui.bar
     // The buttons switched on or off in settings show at once (owner, 2026-11-15:
     // Dictation on, no mic): the flags come from the core, which Compose can't watch.
@@ -241,11 +244,12 @@ private fun BarRow(ui: UiState, typist: Typist, version: Int) {
     }
     var drag by remember { mutableFloatStateOf(0f) }
     Row(
-        Modifier.fillMaxWidth().height(BAR_H).pointerInput(hasTools) {
+        Modifier.fillMaxWidth().height(BAR_H).pointerInput(hasTools, ui.panel) {
+            if (!hasTools || ui.panel != Panel.KEYS) return@pointerInput
             // A swipe either way: the buttons in place of the words, or back.
             detectHorizontalDragGestures(
                 onDragEnd = {
-                    if (hasTools && ui.panel == Panel.KEYS && kotlin.math.abs(drag) > 60f && (ui.bar is Bar.Words || ui.tools)) ui.tools = !ui.tools
+                    if (kotlin.math.abs(drag) > 60f && (ui.bar is Bar.Words || ui.tools)) ui.tools = !ui.tools
                     drag = 0f
                 },
                 onDragCancel = { drag = 0f },
@@ -284,6 +288,8 @@ private fun BarRow(ui: UiState, typist: Typist, version: Int) {
         val tools = ui.panel != Panel.KEYS || bar !is Bar.Words || (hasTools && ui.tools)
         if (notice != null && clipboard) {
             Text(notice, color = Colors.fg, fontSize = 13.sp, textAlign = TextAlign.Center, modifier = Modifier.weight(1f))
+        } else if (ui.panel == Panel.FACE) {
+            FaceTabs(picker, Modifier.weight(1f).fillMaxHeight().faceSwipes(typist))
         } else if (bar is Bar.Words && !tools) {
             val face = ui.face
             val choices = bar.visible(face)
@@ -515,28 +521,86 @@ internal fun faceSwipeCancels(dx: Float, dy: Float, threshold: Float, gridAtTop:
     return gridAtTop && dy > 0f && dy > ax * 1.5f
 }
 
+private class FacePickerState {
+    var tab by mutableStateOf(FaceTab.SMILES)
+    var holding by mutableStateOf<String?>(null)
+    var revision by mutableStateOf(0)
+}
+
+@Composable
+private fun FaceTabs(picker: FacePickerState, modifier: Modifier) {
+    val ctx = LocalContext.current
+    val held = picker.holding
+    if (held != null) {
+        Row(
+            modifier.combinedClickableCompat { picker.holding = null }.padding(horizontal = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(held, color = Colors.fg, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+            Action("Remove") {
+                Faces.remove(ctx, held)
+                picker.holding = null
+                picker.revision++
+            }
+        }
+        return
+    }
+    Box(modifier, contentAlignment = Alignment.Center) {
+        Row(Modifier.width(236.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            for (target in FaceTab.entries) {
+                val active = target == picker.tab
+                Box(
+                    Modifier.weight(if (target == FaceTab.TEXT) 108f else 56f).height(34.dp)
+                        .clip(RoundedCornerShape(12.dp)).background(if (active) Colors.key else Color.Transparent)
+                        .semantics { contentDescription = target.title; selected = active }
+                        .combinedClickableCompat { picker.tab = target },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    when (target) {
+                        FaceTab.TEXT -> BasicText(target.label, style = TextStyle(color = Colors.fg), autoSize = FaceSize, maxLines = 1)
+                        else -> Text(target.label, fontSize = 19.sp, maxLines = 1)
+                    }
+                }
+            }
+        }
+    }
+}
+
+private fun Modifier.faceSwipes(typist: Typist, grid: LazyGridState? = null) = pointerInput(grid) {
+    awaitEachGesture {
+        val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+        val atTop = grid == null || !grid.canScrollBackward
+        var last = down.position
+        while (true) {
+            val change = awaitPointerEvent(PointerEventPass.Initial).changes.firstOrNull { it.id == down.id } ?: break
+            last = change.position
+            if (!change.pressed) break
+        }
+        if (faceSwipeCancels(last.x - down.position.x, last.y - down.position.y, 48.dp.toPx(), atTop, startedInGrid = grid != null)) {
+            typist.tick()
+            typist.showKeys()
+        }
+    }
+}
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun FacePanel(ui: UiState, typist: Typist) {
+private fun FacePanel(ui: UiState, typist: Typist, picker: FacePickerState) {
     val ctx = LocalContext.current
     Faces.load(ctx)
-    var change by remember { mutableStateOf(0) }
-    var chosen by remember { mutableStateOf(FaceTab.SMILES) }
-    val picks = remember(change) { Faces.textFaces(ctx) }
-    val tab = chosen
+    val change = picker.revision
+    val tab = picker.tab
     val text = tab == FaceTab.TEXT
     val items = remember(change, tab) {
         when (tab) {
             FaceTab.SMILES -> Faces.of(ctx, Faces.emoji[0])
             FaceTab.HANDS -> Faces.of(ctx, Faces.emoji[1])
-            FaceTab.TEXT -> picks
+            FaceTab.TEXT -> Faces.textFaces(ctx)
         }
     }
     val copied = remember(change, tab, ui.inboxVersion) {
         if (tab == FaceTab.TEXT) Faces.copied(ctx)?.takeIf { it !in items } else null
     }
-    // A face held: Remove takes it out (owner, 2026-11-15: "add and remove emoticons").
-    var holding by remember { mutableStateOf<String?>(null) }
     val smiles = rememberLazyGridState()
     val hands = rememberLazyGridState()
     val textFaces = rememberLazyGridState()
@@ -546,60 +610,11 @@ private fun FacePanel(ui: UiState, typist: Typist) {
         FaceTab.TEXT -> textFaces
     }
     LaunchedEffect(tab) { state.scrollToItem(0) }
-    Column(
-        Modifier.fillMaxWidth().height(ui.keysHeightDp.dp)
-            .pointerInput(state) {
-                awaitEachGesture {
-                    val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
-                    val atTop = state.firstVisibleItemIndex == 0 && state.firstVisibleItemScrollOffset == 0
-                    // Tabs and bottom keys don't scroll; the grid sits between them.
-                    val inGrid = down.position.y > 40.dp.toPx() && down.position.y < size.height - 44.dp.toPx()
-                    var last = down.position
-                    while (true) {
-                        val change = awaitPointerEvent(PointerEventPass.Initial).changes.firstOrNull { it.id == down.id } ?: break
-                        last = change.position
-                        if (!change.pressed) break
-                    }
-                    if (faceSwipeCancels(last.x - down.position.x, last.y - down.position.y, 48.dp.toPx(), atTop, inGrid)) {
-                        typist.tick()
-                        typist.showKeys()
-                    }
-                }
-            }.padding(start = 5.dp, end = 5.dp, top = 6.dp),
-    ) {
-        val held = holding
-        if (held != null) {
-            Row(
-                Modifier.fillMaxWidth().height(34.dp).combinedClickableCompat { holding = null }.padding(start = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(held, color = Colors.fg, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                Action("Remove") {
-                    Faces.remove(ctx, held)
-                    holding = null
-                    change++
-                }
-            }
-        } else {
-            Row(Modifier.fillMaxWidth().height(34.dp), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)) {
-                for (target in FaceTab.entries) {
-                    Box(
-                        Modifier.width(if (target == FaceTab.TEXT) 108.dp else 56.dp).fillMaxHeight()
-                            .clip(RoundedCornerShape(12.dp)).background(if (target == tab) Colors.key else Color.Transparent)
-                            .semantics { contentDescription = target.title; selected = tab == target }
-                            .combinedClickableCompat { chosen = target },
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        when (target) {
-                            FaceTab.TEXT -> BasicText(target.label, style = TextStyle(color = Colors.fg), autoSize = FaceSize, maxLines = 1)
-                            else -> Text(target.label, fontSize = 19.sp, maxLines = 1)
-                        }
-                    }
-                }
-            }
-        }
+    Column(Modifier.fillMaxWidth().height(ui.keysHeightDp.dp).padding(horizontal = 5.dp)) {
+        // Ask uses the suggestion row for its conversation.
+        if (ui.ask != null) FaceTabs(picker, Modifier.fillMaxWidth().height(40.dp).faceSwipes(typist))
         // Fit a whole number of rows and settle at row boundaries. Each tab starts at the top.
-        BoxWithConstraints(Modifier.weight(1f).fillMaxWidth().padding(vertical = 5.dp)) {
+        BoxWithConstraints(Modifier.weight(1f).fillMaxWidth().faceSwipes(typist, state).padding(vertical = 5.dp)) {
             val rows = (maxHeight / 38.dp).toInt().coerceAtLeast(1)
             val columns = if (text) 2 else (maxWidth / 41.dp).toInt().coerceIn(1, 10)
             val rowHeight = maxHeight / rows
@@ -619,14 +634,14 @@ private fun FacePanel(ui: UiState, typist: Typist) {
                             .combinedClickableCompat {
                                 typist.tick()
                                 Faces.add(ctx, Faces.kaomoji.first().first(), copied)
-                                change++
+                                picker.revision++
                             }, contentAlignment = Alignment.Center,
                     ) { BasicText("+ $copied", style = TextStyle(color = Colors.accent), autoSize = FaceSize, maxLines = 1) }
                 }
                 items(items.size, span = { i -> GridItemSpan(if (text && items[i].length > 22) maxLineSpan else 1) }) { i ->
                     val f = items[i]
                     val bg = when {
-                        f == holding -> Colors.popupSel
+                        f == picker.holding -> Colors.popupSel
                         text -> Colors.key
                         else -> Color.Transparent
                     }
@@ -634,8 +649,8 @@ private fun FacePanel(ui: UiState, typist: Typist) {
                         Modifier.height(rowHeight).padding(if (text) 3.dp else 0.dp)
                             .clip(RoundedCornerShape(8.dp)).background(bg)
                             .combinedClickable(
-                                onClick = { holding = null; typist.insertFace(f) },
-                                onLongClick = { typist.holdBuzz(); holding = f },
+                                onClick = { picker.holding = null; typist.insertFace(f) },
+                                onLongClick = { typist.holdBuzz(); picker.holding = f },
                             ).padding(horizontal = 2.dp),
                         contentAlignment = Alignment.Center,
                     ) {
@@ -653,7 +668,7 @@ private fun FacePanel(ui: UiState, typist: Typist) {
                 }
             }
         }
-        Row(Modifier.fillMaxWidth().height(44.dp).padding(bottom = 6.dp), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+        Row(Modifier.fillMaxWidth().height(44.dp).faceSwipes(typist).padding(bottom = 6.dp), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
             PanelKey("ABC", 1.3f, Colors.faceOn, Colors.accent) { typist.showKeys() }
             PanelKey(",", 0.8f) { typist.type(",") }
             PanelKey("", 3.8f, Colors.key) { typist.press(KeyKind.SPACE) }

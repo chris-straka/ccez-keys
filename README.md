@@ -23,8 +23,10 @@ confirms the change. Built-in words stay. Tap your spelling to keep it. Type `pi
 and tap 🍕 to replace the word. After a space, tapping 🍕 keeps the word
 and adds the emoji. `:pizza` still works.
 
-The face key opens 😀, with 🥳 🎉 🎊 🎈 near the top. Tap 👍 for hands
-or `(˶ᵔ ᵕ ᵔ˶)` for your text faces. Pick [text faces](docs/faces.html) in
+The face key opens the [emoji picker](docs/layout.html#emoji). Its tabs
+take the place of suggestions between Paste and Settings, leaving room for
+four rows at the default height. Tap 😀 for faces, 👍 for hands or
+`(˶ᵔ ᵕ ᵔ˶)` for your text faces. Pick [text faces](docs/faces.html) in
 your phone browser. Try [Hearts](docs/faces.html#hearts) for
 `(っ˶˃ ᵕ ˂˶)っ♡`. Tap **Use in Keys**; if your browser asks whether to open
 Keys, allow it. Confirm **Save**. Your picks appear in tap order under
