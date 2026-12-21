@@ -23,6 +23,10 @@ confirms the change. Built-in words stay. Tap your spelling to keep it. Type `pi
 and tap 🍕 to replace the word. After a space, tapping 🍕 keeps the word
 and adds the emoji. `:pizza` still works.
 
+Backspace into a word to see spelling fixes. If a key above Space joined
+two words and nearby letters were mistyped, the bar can offer both words
+together. Tap the suggestion to replace the typo.
+
 The face key opens the [emoji picker](docs/layout.html#emoji). Its tabs
 take the place of suggestions between Paste and Settings, leaving room for
 four rows at the default height. Tap 😀 for faces, 👍 for hands or

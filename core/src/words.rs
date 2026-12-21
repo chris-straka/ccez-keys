@@ -227,13 +227,13 @@ impl Neighbours {
         self.1.contains(&c)
     }
 
-    fn near(&self, a: char, b: char) -> bool {
+    pub(crate) fn near(&self, a: char, b: char) -> bool {
         self.0.get(&a).is_some_and(|v| v.contains(&b))
     }
 }
 
 /// Edit costs. One whole edit is 1.0.
-const SLIP: f32 = 0.55; // a neighbouring key
+pub(crate) const SLIP: f32 = 0.55; // a neighbouring key
 const SWAP: f32 = 0.7; // two letters the wrong way round
 const DOUBLED: f32 = 0.5; // a letter typed twice ("helllo")
 const UNDOUBLED: f32 = 0.5; // a double letter typed once ("admited", "realy")

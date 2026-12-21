@@ -10,6 +10,9 @@
 - Keep the typing keyboard's bottom row in the emoji picker. ABC replaces
   the smiley. Keep ?123, punctuation, Space and Enter in their usual places
   and omit Backspace.
+- Backspacing into committed text asks for whole-word fixes. When a key
+  above Space separates two mistyped words, offer a likely pair from the
+  local next-word list. Leave uncertain replacements for a tap.
 - A hold can remove a learned spelling or a typo. Protect words in loaded
   dictionaries and the current language’s built-in predictions, including
   restoring blocked entries when their lists load. Confirm a deletion with

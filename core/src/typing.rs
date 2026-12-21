@@ -7,7 +7,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 
 use serde::{Deserialize, Serialize};
 
-use crate::words::{Lexicon, Neighbours, fold, with_case};
+use crate::words::{Lexicon, Neighbours, SLIP, fold, with_case};
 
 /// Times a word the lists lack must be typed (and kept) before it's trusted.
 pub const ACCEPT: u32 = 2;
@@ -360,6 +360,15 @@ fn rank(lang: &Lang, others: &[&Lang], typed: &str, ctx: &Context, keys: &Neighb
         words.retain(|w| seen.insert(spelling(w)));
         words.truncate(3);
     }
+    // Keep the first single-word match. A less certain pair is a tap
+    // choice only and never changes what pressing space does.
+    if words.len() < 3 && !words.iter().any(|w| w.contains(' '))
+        && lang.joins.space && !lang.next.is_empty() && (5..=24).contains(&n) && !leave_alone(typed)
+        && (!typed_known || lang.user.words.contains_key(typed))
+        && let Some(pair) = slipped_pair(lang, typed, keys)
+    {
+        words.insert(1.min(words.len()), pair);
+    }
     // A word taught by taking a fix back is left as typed, by the fix table and autocorrect alike.
     let correction = if !autocorrect || leave_alone(typed) || taught {
         None
@@ -516,6 +525,57 @@ fn join(lang: &Lang, typed: &str, keys: &Neighbours) -> Option<Joined> {
         }
     }
     best
+}
+
+/// A key above Space and a nearby key in either or both words. Only try
+/// pairs in the next-word list, e.g. "hebduis" for "je suis".
+fn slipped_pair(lang: &Lang, typed: &str, keys: &Neighbours) -> Option<String> {
+    if !typed.chars().all(char::is_alphabetic) {
+        return None;
+    }
+    let mut best: Option<(f32, String)> = None;
+    for (i, c) in typed.char_indices().skip(2) {
+        if !keys.over_space(c.to_lowercase().next().unwrap_or(c)) {
+            continue;
+        }
+        let right = fold(&typed[i + c.len_utf8()..]);
+        let len = right.chars().count();
+        if len < 2 {
+            continue;
+        }
+        for cand in lang.lex.search(&typed[..i], SLIP, 0, keys) {
+            let first = &lang.lex.entries[cand.id as usize];
+            if first.logf < RARE || lang.removed(&first.word) {
+                continue;
+            }
+            let Some(next) = lang.next.get(&fold(&first.word)) else { continue };
+            for (rank, second) in next.iter().enumerate() {
+                let end = fold(second);
+                // Backspace may have taken the final letter too.
+                let end_len = end.chars().count();
+                let missing = end_len == len + 1 && len >= 3;
+                if (!missing && end_len != len) || lang.removed(second) {
+                    continue;
+                }
+                let mut diff = end.chars().zip(right.chars()).filter(|(a, b)| a != b);
+                let mut cost = cand.cost + if missing { 1.0 } else { 0.0 };
+                if let Some((a, b)) = diff.next() {
+                    if !keys.near(a, b) || diff.next().is_some() {
+                        continue;
+                    }
+                    cost += SLIP;
+                }
+                let score = first.logf - (rank as f32 + 1.0).ln() - SHOW_EDIT * cost;
+                if best.as_ref().is_none_or(|(s, _)| score > *s) {
+                    let pair = with_case(typed, &format!("{} {second}", first.word));
+                    if !lang.removed(&pair) {
+                        best = Some((score, pair));
+                    }
+                }
+            }
+        }
+    }
+    best.map(|(_, pair)| pair)
 }
 
 /// Words that start like `typed` and end in `after` (the letters after

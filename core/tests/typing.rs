@@ -464,6 +464,26 @@ fn rarer_real_words_are_left_alone() {
 }
 
 #[test]
+fn offers_a_likely_pair_with_a_missed_space_and_nearby_keys() {
+    let e = engine_with_next(&["fr"]);
+    // The thumb hit b for space and slipped one key on both j and s.
+    for (typed, expected) in [("hebduis", "je suis"), ("Hebduis", "Je suis"), ("hebdui", "je suis")] {
+        let s = e.suggest("fr".into(), typed.into());
+        assert!(s.words.iter().take(2).any(|w| w == expected), "{typed}: {:?}", s.words);
+        let edits = e.corrections_at("fr".into(), typed.into(), typed.into(), String::new());
+        assert!(edits.contains(&expected.to_string()), "{typed}: {edits:?}");
+        assert_ne!(s.correction.as_deref(), Some(expected));
+    }
+    // A spelling that was kept before can still be corrected by hand.
+    e.learn("fr".into(), "".into(), "hebduis".into(), true);
+    let edits = e.corrections_at("fr".into(), "hebduis".into(), "hebduis".into(), String::new());
+    assert!(edits.iter().any(|w| w == "je suis"));
+    for typed in ["heqduis", "hebpuiz", "hebduis1"] {
+        assert!(!e.suggest("fr".into(), typed.into()).words.iter().any(|w| w == "je suis"));
+    }
+}
+
+#[test]
 fn cursor_offers_whole_word_fixes_even_for_valid_spellings() {
     let e = engine(&["fr", "de"]);
     let edits = |left: &str, right: &str| e.corrections_at("fr".into(), left.into(), left.into(), right.into());

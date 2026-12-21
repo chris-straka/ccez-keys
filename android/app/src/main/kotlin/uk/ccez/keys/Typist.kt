@@ -213,6 +213,7 @@ class Typist(private val service: KeysService, private val ui: UiState) : Keyboa
     fun start(info: EditorInfo) {
         inbox?.cancel()
         editingWord = false
+        deleting = false
         strip.leaveField()
         editor = info
         // Another field, or this one reset (a sent message): its text afresh,
@@ -1333,10 +1334,12 @@ class Typist(private val service: KeysService, private val ui: UiState) : Keyboa
             val whole = tail + head
             if ((editingWord || tail.isNotEmpty()) && whole.length in 2..39 && whole.any { it.isLetter() } &&
                 ic?.getSelectedText(0).isNullOrEmpty()) {
-                val offered = if (editingWord || head.isNotEmpty()) {
+                // Backspace in committed text asks for fixes just like a cursor tap.
+                val edits = if (editingWord || deleting || head.isNotEmpty()) {
                     engine.correctionsAt(lang, before, tail, head)
-                } else {
-                    // Without a tap, leave ordinary next-word predictions alone.
+                } else emptyList()
+                val offered = if (edits.isNotEmpty() || editingWord || head.isNotEmpty()) edits else {
+                    // Keep completions for partial words when there is no whole-word fix.
                     val s = suggestFor(whole)
                     if (s.correction == null && s.typedKnown) emptyList()
                     else (listOfNotNull(s.correction) + s.words).filterNot { it.equals(whole, ignoreCase = true) }
