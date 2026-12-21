@@ -18,6 +18,14 @@ import kotlin.math.min
 
 enum class Shift { OFF, ONCE, LOCK }
 
+/** Shared by the canvas keys and the emoji picker's bottom row, in dp. */
+internal object KeySize {
+    const val HEIGHT = 44
+    const val SIDE = 3
+    const val GAP = 5
+    const val BOTTOM = 6
+}
+
 /** How long delete is held before it takes whole words (ms). */
 /**
  * Held delete, as SwiftKey does it (measured on the owner's S24): nothing
@@ -107,12 +115,12 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
 
     private val dp = resources.displayMetrics.density
     private val sp = resources.displayMetrics.scaledDensity
-    private val rowH get() = 44 * dp * scale
+    private val rowH get() = KeySize.HEIGHT * dp * scale
     private val rowGap = 8 * dp
     private val padTop = 6 * dp
-    private val padBottom = 6 * dp
-    private val side = 3 * dp
-    private val gap = 5 * dp
+    private val padBottom = KeySize.BOTTOM * dp
+    private val side = KeySize.SIDE * dp
+    private val gap = KeySize.GAP * dp
 
     private class Placed(val key: Key, val cell: RectF, val face: RectF, val row: Int)
     private var placed: List<Placed> = emptyList()

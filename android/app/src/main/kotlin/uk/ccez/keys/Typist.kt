@@ -1246,7 +1246,8 @@ class Typist(private val service: KeysService, private val ui: UiState) : Keyboa
         }
     }
 
-    fun showKeys() {
+    fun showKeys(target: Page = page) {
+        page = target
         ui.bigPicture = null
         ui.tools = false
         ui.panel = Panel.KEYS
@@ -1619,7 +1620,7 @@ class Typist(private val service: KeysService, private val ui: UiState) : Keyboa
             else -> false
         }
 
-        fun keysHeightDp(scale: Float, rows: Int = 4) = 6 + 6 + rows * 44 * scale + (rows - 1) * 8
+        fun keysHeightDp(scale: Float, rows: Int = 4) = 6 + KeySize.BOTTOM + rows * KeySize.HEIGHT * scale + (rows - 1) * 8
 
         /** SwiftKey's row of digits over the letters (Settings: Numbers). */
         private fun withNumbers(l: Layout): Layout {

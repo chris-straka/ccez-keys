@@ -31,7 +31,9 @@ your phone browser. Try [Hearts](docs/faces.html#hearts) for
 `(っ˶˃ ᵕ ˂˶)っ♡`. Tap **Use in Keys**; if your browser asks whether to open
 Keys, allow it. Confirm **Save**. Your picks appear in tap order under
 `(˶ᵔ ᵕ ᵔ˶)` in the [keyboard](docs/layout.html#kaomoji). Tap a face to type
-it. Backspace immediately afterwards removes the face and its added spaces.
+it. Tap ABC in the smiley key's spot to return to letters. The comma, space,
+period and Enter stay in place. Backspace on the typing keyboard immediately
+afterwards removes the face and its added spaces.
 Swipe the face panel away to return to the keys: in any direction from its
 top or bottom bars, sideways over the faces, or down when the grid is at the top.
 

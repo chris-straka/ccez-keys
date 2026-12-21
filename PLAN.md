@@ -2,10 +2,14 @@
 
 - Tap Paste on the left for the current copy. Hold it to open or close
   clipboard history. The gear on the right toggles settings.
-- While the emoji picker is open, put the three tabs between Paste and
-  Settings. A held face and Remove use the same space. The grid fits
+- While the emoji picker is open, space the three equal-width tabs evenly
+  between Paste and Settings, with Hands centered on the keyboard.
+  A held face and Remove use the same space. The grid fits
   four full rows at the default keyboard height. Keep the tabs inside
   the panel when Ask takes the suggestion row.
+- Keep the typing keyboard's bottom row in the emoji picker. ABC replaces
+  the smiley. Keep ?123, punctuation, Space and Enter in their usual places
+  and omit Backspace.
 - A hold can remove a learned spelling or a typo. Protect words in loaded
   dictionaries and the current language’s built-in predictions, including
   restoring blocked entries when their lists load. Confirm a deletion with

@@ -107,11 +107,13 @@ import org.json.JSONObject
 import uk.ccez.keys.App
 import uk.ccez.keys.Bar
 import uk.ccez.keys.Colors
+import uk.ccez.keys.KeySize
 import uk.ccez.keys.Panel
 import uk.ccez.keys.Popup
 import uk.ccez.keys.Typist
 import uk.ccez.keys.UiState
 import uk.ccez.keys.core.KeyKind
+import uk.ccez.keys.core.Page as KeyPage
 import uk.ccez.keys.core.StripWord
 import uk.ccez.keys.core.WordStatus
 import uk.ccez.keys.learn.CardView
@@ -119,6 +121,7 @@ import uk.ccez.keys.learn.Speaker
 import uk.ccez.keys.learn.StripView
 
 private val BAR_H = 46.dp
+private val BAR_BUTTON_SIZE = 44.dp
 /** The learning strip's band, always this tall. */
 val STRIP_H = 44.dp
 
@@ -319,7 +322,7 @@ private fun BarButton(
     holdLabel: String? = null, onHold: (() -> Unit)? = null, action: () -> Unit,
 ) {
     Box(
-        Modifier.size(44.dp).clip(RoundedCornerShape(8.dp)).background(if (active) Colors.line else Color.Transparent)
+        Modifier.size(BAR_BUTTON_SIZE).clip(RoundedCornerShape(8.dp)).background(if (active) Colors.line else Color.Transparent)
             .combinedClickable(onClick = action, onLongClick = onHold, onLongClickLabel = holdLabel),
         contentAlignment = Alignment.Center,
     ) { Icon(icon, label, tint = if (active) Colors.fg else tint, modifier = Modifier.size(20.dp)) }
@@ -545,12 +548,15 @@ private fun FaceTabs(picker: FacePickerState, modifier: Modifier) {
         }
         return
     }
-    Box(modifier, contentAlignment = Alignment.Center) {
-        Row(Modifier.width(236.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            for (target in FaceTab.entries) {
+    BoxWithConstraints(modifier, contentAlignment = Alignment.Center) {
+        // Divide the distance between the centers of Paste and Settings into equal steps.
+        val tabs = FaceTab.entries
+        val step = (maxWidth + BAR_BUTTON_SIZE) / (tabs.size + 1)
+        Row(Modifier.width(step * tabs.size)) {
+            for (target in tabs) {
                 val active = target == picker.tab
                 Box(
-                    Modifier.weight(if (target == FaceTab.TEXT) 108f else 56f).height(34.dp)
+                    Modifier.weight(1f).padding(horizontal = 4.dp).height(34.dp)
                         .clip(RoundedCornerShape(12.dp)).background(if (active) Colors.key else Color.Transparent)
                         .semantics { contentDescription = target.title; selected = active }
                         .combinedClickableCompat { picker.tab = target },
@@ -610,11 +616,11 @@ private fun FacePanel(ui: UiState, typist: Typist, picker: FacePickerState) {
         FaceTab.TEXT -> textFaces
     }
     LaunchedEffect(tab) { state.scrollToItem(0) }
-    Column(Modifier.fillMaxWidth().height(ui.keysHeightDp.dp).padding(horizontal = 5.dp)) {
+    Column(Modifier.fillMaxWidth().height(ui.keysHeightDp.dp)) {
         // Ask uses the suggestion row for its conversation.
         if (ui.ask != null) FaceTabs(picker, Modifier.fillMaxWidth().height(40.dp).faceSwipes(typist))
         // Fit a whole number of rows and settle at row boundaries. Each tab starts at the top.
-        BoxWithConstraints(Modifier.weight(1f).fillMaxWidth().faceSwipes(typist, state).padding(vertical = 5.dp)) {
+        BoxWithConstraints(Modifier.weight(1f).fillMaxWidth().faceSwipes(typist, state).padding(horizontal = 5.dp, vertical = 4.dp)) {
             val rows = (maxHeight / 38.dp).toInt().coerceAtLeast(1)
             val columns = if (text) 2 else (maxWidth / 41.dp).toInt().coerceIn(1, 10)
             val rowHeight = maxHeight / rows
@@ -668,21 +674,30 @@ private fun FacePanel(ui: UiState, typist: Typist, picker: FacePickerState) {
                 }
             }
         }
-        Row(Modifier.fillMaxWidth().height(44.dp).faceSwipes(typist).padding(bottom = 6.dp), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-            PanelKey("ABC", 1.3f, Colors.faceOn, Colors.accent) { typist.showKeys() }
-            PanelKey(",", 0.8f) { typist.type(",") }
-            PanelKey("", 3.8f, Colors.key) { typist.press(KeyKind.SPACE) }
-            PanelKey(".", 0.8f) { typist.type(".") }
-            PanelKey("⌫", 1.3f) { typist.press(KeyKind.BACKSPACE) }
-            PanelKey("", 1.3f, Color(Colors.ENTER), Color(Colors.ENTER_FG), icon = Icons.enter) { typist.press(KeyKind.ENTER) }
+        // Use the typing layout's exact slots and punctuation. ABC replaces the face key.
+        Row(
+            Modifier.fillMaxWidth().faceSwipes(typist).padding(bottom = KeySize.BOTTOM.dp)
+                .padding(horizontal = KeySize.SIDE.dp).height((KeySize.HEIGHT * typist.view.scale).dp),
+        ) {
+            for (key in typist.view.layout?.rows?.lastOrNull()?.keys.orEmpty()) {
+                val cell = Modifier.weight(key.width).padding(horizontal = KeySize.GAP.dp / 2)
+                when (key.kind) {
+                    KeyKind.SYMBOLS, KeyKind.LETTERS -> PanelKey("?123", cell) { typist.showKeys(KeyPage.SYMBOLS) }
+                    KeyKind.FACE -> PanelKey("ABC", cell, Colors.faceOn, Colors.accent) { typist.showKeys(KeyPage.LETTERS) }
+                    KeyKind.CHAR -> PanelKey(key.label, cell, fg = Colors.fg) { typist.type(key.text) }
+                    KeyKind.SPACE -> PanelKey("", cell, Colors.key) { typist.press(KeyKind.SPACE) }
+                    KeyKind.ENTER -> PanelKey("", cell, Color(Colors.ENTER), Color(Colors.ENTER_FG), icon = Icons.enter) { typist.press(KeyKind.ENTER) }
+                    else -> Unit
+                }
+            }
         }
     }
 }
 
 @Composable
-private fun RowScope.PanelKey(label: String, weight: Float, bg: Color = Colors.mod, fg: Color = Colors.muted, icon: ImageVector? = null, onTap: () -> Unit) {
+private fun PanelKey(label: String, modifier: Modifier, bg: Color = Colors.mod, fg: Color = Colors.muted, icon: ImageVector? = null, onTap: () -> Unit) {
     Box(
-        Modifier.weight(weight).fillMaxHeight().clip(RoundedCornerShape(6.dp)).background(bg).combinedClickableCompat(onTap),
+        modifier.fillMaxHeight().clip(RoundedCornerShape(6.dp)).background(bg).combinedClickableCompat(onTap),
         contentAlignment = Alignment.Center,
     ) {
         if (icon != null) Icon(icon, null, tint = fg, modifier = Modifier.size(24.dp))
@@ -807,10 +822,10 @@ private fun DrawPanel(ui: UiState, typist: Typist) {
             }
         }
         Row(Modifier.fillMaxWidth().height(40.dp), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-            PanelKey("ABC", 1.3f, Colors.faceOn, Colors.accent) { typist.showKeys() }
-            PanelKey("✕", 1f) { strokes.clear() }
-            PanelKey("⌫", 1.3f) { typist.press(KeyKind.BACKSPACE) }
-            PanelKey("↵", 1.3f, Color(Colors.ENTER), Color(Colors.ENTER_FG)) { typist.press(KeyKind.ENTER) }
+            PanelKey("ABC", Modifier.weight(1.3f), Colors.faceOn, Colors.accent) { typist.showKeys() }
+            PanelKey("✕", Modifier.weight(1f)) { strokes.clear() }
+            PanelKey("⌫", Modifier.weight(1.3f)) { typist.press(KeyKind.BACKSPACE) }
+            PanelKey("↵", Modifier.weight(1.3f), Color(Colors.ENTER), Color(Colors.ENTER_FG)) { typist.press(KeyKind.ENTER) }
         }
     }
 }

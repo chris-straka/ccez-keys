@@ -152,20 +152,20 @@ svg.i { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-widt
 .key.face { background: #3a2a2a; color: var(--k-acc); font-size: 12px; }
 .key.face svg.i { width: 18px; height: 18px; }
 /* kaomoji panel */
-.kpanel { padding: 0 5px; display: grid; gap: 5px; }
+.kpanel { padding: 0 3px; display: grid; gap: 4px; }
 .sugg.etabs { grid-template-columns: 44px minmax(0, 1fr) 44px; }
-.sugg.etabs > div { flex-direction: row; gap: 8px; }
-.etabs button { background: transparent; border: 0; width: 56px; min-width: 0; height: 34px; font-size: 19px; border-radius: 12px; cursor: pointer; }
+.sugg.etabs > div { display: grid; grid-template-columns: repeat(3, calc((100% + 44px) / 4)); padding: 0; gap: 0; }
+.etabs button { background: transparent; border: 0; margin: 0 4px; padding: 0; min-width: 0; height: 34px; font-size: 19px; border-radius: 12px; cursor: pointer; }
 .etabs [aria-pressed=true] { background: var(--k-key); }
-.etabs button:nth-child(3) { width: 108px; color: var(--k-fg); font-size: 15px; }
-.egrid { display: grid; grid-template-columns: repeat(8, 1fr); grid-auto-rows: 40px; height: 160px; padding-top: 4px; overflow-y: auto; scroll-snap-type: y mandatory; scrollbar-width: none; }
+.etabs button:nth-child(3) { color: var(--k-fg); font-size: 15px; white-space: nowrap; }
+.egrid { display: grid; grid-template-columns: repeat(8, 1fr); grid-auto-rows: 38.5px; height: 154px; margin: 0 2px; padding-top: 4px; overflow-y: auto; scroll-snap-type: y mandatory; scrollbar-width: none; }
 .egrid span { display: grid; place-items: center; font-size: 25px; scroll-snap-align: start; }
 .egrid.text { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .egrid button { border-radius: 8px; background: var(--k-key); color: var(--k-fg); font: 15px Arial, "Hiragino Sans", sans-serif; border: none; margin: 3px; white-space: pre; cursor: pointer; scroll-snap-align: start; padding: 0; }
 .egrid .wide { grid-column: 1 / -1; }
 .egrid .flower { letter-spacing: 1px; font-size: 17px; }
-.kbottom { display: flex; gap: 5px; padding: 0 2px; }
-.kbottom .key { height: 38px; }
+.row.bottom { display: grid; grid-template-columns: 1.3fr 1fr .8fr 3.8fr .8fr 1.3fr; gap: 0; padding: 0; }
+.row.bottom .key { margin: 0 2.5px; min-width: 0; height: 44px; }
 /* camera text */
 .camv { height: 300px; background: radial-gradient(120% 90% at 40% 30%, #3b3328, #14110d 70%); display: grid; place-items: center; position: relative; }
 .sign { background: #23331f; border: 6px solid #5a4630; border-radius: 4px; padding: 14px 18px; display: grid; gap: 4px; justify-items: center; font-family: "Bradley Hand", "Segoe Print", cursive; color: #f2efe2; transform: rotate(-3deg); box-shadow: 0 8px 24px rgba(0,0,0,.6); }
@@ -545,7 +545,7 @@ svg.i { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-widt
           <div class="sugg etabs"><div><button aria-label="Faces">😀</button><button aria-label="Hands">👍</button><button aria-label="Text faces">(˶ᵔ ᵕ ᵔ˶)</button></div></div>
           <div class="kpanel">
             <div class="egrid"></div>
-            <div class="kbottom2" data-space="Français"></div>
+            <div class="kbottom"></div>
           </div>
         </div>
       </div>
@@ -1197,11 +1197,12 @@ wordDemo('demo', 'some, a few');
 wordDemo('verb', 'to go, to walk\nto leave');
 
 function bottom(space, auto, abc) {
-  const face = abc ? '<span class="key mod face" style="flex:1.1">ABC</span>' : '<span class="key mod" style="flex:1"><svg class="i"><use href="#smile"/></svg></span>';
+  const face = abc ? '<span class="key mod face">ABC</span>' : '<span class="key mod"><svg class="i"><use href="#smile"/></svg></span>';
   const dot = auto ? '<span class="auto"></span>' : '';
-  return `<div class="row"><span class="key mod" style="flex:1.3">?123</span>${face}<span class="key mod" style="flex:.8">,</span><span class="key space"><span class="lg"><em>‹</em><span>${space}${dot}</span><em>›</em></span></span><span class="key mod" style="flex:.8">.</span><span class="key enter">↵</span></div>`;
+  const language = abc ? '' : `<span class="lg"><em>‹</em><span>${space}${dot}</span><em>›</em></span>`;
+  return `<div class="row bottom"><span class="key mod">?123</span>${face}<span class="key mod">,</span><span class="key space">${language}</span><span class="key mod">.</span><span class="key enter">↵</span></div>`;
 }
-document.querySelectorAll('.kbottom2').forEach(k => { k.innerHTML = '<div class="kbottom"><span class="key mod face" style="flex:1.3">ABC</span><span class="key mod" style="flex:.8">,</span><span class="key space"></span><span class="key mod" style="flex:.8">.</span><span class="key mod" style="flex:1.3">⌫</span><span class="key enter">↵</span></div>'; });
+document.querySelectorAll('.kbottom').forEach(k => { k.innerHTML = bottom('', false, true); });
 document.querySelectorAll('.keys').forEach(k => {
   if (k.dataset.space === 'العربية') {
     k.innerHTML = ['ضصثقفغعهخحج', 'شسيبلاتنمكط', 'ئءؤرىةوزظد'].map((row, i) =>
