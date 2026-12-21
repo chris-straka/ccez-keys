@@ -18,7 +18,7 @@
     <uses-permission android:name="android.permission.HIDE_OVERLAY_WINDOWS" />
 
     <queries>
-        <!-- ccez-whisper hears held dictation; Android's recogniser hears the rest. -->
+        <!-- ccez-whisper handles held dictation and missing offline speech packs. -->
         <package android:name="uk.ccez.whisper" />
         <intent>
             <action android:name="android.speech.RecognitionService" />

@@ -202,6 +202,7 @@ class Typist(private val service: KeysService, private val ui: UiState) : Keyboa
     private var inbox: kotlinx.coroutines.Job? = null
 
     fun start(info: EditorInfo) {
+        voice.close()
         inbox?.cancel()
         editingWord = false
         deleting = false

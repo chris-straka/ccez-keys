@@ -26,10 +26,16 @@ clipboard. Hold Paste to open [clipboard history](docs/layout.html#history).
 Hold it again to close history. Tap the [mic on the right](docs/layout.html#clipboard)
 to dictate or hold it for Settings. Tap the gear to close Settings.
 When dictation is off or you're entering a password, the gear opens Settings.
-Swipe the suggestions for the camera and a plain mic. Hold that mic
-for Whisper. The middle suggests
-sentence starters on a new line and after a sentence. Over time, words
-you often start with move up the list.
+
+Dictation follows the language on the space bar. Keys uses Android's
+on-device recognizer when its speech pack is installed. Otherwise,
+[ccez-whisper](https://github.com/chris-straka/ccez-whisper) listens
+offline and inserts the words when you pause or tap Stop. Open Whisper
+once to download its multilingual model. Swipe the suggestions for
+the camera and a plain mic. Hold that mic to use Whisper until you let go.
+
+The middle suggests sentence starters on a new line and after a sentence. Over
+time, words you often start with move up the list.
 
 One or two suggestions use the whole space between the two buttons.
 Hold a typo to remove it from suggestions. A [Deleted toast](docs/layout.html#deleted)

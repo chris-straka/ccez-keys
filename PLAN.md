@@ -1,3 +1,13 @@
+# Android dictation, 2026-12-21
+
+- Tap the mic for the space bar's language. Use the installed Android
+  speech pack first. Fall back to ccez-whisper for missing packs or
+  when no on-device recogniser is available. Keep speech offline.
+- End automatic Whisper capture on a pause or a tap on Stop. A hold
+  on the plain mic in Tools records until release. Holding the shared
+  mic still opens Settings.
+- Ignore silence and discard pending speech when the field changes.
+
 # Android review while typing, 2026-12-21
 
 - Show due words first. When none are due, cycle through the other
@@ -463,7 +473,7 @@ videos) stays in ccez-tube, so few words are grey yet.
   `keys key add deepseek`.
 - Noticing the language typed (two words), language per app.
 - Kaomoji offered in chat apps by the message's mood; clipboard history.
-- Tap the mic for Android's recogniser. Swipe the suggestions and hold
+- Tap the mic for offline dictation. Swipe the suggestions and hold
   the plain mic for ccez-whisper. Silence is never sent.
 - Camera text (OCR, latest screenshot), Into message.
 - Layouts: 16 Latin languages, Cyrillic (ru uk bg), Greek, Arabic,

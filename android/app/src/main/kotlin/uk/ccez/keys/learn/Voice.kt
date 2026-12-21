@@ -9,14 +9,18 @@ import android.content.pm.PackageManager
 import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.MediaRecorder
+import android.os.Build
 import android.os.Bundle
 import android.os.IBinder
 import android.os.ParcelFileDescriptor
 import android.speech.RecognitionListener
+import android.speech.RecognitionSupport
+import android.speech.RecognitionSupportCallback
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import java.io.ByteArrayOutputStream
 import java.util.Locale
+import kotlin.coroutines.resume
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -35,17 +39,31 @@ private val REGION = mapOf(
 /** What the voice panel shows. */
 data class VoiceState(val lang: String, val heard: String, val listening: Boolean, val whisper: Boolean, val problem: String? = null)
 
-/**
- * Dictation. A tap: Android's recogniser (on the phone when it can),
- * words appearing as they're heard. Held: the sound is recorded and
- * ccez-whisper hears it when the button is let go (slower, cleaner).
- */
+/** Android may list other regions or use cmn-Hans-CN for the Simplified Chinese keyboard. */
+internal fun installedSpeechTag(lang: String, installed: List<String>): String? {
+    val wanted = REGION[lang] ?: lang
+    val tags = installed.map { it.replace('_', '-') }
+    if (tags.any { it.equals(wanted, true) || it.equals(wanted.substringBefore('-'), true) }) return wanted
+    if (lang == "zh") {
+        return tags.firstOrNull {
+            it.lowercase() in setOf("cmn-hans-cn", "cmn-hans", "cmn-cn", "zh-hans-cn", "zh-hans", "zh-sg")
+        }
+    }
+    return tags.firstOrNull { it.substringBefore('-').equals(wanted.substringBefore('-'), true) }
+}
+
+/** Tap for live, on-device Android dictation or hands-free Whisper. Hold for explicit Whisper. */
 class Voice(private val ctx: Context, private val onState: (VoiceState?) -> Unit, private val onText: (String) -> Unit) {
     private val app = App.instance
     private var recognizer: SpeechRecognizer? = null
-    private var recording: AudioRecord? = null
-    private var buffer: ByteArrayOutputStream? = null
+    private var pending: kotlinx.coroutines.Job? = null
+    private var stopping = false
     private var state: VoiceState? = null
+    private class Capture(val mic: AudioRecord, val automatic: Boolean) {
+        val bytes = ByteArrayOutputStream()
+        val pause = SpeechPause()
+    }
+    @Volatile private var recording: Capture? = null
 
     fun allowed() = ctx.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
 
@@ -54,49 +72,83 @@ class Voice(private val ctx: Context, private val onState: (VoiceState?) -> Unit
         onState(s)
     }
 
-    /** `onDevice`: Android's own recogniser on the phone; without its language pack, Google's online one. */
-    fun start(lang: String, onDevice: Boolean = true) {
+    fun start(lang: String) {
         stop()
         if (!allowed()) { set(VoiceState(lang, "", false, false, problem = "mic")); return }
-        val local = onDevice && android.os.Build.VERSION.SDK_INT >= 31 && SpeechRecognizer.isOnDeviceRecognitionAvailable(ctx)
-        val r = if (local) SpeechRecognizer.createOnDeviceSpeechRecognizer(ctx) else SpeechRecognizer.createSpeechRecognizer(ctx)
+        val r = runCatching {
+            if (Build.VERSION.SDK_INT >= 31 && SpeechRecognizer.isOnDeviceRecognitionAvailable(ctx))
+                SpeechRecognizer.createOnDeviceSpeechRecognizer(ctx) else null
+        }.getOrNull() ?: return record(lang, automatic = true)
         recognizer = r
+        stopping = false
+        val request = intent(lang)
         set(VoiceState(lang, "", listening = true, whisper = false))
         r.setRecognitionListener(object : RecognitionListener {
+            private var speechStarted = false
+
             override fun onPartialResults(b: Bundle?) {
+                if (recognizer !== r) return
                 val t = b?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
+                if (t.isNotBlank()) speechStarted = true
                 state?.let { set(it.copy(heard = t)) }
             }
             override fun onResults(b: Bundle?) {
+                if (recognizer !== r) return
                 val t = b?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
                 if (t.isNotBlank()) onText(t)
                 finish()
             }
             override fun onError(error: Int) {
-                app.log("warn", "dictation", "error" to error, "on_device" to local)
-                val noPack = error == SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED || error == SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE
-                if (noPack) {
-                    // Ask Android for the language's offline pack; held dictation (Whisper) works meanwhile.
-                    if (android.os.Build.VERSION.SDK_INT >= 33) runCatching { recognizer?.triggerModelDownload(intent(lang)) }
-                    if (local) { start(lang, onDevice = false); return }
-                    state?.let { set(it.copy(listening = false, problem = "download")) }
-                    recognizer?.destroy()
-                    recognizer = null
-                    return
+                if (recognizer !== r) return
+                app.log("warn", "dictation", "error" to error)
+                when (error) {
+                    SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED, SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE,
+                    SpeechRecognizer.ERROR_SERVER_DISCONNECTED, SpeechRecognizer.ERROR_SERVER,
+                    SpeechRecognizer.ERROR_NETWORK, SpeechRecognizer.ERROR_NETWORK_TIMEOUT,
+                    SpeechRecognizer.ERROR_CLIENT -> {
+                        // Android owns its audio. Never reopen the mic after Stop or a lost utterance.
+                        if (stopping || speechStarted) problem("error") else record(lang, automatic = true)
+                    }
+                    SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> problem("mic")
+                    SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> problem("none")
+                    else -> problem("error")
                 }
-                state?.let { set(it.copy(listening = false, problem = if (error == SpeechRecognizer.ERROR_NO_MATCH || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT) "none" else "error")) }
-                recognizer?.destroy()
-                recognizer = null
             }
             override fun onReadyForSpeech(p: Bundle?) {}
-            override fun onBeginningOfSpeech() {}
+            override fun onBeginningOfSpeech() { speechStarted = true }
             override fun onRmsChanged(rms: Float) {}
             override fun onBufferReceived(b: ByteArray?) {}
             override fun onEndOfSpeech() {}
             override fun onEvent(t: Int, p: Bundle?) {}
         })
-        r.startListening(intent(lang))
+        pending = app.scope.launch(Dispatchers.Main) {
+            // Some services cannot enumerate their models. Try live speech in that case.
+            val installed = if (Build.VERSION.SDK_INT >= 33) installedLanguages(r, request) else null
+            if (recognizer !== r) return@launch
+            if (installed != null) {
+                val tag = installedSpeechTag(lang, installed) ?: return@launch record(lang, automatic = true)
+                request.putExtra(RecognizerIntent.EXTRA_LANGUAGE, tag)
+            }
+            try { r.startListening(request) } catch (_: RuntimeException) { record(lang, automatic = true) }
+        }
     }
+
+    @androidx.annotation.RequiresApi(33)
+    private suspend fun installedLanguages(r: SpeechRecognizer, request: Intent): List<String>? =
+        kotlinx.coroutines.withTimeoutOrNull(1200) {
+            kotlinx.coroutines.suspendCancellableCoroutine { cont ->
+                try {
+                    r.checkRecognitionSupport(request, ctx.mainExecutor, object : RecognitionSupportCallback {
+                        override fun onSupportResult(support: RecognitionSupport) {
+                            if (cont.isActive) cont.resume(support.installedOnDeviceLanguages)
+                        }
+                        override fun onError(error: Int) {
+                            if (cont.isActive) cont.resume(null)
+                        }
+                    })
+                } catch (_: RuntimeException) { if (cont.isActive) cont.resume(null) }
+            }
+        }
 
     private fun intent(lang: String) = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
         .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
@@ -104,65 +156,76 @@ class Voice(private val ctx: Context, private val onState: (VoiceState?) -> Unit
         .putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
         .putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
 
-    /** Held mic: record until let go, then ccez-whisper. */
-    fun record(lang: String) {
+    /** Both Whisper gestures share capture. Only a tap ends automatically. */
+    fun record(lang: String, automatic: Boolean = false) {
         stop()
-        if (!allowed()) { set(VoiceState(lang, "", false, true, problem = "mic")); return }
-        val rate = 16_000
-        val size = AudioRecord.getMinBufferSize(rate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT).coerceAtLeast(rate)
-        val rec = try {
-            AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION, rate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, size)
-        } catch (e: SecurityException) {
-            set(VoiceState(lang, "", false, true, problem = "mic")); return
-        }
-        if (rec.state != AudioRecord.STATE_INITIALIZED) {
-            rec.release()
-            set(VoiceState(lang, "", false, true, problem = "error")); return
-        }
-        val out = ByteArrayOutputStream()
-        recording = rec
-        buffer = out
         set(VoiceState(lang, "", listening = true, whisper = true))
-        runCatching { rec.startRecording() }.onFailure {
-            recording = null; buffer = null; rec.release()
-            set(VoiceState(lang, "", false, true, problem = "error")); return
+        if (!allowed()) return problem("mic")
+        val rate = 16000
+        val mic = try {
+            val size = AudioRecord.getMinBufferSize(rate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT).coerceAtLeast(rate)
+            AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION, rate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, size)
+        } catch (_: SecurityException) {
+            return problem("mic")
+        } catch (_: IllegalArgumentException) {
+            return problem("error")
         }
-        app.scope.launch(Dispatchers.IO) {
-            val b = ByteArray(size)
-            while (recording === rec) {
-                val n = rec.read(b, 0, b.size)
-                if (n < 0) break // released, or the mic was taken
-                if (n > 0) synchronized(out) { out.write(b, 0, n) }
-                // Ten minutes at most.
-                if (out.size() > rate * 2 * 600) break
+        val capture = Capture(mic, automatic)
+        recording = capture
+        val started = runCatching {
+            mic.startRecording()
+            mic.recordingState == AudioRecord.RECORDSTATE_RECORDING
+        }.getOrDefault(false)
+        if (!started) return problem("error")
+        app.log("info", "whisper-record", "automatic" to automatic, "lang" to lang)
+        app.scope.launch {
+            val buf = ByteArray(3200)
+            while (recording === capture) {
+                val n = runCatching { mic.read(buf, 0, buf.size) }.getOrDefault(-1)
+                if (recording !== capture) return@launch
+                val done = n <= 0 || synchronized(capture) {
+                    capture.bytes.write(buf, 0, n)
+                    (automatic && capture.pause.ended(buf, n)) || capture.bytes.size() >= rate * 2 * 600
+                }
+                if (done) {
+                    withContext(Dispatchers.Main) {
+                        if (recording === capture) {
+                            if (n <= 0) problem("error") else submit(capture)
+                        }
+                    }
+                    return@launch
+                }
             }
         }
     }
 
-    /** Let go of a held mic: hand the sound to ccez-whisper. */
+    /** The tools mic also receives a finger-up event after a tap. */
     fun release() {
-        val rec = recording ?: return
+        recording?.takeUnless { it.automatic }?.let { submit(it) }
+    }
+
+    private fun stopMic() {
+        val capture = recording ?: return
         recording = null
-        runCatching { rec.stop() }
-        rec.release()
-        val sound = buffer?.let { synchronized(it) { it.toByteArray() } } ?: return
-        buffer = null
-        val lang = state?.lang ?: return
-        // Whisper invents words in silence ("Thank you."): nothing loud enough, nothing sent.
-        if (loudest(sound) < 600) {
-            app.log("info", "whisper-silent", "ms" to sound.size / 32)
-            state?.let { set(it.copy(listening = false, problem = "none")) }
-            return
+        runCatching { capture.mic.stop() }
+        capture.mic.release()
+    }
+
+    private fun submit(capture: Capture) {
+        stopMic()
+        val sound = synchronized(capture) {
+            if (capture.automatic && !capture.pause.heard) null else capture.bytes.toByteArray()
         }
-        state?.let { set(it.copy(listening = false, heard = "…")) }
-        pending?.cancel()
+        if (sound == null || loudest(sound) < 600) return problem("none")
+        val current = state ?: return
+        set(current.copy(listening = false, heard = "…"))
         pending = app.scope.launch {
-            val text = withContext(Dispatchers.IO) { whisper(sound, lang) }
+            val text = whisper(sound, current.lang)
             withContext(Dispatchers.Main) {
-                if (text == null) {
-                    state?.let { set(it.copy(problem = "whisper")) }
-                } else {
-                    if (text.isNotBlank()) onText(text)
+                if (text == null) problem("whisper")
+                else if (text.isBlank()) problem("none")
+                else {
+                    onText(text)
                     finish()
                 }
             }
@@ -194,7 +257,7 @@ class Voice(private val ctx: Context, private val onState: (VoiceState?) -> Unit
             val segs = JSONObject(json).getJSONArray("segments")
             (0 until segs.length()).joinToString(" ") { segs.getJSONObject(it).getString("text").trim() }.trim()
         } catch (e: Exception) {
-            app.log("warn", "whisper", "error" to e.toString())
+            app.log("warn", "whisper", "error" to e.javaClass.simpleName)
             null
         } finally {
             runCatching { pipe[0].close() }
@@ -220,17 +283,26 @@ class Voice(private val ctx: Context, private val onState: (VoiceState?) -> Unit
         cont.invokeOnCancellation { runCatching { ctx.unbindService(conn) } }
     }
 
-    /** Live dictation: stop listening and use what was heard. */
     fun stopListening() {
+        recording?.let { submit(it); return }
+        // A support check can still be pending when the user taps Stop.
+        if (pending?.isActive == true) return finish()
+        stopping = true
         recognizer?.stopListening() ?: finish()
     }
 
-    fun stop() {
-        recognizer?.let { runCatching { it.cancel() }; it.destroy() }
+    private fun stop() {
+        pending?.cancel()
+        pending = null
+        val r = recognizer
         recognizer = null
-        recording?.let { runCatching { it.stop() }; it.release() }
-        recording = null
-        buffer = null
+        r?.let { runCatching { it.cancel() }; it.destroy() }
+        stopMic()
+    }
+
+    private fun problem(reason: String) {
+        stop()
+        state?.let { set(it.copy(listening = false, problem = reason)) }
     }
 
     private fun finish() {
@@ -238,12 +310,5 @@ class Voice(private val ctx: Context, private val onState: (VoiceState?) -> Unit
         set(null)
     }
 
-    /** Whisper's answer on its way, dropped when the keyboard closes (it was for that field). */
-    private var pending: kotlinx.coroutines.Job? = null
-
-    fun close() {
-        pending?.cancel()
-        pending = null
-        finish()
-    }
+    fun close() = finish()
 }

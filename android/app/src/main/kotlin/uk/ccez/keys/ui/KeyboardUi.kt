@@ -812,7 +812,7 @@ private fun VoicePanel(ui: UiState, typist: Typist) {
                 .clip(RoundedCornerShape(32.dp)).background(if (v.listening) Colors.accent else Colors.key)
                 .combinedClickableCompat {
                     when {
-                        v.listening && !v.whisper -> typist.voice.stopListening()
+                        v.listening -> typist.voice.stopListening()
                         v.problem != null && v.problem != "mic" -> typist.voice.start(v.lang)
                         else -> typist.voice.close()
                     }
