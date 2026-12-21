@@ -2,6 +2,7 @@ package uk.ccez.keys
 
 import uk.ccez.keys.learn.ImageDelivery
 import uk.ccez.keys.learn.Emoji
+import uk.ccez.keys.learn.Review
 
 import android.media.AudioManager
 import android.os.Build
@@ -181,23 +182,11 @@ class Typist(private val service: KeysService, private val ui: UiState) : Keyboa
     private var editingWord = false
     /** The last key was delete: the text is being taken back, the AI not asked about it yet. */
     private var deleting = false
-    private fun acted(keepReview: Boolean = false) {
+    private fun acted() {
         actedAt = SystemClock.uptimeMillis()
         editingWord = false
         deleting = false
         ui.pictureNotice = null
-        if (keepReview) return
-        // Typing: the word to review gives way to the translation strip.
-        if (ui.review != null) ui.review = null
-        reviewSeq++
-    }
-
-    /** Delete on an empty field leaves the word to review where it is. */
-    private fun deletingNothing() = ui.review != null && word.isEmpty() && conv.isEmpty() && romaji.isEmpty() && fieldEmpty()
-
-    /** The field emptied (delete): the word to review comes back. */
-    private fun reviewIfEmptied() {
-        if (ui.review == null && ui.ask == null && !noLearn && !numeric && !rawKeys && app.flag("learning.strip") && fieldEmpty()) review(null)
     }
 
     /** The field's connection, its text around the cursor remembered between edits (CachedInput). */
@@ -255,12 +244,10 @@ class Typist(private val service: KeysService, private val ui: UiState) : Keyboa
         ui.password = password
         ui.chatApp = info.packageName in app.strings("apps.chat")
         ui.polite = info.packageName in app.strings("apps.polite")
+        ui.allowReview(false)
         refresh()
         updateShift()
         updateBar()
-        ui.review = null
-        reviewSeq++
-        if (!noLearn && !numeric && !rawKeys && app.flag("learning.strip") && fieldEmpty()) review(null)
         if (!noLearn && !rawKeys && !numeric && app.flag("buttons.clipboard")) {
             inbox = Incoming.listen(app) { ui.inboxVersion++ }
         }
@@ -269,56 +256,47 @@ class Typist(private val service: KeysService, private val ui: UiState) : Keyboa
     /** The word put back to edit after a delete (not learned again unless it changes). */
     private var resumed: String? = null
 
-    /** Nothing in the field, before or after the cursor. */
-    private fun fieldEmpty(): Boolean {
-        val c = ic ?: return false
-        return c.getTextBeforeCursor(1, 0).isNullOrEmpty() && c.getTextAfterCursor(1, 0).isNullOrEmpty()
+    /** Load once per field or explicit advance. Typing doesn't skip the word. */
+    suspend fun loadReview(slot: UiState.ReviewSlot) {
+        if (slot.face != null) return
+        val face = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            runCatching {
+                Review.next(service, slot.previous)?.let { (lang, word) -> Review.face(service, lang, word) }
+            }.getOrNull()
+        } ?: return
+        if (ui.activeReview !== slot) return
+        slot.face = face
+        Review.seen(service, face.lang, face.word)
     }
 
-    /** Bumped by any key: a word to review that's still loading doesn't show after one. */
-    private var reviewSeq = 0
-
-    /** The next word to review into the strip (not `shown`); nothing when none is due. */
-    private fun review(shown: Pair<String, String>?) {
-        val seq = reviewSeq
-        app.scope.launch {
-            val pick = runCatching { uk.ccez.keys.learn.Review.next(service, shown) }.getOrNull()
-            val face = pick?.let { (l, w) -> runCatching { uk.ccez.keys.learn.Review.face(service, l, w) }.getOrNull() }
-            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
-                if (seq == reviewSeq) {
-                    ui.review = face
-                    face?.let { uk.ccez.keys.learn.Review.seen(service, it.lang, it.word) }
-                }
-            }
-        }
-    }
-
-    /** The word to review: its card. */
     fun reviewOpen() = ui.review?.let { strip.openWord(it.lang, it.word) }
-    /** Known (everywhere), then the next word. */
-    fun reviewKnown() = ui.review?.takeUnless { grading?.isActive == true }?.let { f -> ui.review = null; ui.card = null; uk.ccez.keys.learn.Review.known(service, f.lang, f.word); buzz(HapticFeedbackConstants.CONFIRM); review(f.lang to f.word) }
+
+    fun reviewKnown() {
+        val face = ui.review ?: return
+        if (grading?.isActive == true) return
+        Review.known(service, face.lang, face.word)
+        buzz(HapticFeedbackConstants.CONFIRM)
+        ui.advanceReview(face)
+    }
+
     /** Keep the card until its grade is on disk. Ignore repeat taps while saving. */
     private var grading: kotlinx.coroutines.Job? = null
     fun reviewGrade(g: uk.ccez.keys.core.Grade) {
         val face = ui.review ?: return
         if (grading?.isActive == true) return
-        val seq = ++reviewSeq
         grading = app.scope.launch(kotlinx.coroutines.Dispatchers.IO) {
-            val saved = uk.ccez.keys.learn.Review.grade(service, face.lang, face.word, g)
+            val saved = Review.grade(service, face.lang, face.word, g)
             kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
                 if (!saved) {
                     toast("Review not saved. Check storage")
-                } else if (seq == reviewSeq && ui.review === face) {
-                    ui.review = null
-                    ui.card = null
+                } else if (ui.advanceReview(face)) {
                     buzz(HapticFeedbackConstants.CONFIRM)
-                    review(face.lang to face.word)
                 }
             }
         }
     }
-    /** Another word (a swipe). */
-    fun reviewNext() = ui.review?.let { f -> ui.review = null; ui.card = null; review(f.lang to f.word) }
+
+    fun reviewNext() { ui.review?.let(ui::advanceReview) }
 
     /** After a recovered error: the word as typed so far, and a clean slate. */
     fun recover() {
@@ -339,8 +317,7 @@ class Typist(private val service: KeysService, private val ui: UiState) : Keyboa
         if (ui.ask != null) ask.close()
         // A held-mic answer still on its way isn't for the next field.
         voice.close()
-        ui.review = null
-        reviewSeq++
+        ui.allowReview(false)
         if (!noLearn) rememberLang()
         // What's composing stays as typed (it'd be replaced by the next field's text otherwise).
         runCatching { if (conv.isNotEmpty() || romaji.isNotEmpty()) commitConv() else if (word.isNotEmpty()) ic?.finishComposingText() }
@@ -479,7 +456,7 @@ class Typist(private val service: KeysService, private val ui: UiState) : Keyboa
     }
 
     override fun onRepeat(key: Key, heldMs: Long) {
-        acted(keepReview = deletingNothing())
+        acted()
         deleting = true
         deleteWord()
         buzz(HapticFeedbackConstants.CLOCK_TICK)
@@ -510,7 +487,6 @@ class Typist(private val service: KeysService, private val ui: UiState) : Keyboa
         }
         updateShift()
         updateBar()
-        reviewIfEmptied()
     }
 
     override fun onKey(key: Key) {
@@ -519,7 +495,7 @@ class Typist(private val service: KeysService, private val ui: UiState) : Keyboa
     }
 
     private fun handleKey(key: Key) {
-        acted(keepReview = key.kind == KeyKind.BACKSPACE && deletingNothing())
+        acted()
         deleting = key.kind == KeyKind.BACKSPACE
         ui.tools = false
         swiped = null
@@ -872,12 +848,9 @@ class Typist(private val service: KeysService, private val ui: UiState) : Keyboa
         updateBar()
     }
 
-    /** Delete; a field it empties brings the word to review back, whichever way it went (owner,
-     * 2026-12-11: a word typed and deleted letter by letter left the strip blank). */
     private fun backspace() {
         Stats.deletes.incrementAndGet()
         deleteOne()
-        reviewIfEmptied()
     }
 
     private fun deleteOne() {
@@ -966,7 +939,6 @@ class Typist(private val service: KeysService, private val ui: UiState) : Keyboa
         }
         updateShift()
         updateBar()
-        reviewIfEmptied()
     }
 
     private fun enter() {
@@ -1257,19 +1229,19 @@ class Typist(private val service: KeysService, private val ui: UiState) : Keyboa
 
     private fun updateBar(newLine: Boolean = false) {
         ui.card = null
-        if (converting() && (conv.isNotEmpty() || romaji.isNotEmpty())) {
-            // The strip too, while Japanese or Chinese is still being converted.
-            val typed = if (password) "" else sentence()
-            // Kana or pinyin not yet converted: the AI waits for the words.
-            strip.update(typed, lang, allowed = stripHere(typed), polite = polite(), ai = aiField, settled = false)
-            showConv()
-            return
-        }
-        if (word.isNotEmpty() && learnsHere() && !numeric && !rawKeys && !noSpaces()) {
+        val inConversion = converting() && (conv.isNotEmpty() || romaji.isNotEmpty())
+        if (!inConversion && word.isNotEmpty() && learnsHere() && !numeric && !rawKeys && !noSpaces()) {
             ic?.readForSuggestions(word.toString())
         }
         val sentence = if (password || newLine) "" else sentence()
         val plain = stripHere(sentence)
+        ui.allowReview(plain && !noLearn && !numeric && !rawKeys)
+        if (inConversion) {
+            // Kana or pinyin not yet converted: the AI waits for the words.
+            strip.update(sentence, lang, allowed = plain, polite = polite(), ai = aiField, settled = false)
+            showConv()
+            return
+        }
         // When the AI may be asked (owner, 2026-12-10: "too many DeepSeek requests"):
         // not while text is being deleted, nor over a last word still being typed
         // that isn't one yet ("caf" of café); a last word with no space after it
@@ -1533,6 +1505,7 @@ class Typist(private val service: KeysService, private val ui: UiState) : Keyboa
     fun setStatus(lang: String, word: String, status: uk.ccez.keys.core.WordStatus) {
         if (noLearn) return
         strip.setStatus(lang, word, status)
+        if (status != uk.ccez.keys.core.WordStatus.LEARNING) ui.removeFromReview(lang, word)
     }
 
     fun engineStatus(lang: String, word: String) = engine.wordStatus(lang, word)

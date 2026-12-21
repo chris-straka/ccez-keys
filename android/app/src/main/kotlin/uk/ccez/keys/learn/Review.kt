@@ -11,7 +11,7 @@ import uk.ccez.keys.ui.Langs
 /**
  * Words to review, one at a time: the owner's Learning words (from every app,
  * through ccez-words) in a shuffled round kept in prefs, so each comes up.
- * The keyboard shows one in the strip on an empty field, answered easy,
+ * The keyboard shows one until a translation or tip is ready, answered easy,
  * medium or hard on the screen words' FSRS schedule (the core's review,
  * synced through ccez-words, so the Mac and the phone share it; owner,
  * 2026-11-14). (The prefs are still called "widget": they kept the

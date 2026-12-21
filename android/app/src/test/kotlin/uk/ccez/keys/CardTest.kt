@@ -2,6 +2,8 @@ package uk.ccez.keys
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import uk.ccez.keys.core.Fix
@@ -13,6 +15,7 @@ import uk.ccez.keys.learn.CardView
 import uk.ccez.keys.learn.Review
 import uk.ccez.keys.learn.Segment
 import uk.ccez.keys.learn.StripView
+import uk.ccez.keys.learn.Tip
 import uk.ccez.keys.learn.cardCurrent
 import uk.ccez.keys.learn.withEnd
 
@@ -20,6 +23,69 @@ class CardTest {
     private fun w(t: String) = StripWord(t, true, t, emptyList(), WordStatus.NEW)
     private fun card(lang: String, word: String, review: Boolean = false) = CardView(lang, word, word, null, null, review = review)
     private fun face(lang: String, word: String) = Review.Face(lang, word, "", "", "", emptyList(), "", "")
+
+    @Test fun aPartialWordKeepsTheReviewUntilARealPreviewArrives() {
+        val ui = UiState()
+        ui.allowReview(true)
+        val pending = requireNotNull(ui.activeReview)
+        ui.allowReview(true)
+        assertSame(pending, ui.activeReview)
+        val word = face("fr", "faucon")
+        pending.face = word
+        ui.allowReview(true)
+        assertSame(word, ui.review)
+        ui.strip = StripView("es", "", emptyList(), listOf(w("fresco")), "fresco")
+        assertNull(ui.review)
+        assertFalse(cardCurrent(card("fr", "faucon", review = true), ui.strip, ui.review))
+        ui.tip = Tip("frai", "fr", Fix("frais", "", emptyList()))
+        ui.strip = null
+        assertNull(ui.review)
+        ui.tip = null
+        assertSame(word, ui.review)
+        ui.removeFromReview("fr", "faucon")
+        assertNull(ui.review)
+    }
+
+    @Test fun aGradeAdvancesOnlyItsOwnReviewEvenWhenATranslationArrived() {
+        val ui = UiState()
+        ui.allowReview(true)
+        val old = face("fr", "marteau")
+        ui.activeReview!!.face = old
+        ui.strip = StripView("es", "", emptyList(), listOf(w("fresco")), "fresco")
+        val translationCard = card("es", "fresco")
+        ui.card = translationCard
+        assertTrue(ui.advanceReview(old))
+        assertSame(translationCard, ui.card)
+        ui.strip = null
+        assertNull(ui.review)
+        assertEquals("fr" to "marteau", ui.activeReview!!.previous)
+        ui.allowReview(false)
+        ui.allowReview(true)
+        val next = old.copy()
+        ui.activeReview!!.face = next
+        assertFalse(ui.advanceReview(old))
+        assertSame(next, ui.review)
+    }
+
+    @Test fun reviewStaysOutOfPrivateFieldsAndHiddenPanels() {
+        val ui = UiState()
+        assertNull(ui.activeReview)
+        ui.allowReview(true)
+        val word = face("fr", "hibou")
+        ui.activeReview!!.face = word
+        ui.panel = Panel.SETTINGS
+        assertNull(ui.review)
+        ui.panel = Panel.FACE
+        assertSame(word, ui.review)
+        ui.password = true
+        assertNull(ui.review)
+        ui.password = false
+        ui.privatePreview = true
+        assertNull(ui.review)
+        ui.privatePreview = false
+        ui.allowReview(false)
+        assertNull(ui.activeReview)
+    }
 
     // Owner, 2026-12-10: 정부's card stayed up while the strip had moved on to "le faucon".
     @Test fun aReviewCardGoesWithItsWord() {

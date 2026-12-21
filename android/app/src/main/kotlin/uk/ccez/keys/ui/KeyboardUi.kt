@@ -211,7 +211,9 @@ private fun StripBand(ui: UiState, typist: Typist) {
     Box(Modifier.fillMaxWidth().height(STRIP_H).background(Color(0xFF181818))) {
         val tip = ui.tip
         val strip = ui.strip
-        val review = ui.review
+        val slot = ui.activeReview
+        if (slot != null) LaunchedEffect(slot) { typist.loadReview(slot) }
+        val review = slot?.face
         Crossfade(if (tip != null) 2 else if (strip != null) 1 else if (review != null) 3 else 0, animationSpec = tween(120), label = "strip") { which ->
             when (which) {
                 3 -> review?.let { ReviewRow(it, typist) }

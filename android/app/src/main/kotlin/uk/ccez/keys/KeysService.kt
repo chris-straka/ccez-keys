@@ -19,6 +19,7 @@ import androidx.savedstate.SavedStateRegistry
 import androidx.savedstate.SavedStateRegistryController
 import androidx.savedstate.SavedStateRegistryOwner
 import androidx.savedstate.setViewTreeSavedStateRegistryOwner
+import uk.ccez.keys.learn.Review
 import uk.ccez.keys.ui.KeyboardUi
 
 enum class Panel { KEYS, FACE, SETTINGS, CLIPS, VOICE, DRAW }
@@ -44,8 +45,33 @@ class UiState {
     var strip by mutableStateOf<uk.ccez.keys.learn.StripView?>(null)
     var card by mutableStateOf<uk.ccez.keys.learn.CardView?>(null)
     var tip by mutableStateOf<uk.ccez.keys.learn.Tip?>(null)
-    /** One of the owner's Learning words, in the strip when the keyboard opens on an empty field. */
-    var review by mutableStateOf<uk.ccez.keys.learn.Review.Face?>(null)
+    /** A field keeps its word while a translation or correction covers it. */
+    class ReviewSlot(val previous: Pair<String, String>? = null) {
+        var face by mutableStateOf<Review.Face?>(null)
+    }
+    private var reviewSlot by mutableStateOf<ReviewSlot?>(null)
+    val activeReview: ReviewSlot? get() =
+        if (strip == null && tip == null && ask == null && !password && !privatePreview &&
+            (panel == Panel.KEYS || panel == Panel.FACE)) reviewSlot else null
+    val review: Review.Face? get() = activeReview?.face
+
+    fun allowReview(allowed: Boolean) {
+        if (!allowed) reviewSlot = null
+        else if (reviewSlot == null) reviewSlot = ReviewSlot()
+    }
+
+    /** A late grade may advance its own word under a translation, never another field's. */
+    fun advanceReview(face: Review.Face): Boolean {
+        if (reviewSlot?.face !== face) return false
+        if (card?.review == true) card = null
+        reviewSlot = ReviewSlot(face.lang to face.word)
+        return true
+    }
+
+    fun removeFromReview(lang: String, word: String) {
+        reviewSlot?.face?.takeIf { it.lang == lang && it.word == word }?.let(::advanceReview)
+    }
+
     /** A kaomoji worth offering (chat apps). */
     var face by mutableStateOf<String?>(null)
     var voice by mutableStateOf<uk.ccez.keys.learn.VoiceState?>(null)

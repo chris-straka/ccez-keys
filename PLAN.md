@@ -1,3 +1,12 @@
+# Android review while typing, 2026-12-21
+
+- Keep a due word in the preview line until a translation or correction
+  is ready. Partial input and backspacing keep the same word. Clearing
+  the field reveals it again. A swipe or grade advances the review.
+- Keep reviews out of password, no-learning, numeric and raw input fields
+  and suppress them for secret-looking text. A hidden word is never graded
+  or skipped just because a translation arrived.
+
 # Android emoji picker, 2026-12-21
 
 - Keep the keyboard window, learning strip and bottom row fixed while

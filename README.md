@@ -10,6 +10,11 @@ learning (furigana, pinyin, sound), skips words you already know, and
 lets you mark words Learning or Known in the same list ccez-tube,
 ccez-lang and ccez-llm use (ccez-words).
 
+When a word is due, the [review line](docs/layout.html#review-typing)
+keeps it visible as you start typing. Swipe for another word or tap a
+grade. A translation or correction takes over when ready. Clear the
+field to return to the current review word.
+
 Tap the left end of the suggestion row to paste the current Android
 clipboard. Hold Paste to open [clipboard history](docs/layout.html#history).
 Hold it again to close history. Tap the gear on the right for settings.
