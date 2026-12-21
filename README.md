@@ -38,6 +38,8 @@ Keys, allow it. Confirm **Save**. Your picks appear in tap order under
 it. Tap ABC in the smiley key's spot to return to letters. The comma, space,
 period and Enter stay in place. Backspace on the typing keyboard immediately
 afterwards removes the face and its added spaces.
+The translation strip stays in place while you pick an emoji. Tap the text
+field or elsewhere in the app to return to typing.
 Swipe the face panel away to return to the keys: in any direction from its
 top or bottom bars, sideways over the faces, or down when the grid is at the top.
 

@@ -153,6 +153,9 @@ svg.i { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-widt
 .key.face svg.i { width: 18px; height: 18px; }
 /* kaomoji panel */
 .kpanel { padding: 0 3px; display: grid; gap: 4px; }
+.picker-keys { gap: 8px; }
+.picker-keys .key { height: 44px; }
+.picker-keys .bottom :nth-child(2), .kbottom .face, .app:has(+ .kb .kpanel) .field { cursor: pointer; }
 .sugg.etabs { grid-template-columns: 44px minmax(0, 1fr) 44px; }
 .sugg.etabs > div { display: grid; grid-template-columns: repeat(3, calc((100% + 44px) / 4)); padding: 0; gap: 0; }
 .etabs button { background: transparent; border: 0; margin: 0 4px; padding: 0; min-width: 0; height: 34px; font-size: 19px; border-radius: 12px; cursor: pointer; }
@@ -542,14 +545,17 @@ svg.i { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-widt
           <div class="field"><span class="t">Une pizza <span id="picked-emoji"></span><span class="caret"></span></span><span class="send"></span></div>
         </div>
         <div class="kb">
+          <div class="strip multi"></div>
           <div class="sugg etabs"><div><button aria-label="Faces">😀</button><button aria-label="Hands">👍</button><button aria-label="Text faces">(˶ᵔ ᵕ ᵔ˶)</button></div></div>
           <div class="kpanel">
             <div class="egrid"></div>
             <div class="kbottom"></div>
           </div>
+          <div class="sugg typing" hidden><div>et</div><div class="mid">pour</div><div>avec</div></div>
+          <div class="keys picker-keys" data-space="Français" hidden></div>
         </div>
       </div>
-      <figcaption><b>Emoji and text faces</b>Switch between faces, hands and <a href="faces.html">text faces</a> in the suggestion row. Four rows fit below.</figcaption>
+      <figcaption><b>Emoji and text faces</b>Tap the text field to return to typing. Tap the smiley to reopen the picker.</figcaption>
     </figure>
 
     <figure id="two-words">
@@ -922,6 +928,14 @@ document.querySelector('#kaomoji .kb').replaceChildren(...Array.from(document.qu
 function initFaces(panel, output, initial) {
   const emojiTabs = panel.querySelectorAll('.etabs button');
   const grid = panel.querySelector('.egrid');
+  function showPicker(open) {
+    panel.querySelectorAll('.etabs, .kpanel').forEach(el => el.hidden = !open);
+    panel.querySelectorAll('.typing, .picker-keys').forEach(el => el.hidden = open);
+    if (open) openFaces(0);
+  }
+  panel.querySelector('.app').onclick = () => showPicker(false);
+  panel.querySelector('.kbottom').onclick = e => { if (e.target.closest('.face')) showPicker(false); };
+  panel.querySelector('.picker-keys').onclick = e => { if (e.target.closest('.bottom > :nth-child(2)')) showPicker(true); };
   function openFaces(i) {
     emojiTabs.forEach((t, n) => t.setAttribute('aria-pressed', i === n));
     grid.classList.toggle('text', i >= 2);
@@ -942,6 +956,7 @@ function initFaces(panel, output, initial) {
 }
 initFaces(document.querySelector('#emoji'), document.querySelector('#picked-emoji'), 0);
 initFaces(document.querySelector('#kaomoji'), document.querySelector('#picked-face'), 2);
+document.querySelector('#emoji .strip').innerHTML = '<span class="segment"><span class="flag">🇩🇪</span>Eine Pizza</span><span class="segment"><span class="flag">🇪🇸</span>Una pizza</span>';
 document.querySelector('#emoji-suggestion .emoji').onclick = () => document.querySelector('#pizza').textContent = '🍕';
 for (const row of document.querySelectorAll('.card .acts')) {
   const choices = row.querySelectorAll('button');

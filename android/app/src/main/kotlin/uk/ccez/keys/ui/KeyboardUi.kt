@@ -147,19 +147,26 @@ fun KeyboardUi(ui: UiState, typist: Typist) {
         // came and went resized the keyboard window, which Android redraws a
         // beat late, so the keys jumped (owner, 2026-11-08). Only what's in it changes.
         val stripOn = remember(version) { App.instance.flag("learning.strip") }
-        if (ask == null && ui.panel == Panel.KEYS && !ui.password && stripOn) StripBand(ui, typist)
+        val faces = ui.panel == Panel.FACE
+        val panel = if (faces) Panel.KEYS else ui.panel
+        if (ask == null && panel == Panel.KEYS && !ui.password && stripOn) StripBand(ui, typist)
     Box(Modifier.fillMaxWidth()) {
         Column(Modifier.fillMaxWidth()) {
             // The tabs and grid share one selection for this opening of the picker.
             val picker = remember(ui.panel) { FacePickerState() }
             if (ui.ask == null) BarRow(ui, typist, version, picker)
-            AnimatedContent(ui.panel, transitionSpec = { fadeIn(tween(120)) togetherWith fadeOut(tween(90)) }, label = "panel") { panel ->
-                when (panel) {
-                    Panel.KEYS -> AndroidView(
-                        factory = { typist.view.also { (it.parent as? ViewGroup)?.removeView(it) } },
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    Panel.FACE -> FacePanel(ui, typist, picker)
+            // Faces replace only the letter rows. Keep the measured keyboard and its
+            // bottom row mounted so neither the app nor the punctuation shifts.
+            AnimatedContent(panel, transitionSpec = { fadeIn(tween(120)) togetherWith fadeOut(tween(90)) }, label = "panel") { target ->
+                when (target) {
+                    Panel.KEYS, Panel.FACE -> Box(Modifier.fillMaxWidth()) {
+                        AndroidView(
+                            factory = { typist.view.also { (it.parent as? ViewGroup)?.removeView(it) } },
+                            update = { it.showingFaces = faces },
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        if (faces) FacePanel(ui, typist, picker, Modifier.matchParentSize())
+                    }
                     Panel.SETTINGS -> SettingsPanel(ui, typist, version)
                     Panel.CLIPS -> ClipsPanel(ui, typist)
                     Panel.VOICE -> VoicePanel(ui, typist)
@@ -591,7 +598,7 @@ private fun Modifier.faceSwipes(typist: Typist, grid: LazyGridState? = null) = p
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun FacePanel(ui: UiState, typist: Typist, picker: FacePickerState) {
+private fun FacePanel(ui: UiState, typist: Typist, picker: FacePickerState, modifier: Modifier) {
     val ctx = LocalContext.current
     Faces.load(ctx)
     val change = picker.revision
@@ -616,7 +623,7 @@ private fun FacePanel(ui: UiState, typist: Typist, picker: FacePickerState) {
         FaceTab.TEXT -> textFaces
     }
     LaunchedEffect(tab) { state.scrollToItem(0) }
-    Column(Modifier.fillMaxWidth().height(ui.keysHeightDp.dp)) {
+    Column(modifier) {
         // Ask uses the suggestion row for its conversation.
         if (ui.ask != null) FaceTabs(picker, Modifier.fillMaxWidth().height(40.dp).faceSwipes(typist))
         // Fit a whole number of rows and settle at row boundaries. Each tab starts at the top.
@@ -674,28 +681,28 @@ private fun FacePanel(ui: UiState, typist: Typist, picker: FacePickerState) {
                 }
             }
         }
-        // Use the typing layout's exact slots and punctuation. ABC replaces the face key.
-        BoxWithConstraints(
-            Modifier.fillMaxWidth().faceSwipes(typist).padding(bottom = KeySize.BOTTOM.dp)
-                .height((KeySize.HEIGHT * typist.view.scale).dp),
+        // KeyboardView draws the row. Only the picker's taps and swipe gestures change.
+        Row(
+            Modifier.fillMaxWidth().faceSwipes(typist).padding(horizontal = KeySize.SIDE.dp)
+                .height((KeySize.HEIGHT * typist.view.scale + KeySize.BOTTOM).dp),
         ) {
-            val keys = typist.view.layout?.rows?.lastOrNull()?.keys.orEmpty()
-            if (keys.isEmpty()) return@BoxWithConstraints
-            // Round each position once, like KeyboardView, so rounding earlier keys can't shift later ones.
-            val unit = (maxWidth - KeySize.SIDE.dp * 2) / keys.sumOf { it.width.toDouble() }.toFloat()
-            var x = KeySize.SIDE.dp
-            for (key in keys) {
-                val width = unit * key.width
-                val cell = Modifier.offset(x = x + KeySize.GAP.dp / 2).width(width - KeySize.GAP.dp)
-                x += width
-                when (key.kind) {
-                    KeyKind.SYMBOLS, KeyKind.LETTERS -> PanelKey("?123", cell) { typist.showKeys(KeyPage.SYMBOLS) }
-                    KeyKind.FACE -> PanelKey("ABC", cell, Colors.faceOn, Colors.accent) { typist.showKeys(KeyPage.LETTERS) }
-                    KeyKind.CHAR -> PanelKey(key.label, cell, fg = Colors.fg, fontSize = 19.sp) { typist.type(key.text) }
-                    KeyKind.SPACE -> PanelKey("", cell, Colors.key) { typist.press(KeyKind.SPACE) }
-                    KeyKind.ENTER -> PanelKey("", cell, Color(Colors.ENTER), Color(Colors.ENTER_FG), icon = Icons.enter) { typist.press(KeyKind.ENTER) }
-                    else -> Unit
+            for (key in typist.view.layout?.rows?.lastOrNull()?.keys.orEmpty()) {
+                val label = when (key.kind) {
+                    KeyKind.LETTERS -> "?123"
+                    KeyKind.FACE -> "ABC"
+                    KeyKind.SPACE -> "Space"
+                    KeyKind.ENTER -> "Enter"
+                    else -> key.label
                 }
+                Spacer(Modifier.weight(key.width).fillMaxHeight().semantics { contentDescription = label }
+                    .combinedClickableCompat {
+                        when (key.kind) {
+                            KeyKind.SYMBOLS, KeyKind.LETTERS -> typist.showKeys(KeyPage.SYMBOLS)
+                            KeyKind.FACE -> typist.showKeys(KeyPage.LETTERS)
+                            KeyKind.CHAR -> typist.type(key.text)
+                            else -> typist.press(key.kind)
+                        }
+                    })
             }
         }
     }
@@ -704,14 +711,13 @@ private fun FacePanel(ui: UiState, typist: Typist, picker: FacePickerState) {
 @Composable
 private fun PanelKey(
     label: String, modifier: Modifier, bg: Color = Colors.mod, fg: Color = Colors.muted,
-    icon: ImageVector? = null, fontSize: TextUnit = 15.sp, onTap: () -> Unit,
+    fontSize: TextUnit = 15.sp, onTap: () -> Unit,
 ) {
     Box(
         modifier.fillMaxHeight().clip(RoundedCornerShape(6.dp)).background(bg).combinedClickableCompat(onTap),
         contentAlignment = Alignment.Center,
     ) {
-        if (icon != null) Icon(icon, null, tint = fg, modifier = Modifier.size(24.dp))
-        else Text(label, color = fg, fontSize = fontSize)
+        Text(label, color = fg, fontSize = fontSize)
     }
 }
 
@@ -1478,5 +1484,4 @@ internal object Icons {
     val copy = stroke("M9 9h10a1 1 0 0 1 1 1v10a1 1 0 0 1 -1 1h-10a1 1 0 0 1 -1 -1v-10a1 1 0 0 1 1 -1z", "M5 15a1 1 0 0 1 -1 -1v-10a1 1 0 0 1 1 -1h10a1 1 0 0 1 1 1v1")
     val size = stroke("M4 9h16M4 15h16", "M12 3v4M12 17v4")
     val sendUp = stroke("M12 20V4", "M5 11l7-7 7 7")
-    val enter = stroke("M19 5v6a3 3 0 0 1 -3 3H5", "M9 10l-4 4 4 4")
 }

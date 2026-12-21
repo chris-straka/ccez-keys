@@ -100,6 +100,14 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
     private val hideDot = Runnable { auto = false }
     var showArrows = false
         set(v) { if (field != v) { field = v; invalidate() } }
+    /** The picker owns touch while this canvas keeps the bottom row in place. */
+    var showingFaces = false
+        set(v) {
+            if (field == v) return
+            if (pressed != null) release(commit = false)
+            field = v
+            invalidate()
+        }
     /** Swipe typing (Settings). */
     var swipe = false
     var countTaps = false
@@ -178,9 +186,11 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
         c.drawRect(0f, 0f, width.toFloat(), height.toFloat(), fill)
         val r = 6 * dp
         for (p in placed) {
+            if (showingFaces && p.row != placed.last().row) continue
             val k = p.key
             fill.color = when {
                 p === pressed -> Colors.KEY_PRESSED
+                showingFaces && k.kind == KeyKind.FACE -> Colors.FACE_ON
                 k.kind == KeyKind.ENTER -> Colors.ENTER
                 k.kind == KeyKind.CHAR || k.kind == KeyKind.SPACE -> if (k.kind == KeyKind.CHAR && k.width < 1f) Colors.MOD else Colors.KEY
                 k.kind == KeyKind.SHIFT && shift == Shift.LOCK -> Colors.FACE_ON
@@ -202,9 +212,14 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
         val cx = p.face.centerX()
         val cy = p.face.centerY()
         when (k.kind) {
-            KeyKind.FACE -> drawFace(c, cx, cy)
+            KeyKind.FACE -> if (showingFaces) {
+                text.color = Colors.ACCENT
+                text.textSize = 15 * sp
+                c.drawText("ABC", cx, baseline(cy), text)
+            } else drawFace(c, cx, cy)
             KeyKind.ENTER -> drawReturn(c, cx, cy)
             KeyKind.SPACE -> {
+                if (showingFaces) return
                 text.color = Colors.MUTED
                 text.textSize = 13 * sp
                 c.drawText(spaceLabel, cx, baseline(cy), text)
@@ -224,6 +239,7 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
                 val label = when (k.kind) {
                     KeyKind.CHAR -> charLabel(k, shift, letters)
                     KeyKind.SHIFT -> if (shift == Shift.LOCK) "⇪" else "⇧"
+                    KeyKind.LETTERS -> if (showingFaces) "?123" else k.label
                     else -> k.label
                 }
                 val big = k.kind == KeyKind.CHAR && label.length == 1 && label[0].isLetterOrDigit()
@@ -329,6 +345,7 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
 
     @SuppressLint("ClickableViewAccessibility")
     override fun onTouchEvent(e: MotionEvent): Boolean {
+        if (showingFaces) return false
         when (e.actionMasked) {
             MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> {
                 val delay = android.os.SystemClock.uptimeMillis() - e.eventTime

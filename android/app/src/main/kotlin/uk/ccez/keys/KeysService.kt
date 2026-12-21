@@ -90,11 +90,14 @@ class KeysService : InputMethodService(), LifecycleOwner, SavedStateRegistryOwne
             it.setViewTreeLifecycleOwner(this)
             it.setViewTreeSavedStateRegistryOwner(this)
         }
-        // A tap on the app above closes a word card (the keyboard hears of it, the app gets the tap too).
+        // The app still gets the tap, including a tap at the current cursor position.
         window.window?.let { w ->
             w.addFlags(android.view.WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH)
             val inner = w.callback
-            if (inner != null && inner !is OutsideTaps) w.callback = OutsideTaps(inner) { if (ui.card != null) ui.card = null }
+            if (inner != null && inner !is OutsideTaps) w.callback = OutsideTaps(inner) {
+                ui.card = null
+                if (ui.panel == Panel.FACE) typist.showKeys()
+            }
         }
         return ComposeView(this).apply {
             setViewTreeLifecycleOwner(this@KeysService)

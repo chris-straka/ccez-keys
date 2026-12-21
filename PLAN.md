@@ -1,3 +1,11 @@
+# Android emoji picker, 2026-12-21
+
+- Keep the keyboard window, learning strip and bottom row fixed while
+  switching between letters and emoji. The same canvas draws the bottom
+  keys in both modes.
+- A tap back in the app closes the picker, even if the cursor stays put.
+  Picking an emoji or changing tabs keeps it open.
+
 # Android suggestion row, 2026-12-20
 
 - Tap Paste on the left for the current copy. Hold it to open or close
