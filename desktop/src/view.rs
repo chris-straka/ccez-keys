@@ -3,7 +3,7 @@
 use objc2::rc::Retained;
 use objc2::{MainThreadMarker, MainThreadOnly};
 use objc2_app_kit::{
-    NSApplication, NSBackingStoreType, NSBox, NSBoxType, NSButton, NSColor, NSEvent, NSEventMask, NSEventType, NSFont, NSPanel, NSScreen, NSTextField, NSTitlePosition,
+    NSBackingStoreType, NSBox, NSBoxType, NSButton, NSColor, NSEvent, NSEventMask, NSEventType, NSFont, NSPanel, NSScreen, NSTextField, NSTitlePosition,
     NSWindowCollectionBehavior, NSWindowStyleMask,
 };
 use objc2_foundation::{NSDate, NSPoint, NSRect, NSSize, NSString};
@@ -257,15 +257,17 @@ fn primary_h(mtm: MainThreadMarker) -> f64 {
 
 /// Where a dragged panel goes (Cocoa coordinates, from the foot of the first
 /// screen): its `origin` moved by the pointer's `travel`, slid inside the
-/// visible frame of the screen the pointer is on (else the one it overlaps,
-/// else left where it fell).
+/// visible frame under the pointer. Fall back to the screen the panel
+/// overlaps, then the screen it started on or the primary screen.
 fn dragged_origin(origin: (f64, f64), travel: (f64, f64), size: (f64, f64), pointer: (f64, f64), screens: &[Rect]) -> (f64, f64) {
     let (x, y) = (origin.0 + travel.0, origin.1 + travel.1);
     let inside = |s: &&Rect, x: f64, y: f64| x >= s.x && x < s.x + s.w && y >= s.y && y < s.y + s.h;
     let on = screens
         .iter()
         .find(|s| inside(s, pointer.0, pointer.1))
-        .or_else(|| screens.iter().find(|s| x + size.0 > s.x && x < s.x + s.w && y + size.1 > s.y && y < s.y + s.h));
+        .or_else(|| screens.iter().find(|s| x + size.0 > s.x && x < s.x + s.w && y + size.1 > s.y && y < s.y + s.h))
+        .or_else(|| screens.iter().find(|s| inside(s, origin.0, origin.1)))
+        .or_else(|| screens.first());
     on.map_or((x, y), |s| (x.clamp(s.x, (s.x + s.w - size.0).max(s.x)), y.clamp(s.y, (s.y + s.h - size.1).max(s.y))))
 }
 
@@ -1268,7 +1270,7 @@ impl View {
             *self.rows.borrow_mut() = rows.to_vec();
         }
         let (w, h) = self.size.get();
-        let (x, y) = match self.pinned.get() {
+        let (x, y) = match self.pinned() {
             Some(at) => {
                 // A dragged preview stays where it was put, kept on a screen
                 // (its visible part's middle, else the main screen's).
@@ -1277,7 +1279,7 @@ impl View {
                     let f = s.frame();
                     mid.0 >= f.origin.x && mid.0 < f.origin.x + f.size.width && mid.1 > f.origin.y && mid.1 <= f.origin.y + f.size.height
                 });
-                let vf = on.or_else(|| screen.as_ref()).or_else(|| NSScreen::mainScreen(mtm).as_ref()).map(|m| m.visibleFrame()).unwrap_or(rect(0.0, 0.0, 1200.0, 800.0));
+                let vf = on.map(|m| m.visibleFrame()).unwrap_or(vis);
                 pinned_spot((w, h), at, primary_h, Rect { x: vf.origin.x, y: vf.origin.y, w: vf.size.width, h: vf.size.height })
             }
             None => spot((w, h), place, primary_h, Rect { x: vis.origin.x, y: vis.origin.y, w: vis.size.width, h: vis.size.height }, editor),

@@ -1749,7 +1749,7 @@ mod app {
     }
 
     /// Returns Ok(true) for Quit.
-    fn apply_action(mtm: MainThreadMarker, app: &App, id: &str, arg: Option<&str>) -> Result<bool, String> {
+    fn apply_action(mtm: MainThreadMarker, app: &'static App, id: &str, arg: Option<&str>) -> Result<bool, String> {
         match id {
             "translate" => toggle_translation(mtm, app),
             "cycle" => cycle_language(app, Direction::Next),
