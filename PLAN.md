@@ -1,6 +1,9 @@
 # Android review while typing, 2026-12-21
 
-- Keep a due word in the preview line until a translation or correction
+- Show due words first. When none are due, cycle through the other
+  Learning words in shuffled rounds. A new review takes priority on the
+  next pick. Showing or swiping a word leaves its schedule alone.
+- Keep the review word in the preview line until a translation or correction
   is ready. Partial input and backspacing keep the same word. Clearing
   the field reveals it again. A swipe or grade advances the review.
 - Keep reviews out of password, no-learning, numeric and raw input fields

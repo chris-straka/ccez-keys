@@ -3,6 +3,7 @@ package uk.ccez.keys.learn
 import android.content.Context
 import kotlinx.coroutines.withTimeoutOrNull
 import uk.ccez.keys.App
+import uk.ccez.keys.core.LearningWord
 import uk.ccez.keys.core.Ruby
 import uk.ccez.keys.core.WordStatus
 import uk.ccez.keys.core.rubySplit
@@ -35,29 +36,37 @@ object Review {
     /** "lang|word" → "due millis,step": words put off with the old Later, kept off until then. */
     private fun later(ctx: Context) = ctx.getSharedPreferences("widget-later", Context.MODE_PRIVATE)
 
-    /** The Learning words due now. */
-    fun due(ctx: Context): List<Pair<String, String>> {
+    /** Due words go first. Keep the rest of a practice round when a review comes due. */
+    internal fun round(
+        learning: List<LearningWord>,
+        remaining: List<String>,
+        previous: String?,
+        isDue: (String, String) -> Boolean,
+    ): List<String> {
+        val words = learning.associateBy { "${it.lang}|${it.word}" }
+        val due = words.filterValues { isDue(it.lang, it.word) }.keys
+        val pool = due.ifEmpty { words.keys }
+        val (pending, practice) = remaining.filter { it in words && it != previous }.partition { it in pool }
+        if (pending.isNotEmpty()) return pending + practice
+        // At the end of a round, let the other words come up before the one just shown.
+        val (last, others) = pool.shuffled().partition { it == previous }
+        return others + last + practice
+    }
+
+    /** Leave a pick in the round until [seen]. Words explicitly postponed with Later stay out. */
+    fun next(ctx: Context, shown: Pair<String, String>?): Pair<String, String>? = synchronized(this) {
         val now = System.currentTimeMillis()
         val off = later(ctx)
         val e = App.instance.engine
-        return e.learningWords()
-            .map { it.lang to it.word }
-            .filter { (l, w) -> (off.getString("$l|$w", null)?.substringBefore(',')?.toLongOrNull() ?: 0L) <= now && e.reviewDue(l, w) }
-    }
-
-    /** The next word of the round (not `shown`, unless it's the only one), left in the round until [seen]; null with none due. */
-    fun next(ctx: Context, shown: Pair<String, String>?): Pair<String, String>? = synchronized(this) {
-        val words = due(ctx)
-        if (words.isEmpty()) return null
-        val p = prefs(ctx)
-        val keys = words.map { "${it.first}|${it.second}" }.toSet()
-        val now = shown?.let { "${it.first}|${it.second}" }
-        var order = p.getString("order", "").orEmpty().split('\n').filter { it in keys }
-        if (order.isEmpty() || (order.size == 1 && order[0] == now && keys.size > 1)) {
-            order = keys.shuffled().let { l -> if (l.size > 1 && l.first() == now) l.drop(1) + l.first() else l }
-            p.edit().putString("order", order.joinToString("\n")).apply()
+        val words = e.learningWords().filter { (l, w) ->
+            (off.getString("$l|$w", null)?.substringBefore(',')?.toLongOrNull() ?: 0L) <= now
         }
-        val k = order.firstOrNull { it != now } ?: order.first()
+        val p = prefs(ctx)
+        val previous = shown?.let { "${it.first}|${it.second}" } ?: p.getString("last", null)
+        val saved = p.getString("order", "").orEmpty().split('\n')
+        val order = round(words, saved, previous, e::reviewDue)
+        val k = order.firstOrNull() ?: return null
+        if (order != saved) p.edit().putString("order", order.joinToString("\n")).apply()
         return k.split('|', limit = 2).let { it[0] to it[1] }
     }
 
@@ -65,7 +74,7 @@ object Review {
     fun seen(ctx: Context, lang: String, word: String) = synchronized(this) {
         val p = prefs(ctx)
         val order = p.getString("order", "").orEmpty().split('\n').filter { it.isNotEmpty() && it != "$lang|$word" }
-        p.edit().putString("order", order.joinToString("\n")).apply()
+        p.edit().putString("order", order.joinToString("\n")).putString("last", "$lang|$word").apply()
     }
 
     /** Known: known everywhere (synced), out of the round. */
