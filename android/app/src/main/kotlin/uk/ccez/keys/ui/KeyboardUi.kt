@@ -675,16 +675,23 @@ private fun FacePanel(ui: UiState, typist: Typist, picker: FacePickerState) {
             }
         }
         // Use the typing layout's exact slots and punctuation. ABC replaces the face key.
-        Row(
+        BoxWithConstraints(
             Modifier.fillMaxWidth().faceSwipes(typist).padding(bottom = KeySize.BOTTOM.dp)
-                .padding(horizontal = KeySize.SIDE.dp).height((KeySize.HEIGHT * typist.view.scale).dp),
+                .height((KeySize.HEIGHT * typist.view.scale).dp),
         ) {
-            for (key in typist.view.layout?.rows?.lastOrNull()?.keys.orEmpty()) {
-                val cell = Modifier.weight(key.width).padding(horizontal = KeySize.GAP.dp / 2)
+            val keys = typist.view.layout?.rows?.lastOrNull()?.keys.orEmpty()
+            if (keys.isEmpty()) return@BoxWithConstraints
+            // Round each position once, like KeyboardView, so rounding earlier keys can't shift later ones.
+            val unit = (maxWidth - KeySize.SIDE.dp * 2) / keys.sumOf { it.width.toDouble() }.toFloat()
+            var x = KeySize.SIDE.dp
+            for (key in keys) {
+                val width = unit * key.width
+                val cell = Modifier.offset(x = x + KeySize.GAP.dp / 2).width(width - KeySize.GAP.dp)
+                x += width
                 when (key.kind) {
                     KeyKind.SYMBOLS, KeyKind.LETTERS -> PanelKey("?123", cell) { typist.showKeys(KeyPage.SYMBOLS) }
                     KeyKind.FACE -> PanelKey("ABC", cell, Colors.faceOn, Colors.accent) { typist.showKeys(KeyPage.LETTERS) }
-                    KeyKind.CHAR -> PanelKey(key.label, cell, fg = Colors.fg) { typist.type(key.text) }
+                    KeyKind.CHAR -> PanelKey(key.label, cell, fg = Colors.fg, fontSize = 19.sp) { typist.type(key.text) }
                     KeyKind.SPACE -> PanelKey("", cell, Colors.key) { typist.press(KeyKind.SPACE) }
                     KeyKind.ENTER -> PanelKey("", cell, Color(Colors.ENTER), Color(Colors.ENTER_FG), icon = Icons.enter) { typist.press(KeyKind.ENTER) }
                     else -> Unit
@@ -695,13 +702,16 @@ private fun FacePanel(ui: UiState, typist: Typist, picker: FacePickerState) {
 }
 
 @Composable
-private fun PanelKey(label: String, modifier: Modifier, bg: Color = Colors.mod, fg: Color = Colors.muted, icon: ImageVector? = null, onTap: () -> Unit) {
+private fun PanelKey(
+    label: String, modifier: Modifier, bg: Color = Colors.mod, fg: Color = Colors.muted,
+    icon: ImageVector? = null, fontSize: TextUnit = 15.sp, onTap: () -> Unit,
+) {
     Box(
         modifier.fillMaxHeight().clip(RoundedCornerShape(6.dp)).background(bg).combinedClickableCompat(onTap),
         contentAlignment = Alignment.Center,
     ) {
         if (icon != null) Icon(icon, null, tint = fg, modifier = Modifier.size(24.dp))
-        else Text(label, color = fg, fontSize = if (label == "⌫") 22.sp else 15.sp)
+        else Text(label, color = fg, fontSize = fontSize)
     }
 }
 
@@ -824,7 +834,7 @@ private fun DrawPanel(ui: UiState, typist: Typist) {
         Row(Modifier.fillMaxWidth().height(40.dp), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
             PanelKey("ABC", Modifier.weight(1.3f), Colors.faceOn, Colors.accent) { typist.showKeys() }
             PanelKey("✕", Modifier.weight(1f)) { strokes.clear() }
-            PanelKey("⌫", Modifier.weight(1.3f)) { typist.press(KeyKind.BACKSPACE) }
+            PanelKey("⌫", Modifier.weight(1.3f), fontSize = 22.sp) { typist.press(KeyKind.BACKSPACE) }
             PanelKey("↵", Modifier.weight(1.3f), Color(Colors.ENTER), Color(Colors.ENTER_FG)) { typist.press(KeyKind.ENTER) }
         }
     }
