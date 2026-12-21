@@ -248,6 +248,7 @@ class Typist(private val service: KeysService, private val ui: UiState) : Keyboa
         ui.tools = false
         ui.face = null
         ui.pictureNotice = null
+        ui.suggestionNotice = null
         ui.bigPicture = null
         lastSuggest = null
         ui.password = password
@@ -1087,17 +1088,17 @@ class Typist(private val service: KeysService, private val ui: UiState) : Keyboa
 
     fun holdWord(text: String) {
         val bar = ui.bar as? Bar.Words ?: return
-        if (noLearn || password || bar.byName || text == bar.emoji || text !in bar.visible(ui.face)) return
-        if (text == bar.typed) dismissedTyped = text
-        // A literal address or code shouldn't end up in the saved exclusion list.
-        if (text != bar.typed || learnsHere()) {
-            engine.removeWord(lang, text)
-            app.scope.launch { engine.save() }
+        if (!learnsHere() || bar.byName || text == bar.emoji || text !in bar.visible(ui.face)) return
+        holdBuzz()
+        if (!engine.removeWord(lang, text)) {
+            ui.suggestionNotice = UiState.SuggestionNotice("Can’t delete this word")
+            return
         }
+        if (text == bar.typed) dismissedTyped = text
+        app.scope.launch { engine.save() }
         lastSuggest = null
-        buzz(HapticFeedbackConstants.LONG_PRESS)
-        toast("Removed")
         updateBar()
+        ui.suggestionNotice = UiState.SuggestionNotice("Deleted")
     }
 
     private fun toast(text: String) = runCatching { android.widget.Toast.makeText(service, text, android.widget.Toast.LENGTH_SHORT).show() }

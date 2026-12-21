@@ -285,6 +285,9 @@ impl Engine {
         let mut l = typing::Lang::new(lex, user);
         l.fixes = typing::fixes(&lang);
         l.joins = typing::Joins::parse(&lang, &text);
+        for w in typing::starters(&lang).split_whitespace().chain(l.fixes.values().map(String::as_str)) {
+            l.user.removed.remove(&w.to_lowercase());
+        }
         let mut s = self.lock();
         s.langs.insert(lang.clone(), l);
         s.keys.insert(lang, keys);
@@ -386,12 +389,14 @@ impl Engine {
         self.lock().langs.get(&lang).is_some_and(|l| l.knows(&word))
     }
 
-    /// Takes `word` out of `lang`'s suggestions (and what typing taught of it).
-    pub fn remove_word(&self, lang: String, word: String) {
+    /// Only personal spellings can be blocked. As in suggest_in, a word
+    /// can be real in another loaded language, even before a switch.
+    pub fn remove_word(&self, lang: String, word: String) -> bool {
         let mut s = self.lock();
-        if let Some(l) = s.langs.get_mut(&lang) {
-            typing::remove(l, &word);
+        if s.langs.iter().any(|(code, l)| code != &lang && l.lex.dictionary_word(&word)) {
+            return false;
         }
+        s.langs.get_mut(&lang).is_some_and(|l| typing::remove(l, &lang, &word))
     }
 
     /// The language the last words were written in, when it isn't
@@ -476,6 +481,11 @@ impl Engine {
         let next = typing::parse_next(&text);
         let n = next.len() as u32;
         if let Some(l) = self.lock().langs.get_mut(&lang) {
+            if !l.user.removed.is_empty() {
+                for w in next.values().flatten() {
+                    l.user.removed.remove(&w.to_lowercase());
+                }
+            }
             l.next = next;
         }
         n

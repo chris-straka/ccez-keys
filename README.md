@@ -11,13 +11,15 @@ lets you mark words Learning or Known in the same list ccez-tube,
 ccez-lang and ccez-llm use (ccez-words).
 
 Tap the left end of the suggestion row to paste the current Android
-clipboard. Tap the right end for history, then the gear for settings.
+clipboard. Hold Paste to open [clipboard history](docs/layout.html#history).
+Hold it again to close history. Tap the gear on the right for settings.
 Swipe the suggestions for camera and dictation. The middle suggests
 sentence starters on a new line and after a sentence. Over time, words
 you often start with move up the list.
 
-One or two suggestions use the whole space between the clipboard buttons.
-Hold a suggestion to remove it. Tap your spelling to keep it. Type `pizza`
+One or two suggestions use the whole space between Paste and Settings.
+Hold a typo to remove it from suggestions. A [Deleted toast](docs/layout.html#deleted)
+confirms the change. Built-in words stay. Tap your spelling to keep it. Type `pizza`
 and tap 🍕 to replace the word. After a space, tapping 🍕 keeps the word
 and adds the emoji. `:pizza` still works.
 

@@ -67,6 +67,8 @@ figure, section { scroll-margin-top: 80px; }
 .sugg .mid { font-weight: 600; }
 .sugg small { font-size: 10px; color: var(--k-mut); font-weight: 400; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
 .sugg .kao { font-size: 13px; white-space: nowrap; }
+.sugg.single { grid-template-columns: 44px 1fr 44px; }
+.toast { position: absolute; bottom: 12px; left: 50%; transform: translateX(-50%); background: #444448; color: var(--k-fg); padding: 6px 16px; border-radius: 20px; font-size: 14px; box-shadow: 0 2px 5px #0006; }
 /* toolbar */
 .tools { display: flex; align-items: center; height: 46px; border-bottom: 1px solid #1c1c1c; color: var(--k-mut); }
 .tools span { width: 44px; height: 44px; display: grid; place-items: center; border-radius: 8px; }
@@ -549,7 +551,21 @@ svg.i { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-widt
           <div class="keys" data-space="Français"></div>
         </div>
       </div>
-      <figcaption><b>Two suggestions</b>Two words split the row. Hold a suggestion to remove it.</figcaption>
+      <figcaption><b>Two suggestions</b>Hold a typo to delete it from suggestions. Dictionary words like « accompagnement » stay.</figcaption>
+    </figure>
+
+    <figure id="deleted">
+      <div class="ph">
+        <div class="app">
+          <div class="field"><span class="t">accompagnemen<span class="caret"></span></span><span class="send"></span></div>
+        </div>
+        <div class="kb">
+          <div class="sugg single"><div class="mid">accompagnement</div></div>
+          <div class="keys" data-space="Français"></div>
+          <div class="toast">Deleted</div>
+        </div>
+      </div>
+      <figcaption><b>Deleted suggestion</b>The toast confirms the deletion. The text in the message stays as typed.</figcaption>
     </figure>
 
     <!-- D: kaomoji in a chat app -->
@@ -600,7 +616,7 @@ svg.i { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-widt
           <div class="keys" data-space="Français"></div>
         </div>
       </div>
-      <figcaption><b>Next sentence</b>Paste the current copy on the left. Open history on the right. Predictions stay in the middle, even on a new line. Grey punctuation has no word card.</figcaption>
+      <figcaption><b>Next sentence</b>Tap Paste on the left for the current copy. Hold it for clipboard history. Tap the gear on the right for settings.</figcaption>
     </figure>
     <figure id="history">
       <div class="ph">
@@ -610,15 +626,16 @@ svg.i { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-widt
         </div>
         <div class="kb">
           <div class="tools">
-            <span><svg class="i"><use href="#paste"/></svg></span>
+            <span class="hot"><svg class="i"><use href="#paste"/></svg></span>
             <div style="flex:1"></div>
-            <span class="hot"><svg class="i"><use href="#clip"/></svg></span>
+            <span><svg class="i"><use href="#cam"/></svg></span>
+            <span><svg class="i"><use href="#mic"/></svg></span>
             <span><svg class="i"><use href="#gear"/></svg></span>
           </div>
           <div class="history"><div class="chips"><span>le cinéma</span><span>la séance</span><span>à 19 h</span><span>Rendez-vous devant l’entrée</span></div></div>
         </div>
       </div>
-      <figcaption><b>Clipboard history</b>Tap the gear for settings. Tap the clipboard again to return to typing.</figcaption>
+      <figcaption><b>Clipboard history</b>Tap a clip to paste it. Hold Paste again to return to typing.</figcaption>
     </figure>
 
     <!-- G: ask -->
@@ -693,7 +710,8 @@ svg.i { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-widt
           <div class="tools">
             <span><svg class="i"><use href="#paste"/></svg></span>
             <div style="flex:1"></div>
-            <span><svg class="i"><use href="#clip"/></svg></span>
+            <span><svg class="i"><use href="#cam"/></svg></span>
+            <span><svg class="i"><use href="#mic"/></svg></span>
             <span class="hot"><svg class="i"><use href="#gear"/></svg></span>
           </div>
           <div class="set">
@@ -723,7 +741,7 @@ svg.i { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-widt
           </div>
         </div>
       </div>
-      <figcaption><b>Settings</b>Open the clipboard, then tap the gear. Drag languages into preview order. Use Mac voices appears after pairing with Connect and applies across the phone apps.</figcaption>
+      <figcaption><b>Settings</b>Tap the gear again to return to typing. Drag languages into preview order. Use Mac voices appears after pairing with Connect and applies across the phone apps.</figcaption>
     </figure>
 
   <section id="mac-menu">
@@ -939,7 +957,7 @@ for (const row of document.querySelectorAll('.card .acts')) {
 }
 for (const bar of document.querySelectorAll('.sugg:not(.tall)')) {
   bar.insertAdjacentHTML('afterbegin', '<span aria-label="Paste"><svg class="i"><use href="#paste"/></svg></span>');
-  bar.insertAdjacentHTML('beforeend', '<span aria-label="Clipboard"><svg class="i"><use href="#clip"/></svg></span>');
+  bar.insertAdjacentHTML('beforeend', '<span aria-label="Settings"><svg class="i"><use href="#gear"/></svg></span>');
 }
 const picker = document.querySelector('select');
 const previews = [...document.querySelectorAll('.wrap > figure, .wrap > section')];

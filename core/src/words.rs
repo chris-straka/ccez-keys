@@ -342,6 +342,16 @@ impl Lexicon {
         self.same_folded(word).any(|e| e.word.to_lowercase() == lower)
     }
 
+    /// Only the shipped list. A learned spelling lives in the extra trie,
+    /// even after it becomes frequent enough to count as a known word.
+    pub fn dictionary_word(&self, word: &str) -> bool {
+        let Some(node) = walk_to(&self.packed, &fold(word)) else { return false };
+        // Match capitals and apostrophes, but keep accents significant.
+        let spelling = |s: &str| s.nfc().collect::<String>().replace(['’', 'ʼ', '‘'], "'").to_uppercase();
+        let target = spelling(word);
+        self.packed.ends(node).iter().any(|&id| spelling(&self.entries[id as usize].word) == target)
+    }
+
     /// Words within `max` edits of `typed`, and completions of it (when
     /// `completions`), cheapest per word.
     pub fn search(&self, typed: &str, max: f32, completions: usize, keys: &Neighbours) -> Vec<Cand> {

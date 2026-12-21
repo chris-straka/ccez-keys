@@ -148,8 +148,8 @@ fn sentence_starts_learn_separately_from_other_words() {
     }
     assert_eq!(first("fr"), ["Bonjour", "je", "tu"]);
     assert!(e.predict("fr".into(), "".into()).is_empty());
-    e.remove_word("fr".into(), "Bonjour".into());
-    assert_eq!(first("fr"), ["je", "tu", "on"]);
+    assert!(!e.remove_word("fr".into(), "Bonjour".into()));
+    assert_eq!(first("fr"), ["Bonjour", "je", "tu"]);
 }
 
 #[test]
@@ -339,7 +339,7 @@ fn a_word_taken_out_of_the_suggestions() {
     e.learn("fr".into(), "".into(), "ccezkeys".into(), false);
     e.learn("fr".into(), "".into(), "ccezkeys".into(), false);
     assert!(offered("ccezk").contains(&"ccezkeys".to_string()));
-    e.remove_word("fr".into(), "ccezkeys".into());
+    assert!(e.remove_word("fr".into(), "Ccezkeys".into()));
     assert!(!offered("ccezk").contains(&"ccezkeys".to_string()));
     assert!(!e.knows_word("fr".into(), "ccezkeys".into()));
     // Typing it again doesn't bring it back; picking it as typed does.
@@ -347,16 +347,59 @@ fn a_word_taken_out_of_the_suggestions() {
     assert!(!offered("ccezk").contains(&"ccezkeys".to_string()));
     e.learn("fr".into(), "".into(), "ccezkeys".into(), true);
     assert!(offered("ccezk").contains(&"ccezkeys".to_string()));
-    // A word of the lists goes too.
+    // A dictionary word stays available for both completion and correction.
     assert!(offered("bonj").contains(&"bonjour".to_string()));
-    e.remove_word("fr".into(), "bonjour".into());
-    assert!(!offered("bonj").contains(&"bonjour".to_string()));
-    assert_eq!(fix(&e, "fr", "bonjoru").as_deref().filter(|w| *w == "bonjour"), None);
+    assert!(!e.remove_word("fr".into(), "bonjour".into()));
+    assert!(offered("bonj").contains(&"bonjour".to_string()));
+    assert_eq!(fix(&e, "fr", "bonjoru").as_deref(), Some("bonjour"));
     // The space between two words can be supplied outside the lexicon.
     assert!(offered("jesuis").contains(&"je suis".to_string()));
-    e.remove_word("fr".into(), "Je suis".into());
+    assert!(e.remove_word("fr".into(), "Je suis".into()));
     assert!(!offered("jesuis").contains(&"je suis".to_string()));
     assert_ne!(fix(&e, "fr", "jesuis").as_deref(), Some("je suis"));
+}
+
+#[test]
+fn protecting_built_in_spellings_does_not_protect_learned_typos() {
+    let e = engine(&[]);
+    let remove = |word: &str| e.remove_word("fr".into(), word.into());
+    assert!(!remove("bonjour")); // still loading
+    let list = "déjà\nj'ai\nbonjour\ndonnez-moi";
+    e.load_words("fr".into(), list.into());
+    e.load_words("de".into(), "Straße".into());
+    e.load_next("fr".into(), "à\tdemain".into());
+    for w in ["DÉJÀ", "de\u{301}jà", "J’ai", "Donnez-moi", "Je", "Demain", "STRASSE"] {
+        assert!(!remove(w), "{w}");
+    }
+    for w in ["bonjour", "bonjouur"] {
+        e.learn("fr".into(), "\n".into(), w.into(), true);
+    }
+    assert!(!remove("Bonjour"));
+    assert!(remove("Bonjouur"));
+    e.unload("fr".into());
+    e.load_words("fr".into(), list.into());
+    assert!(e.knows_word("fr".into(), "Bonjour".into()));
+    assert!(!e.knows_word("fr".into(), "bonjouur".into()));
+    e.learn("fr".into(), "".into(), "bonjouur".into(), true);
+    assert!(!e.predict("fr".into(), "\n".into()).contains(&"bonjouur".to_string()));
+}
+
+#[test]
+fn a_new_word_list_restores_only_previously_blocked_built_ins() {
+    let e = engine(&[]);
+    e.load_words("fr".into(), "ici".into());
+    for word in ["bonjour", "demain", "bonjouur"] {
+        assert!(e.remove_word("fr".into(), word.into()));
+    }
+    e.unload("fr".into());
+    e.load_words("fr".into(), "ici\nbonjour".into());
+    e.load_next("fr".into(), "à\tdemain".into());
+    assert!(e.knows_word("fr".into(), "bonjour".into()));
+    assert_eq!(e.predict("fr".into(), "à".into()), ["demain"]);
+    for _ in 0..2 {
+        e.learn("fr".into(), "".into(), "bonjouur".into(), false);
+    }
+    assert!(!e.knows_word("fr".into(), "bonjouur".into()));
 }
 
 #[test]
@@ -438,8 +481,8 @@ fn cursor_offers_whole_word_fixes_even_for_valid_spellings() {
     }
     assert_eq!(fix(&e, "fr", "poison"), None);
     assert!(edits("pois", "on").iter().any(|w| w == "poisson"));
-    e.remove_word("fr".into(), "poisson".into());
-    assert!(!edits("pois", "on").iter().any(|w| w == "poisson"));
+    assert!(!e.remove_word("fr".into(), "poisson".into()));
+    assert!(edits("pois", "on").iter().any(|w| w == "poisson"));
 }
 
 #[test]

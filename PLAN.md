@@ -1,6 +1,15 @@
+# Android suggestion row, 2026-12-20
+
+- Tap Paste on the left for the current copy. Hold it to open or close
+  clipboard history. The gear on the right toggles settings.
+- A hold can remove a learned spelling or a typo. Protect words in loaded
+  dictionaries and the current language’s built-in predictions, including
+  restoring blocked entries when their lists load. Confirm a deletion with
+  “Deleted” inside the keyboard so Android can't suppress the toast.
+
 # Android suggestions and faces, 2026-12-18
 
-- Hold a suggestion once to remove it. Tapping the spelling as typed keeps
+- Hold a typo once to remove it. Tapping the spelling as typed keeps
   it. Collapse empty cells, use equal halves for two choices, and fit long
   spellings on up to two lines.
 - Offer 🍕 for `pizza` directly. Tapping it replaces the composing word;
@@ -33,8 +42,7 @@
 
 # Android keyboard, 2026-12-17
 
-- Paste reads the system clipboard on tap. History and its settings gear
-  are on the right. Keep copied text and screenshots inside history.
+- Paste reads the system clipboard on tap. Keep copied text and screenshots inside history.
   Sentence starts have their own next-word counts in each language.
 - The definition scrolls inside the card. Its actions keep their positions
   when an answer arrives, including when it adds a dictionary button.
@@ -458,7 +466,7 @@ Donate: only in a Play Store build (CCEZ_KEYS_STORE=1, CCEZ_KEYS_DONATE_URL).
 - Kaomoji first in chat apps: Messages, TextNow, Discord, Telegram,
   WeChat, WhatsApp, Messenger, Instagram, Facebook, Threads (a list
   editable with `keys`).
-- Clipboard: Paste and history stay accessible at the ends of the bar.
+- Clipboard: Paste and history share the left end of the bar.
 - Repo public.
 
 - Corrections work like ccez-llm's correction mode (`src/lib/correction.ts`):

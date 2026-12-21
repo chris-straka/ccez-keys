@@ -27,8 +27,7 @@ pub struct UserWords {
     /// how often: the ones used most are offered sooner.
     #[serde(default)]
     pub used: HashMap<String, u32>,
-    /// Words taken out of the suggestions (lower case): never offered or
-    /// put in again, until typed and held to save them.
+    /// Removed spellings (lower case), until explicitly picked as typed.
     #[serde(default)]
     pub removed: BTreeSet<String>,
 }
@@ -85,7 +84,9 @@ impl Joins {
 }
 
 impl Lang {
-    pub fn new(lex: Lexicon, user: UserWords) -> Self {
+    pub fn new(lex: Lexicon, mut user: UserWords) -> Self {
+        // Older keyboards allowed blocking even the dictionary's own words.
+        user.removed.retain(|w| !lex.dictionary_word(w));
         let mut lang = Lang { lex, user, next: HashMap::new(), fixes: HashMap::new(), joins: Joins::default() };
         let trusted: Vec<(String, u32)> = lang.user.words.iter().chain(&lang.user.used).filter(|(_, n)| **n >= ACCEPT).map(|(w, n)| (w.clone(), *n)).collect();
         for (w, n) in trusted {
@@ -690,23 +691,37 @@ fn correct(typed: &str, n: usize, own: Option<f32>, other: Option<f32>, scored: 
 
 /// Drops `word` from the owner's words, and from what followed other words.
 pub fn forget(user: &mut UserWords, word: &str) -> bool {
-    let had = user.words.remove(word).is_some();
-    user.next.remove(&fold(word));
-    for next in user.next.values_mut() {
-        next.remove(word);
-    }
-    user.next.retain(|_, n| !n.is_empty());
-    had
+    forget_matching(user, word, |w| w == word)
 }
 
-/// Takes `word` out of the suggestions (a word saved by mistake,
-/// "ccezkeys" for "ccez-keys"): forgotten if typing taught it, and never
-/// offered again until explicitly saved.
-pub fn remove(lang: &mut Lang, word: &str) {
-    forget(&mut lang.user, word);
+fn forget_matching(user: &mut UserWords, word: &str, matches: impl Fn(&str) -> bool) -> bool {
+    let before = user.words.len();
+    user.words.retain(|w, _| !matches(w));
+    user.next.remove(&fold(word));
+    for next in user.next.values_mut() {
+        next.retain(|w, _| !matches(w));
+    }
+    user.next.retain(|_, n| !n.is_empty());
+    user.words.len() != before
+}
+
+/// Forget a personal suggestion, including the lower-case spelling behind
+/// a capitalised prediction at the start of a sentence.
+pub fn remove(lang: &mut Lang, code: &str, word: &str) -> bool {
+    if word.is_empty() || lang.lex.dictionary_word(word) {
+        return false;
+    }
     let lower = word.to_lowercase();
-    lang.user.used.retain(|w, _| w.to_lowercase() != lower);
+    let matches = |w: &str| if w.is_ascii() { w.eq_ignore_ascii_case(&lower) } else { w.to_lowercase() == lower };
+    // Some built-in predictions are absent from the ranked word list.
+    let predictions = lang.fixes.values().chain(lang.next.values().flatten());
+    if starters(code).split_whitespace().chain(predictions.map(String::as_str)).any(matches) {
+        return false;
+    }
+    forget_matching(&mut lang.user, word, matches);
+    lang.user.used.retain(|w, _| !matches(w));
     lang.user.removed.insert(lower);
+    true
 }
 
 /// A word the owner kept. `strong` when they undid a correction to keep

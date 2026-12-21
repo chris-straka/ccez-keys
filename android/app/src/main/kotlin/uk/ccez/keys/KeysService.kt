@@ -30,7 +30,10 @@ class UiState {
     var bar by mutableStateOf<Bar>(Bar.Buttons)
     var popup by mutableStateOf<Popup?>(null)
     var pictureNotice by mutableStateOf<String?>(null)
-    /** The buttons (clipboard, camera, mic, settings) shown over the words until the next key. */
+    /** A new hold restarts the timeout even when the message stays the same. */
+    class SuggestionNotice(val message: String)
+    var suggestionNotice by mutableStateOf<SuggestionNotice?>(null)
+    /** Camera and mic shown over the words until the next key. */
     var tools by mutableStateOf(false)
     var chatApp by mutableStateOf(false)
     /** The strip's translations are polite in this app. */

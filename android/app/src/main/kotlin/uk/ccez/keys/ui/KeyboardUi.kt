@@ -85,6 +85,8 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
@@ -159,6 +161,23 @@ fun KeyboardUi(ui: UiState, typist: Typist) {
                 }
             }
         }
+        // Android can suppress system toasts from an IME. Keep this one in
+        // our own window, clear of the suggestions, with taps passing through.
+        ui.suggestionNotice?.let { notice ->
+            LaunchedEffect(notice) {
+                kotlinx.coroutines.delay(1600)
+                ui.suggestionNotice = null
+            }
+            if (ui.panel == Panel.KEYS && ui.ask == null) {
+                Text(
+                    notice.message, color = Colors.fg, fontSize = 14.sp,
+                    modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 12.dp)
+                        .background(Color(0xFF444448), RoundedCornerShape(20.dp))
+                        .padding(horizontal = 16.dp, vertical = 6.dp)
+                        .semantics { liveRegion = LiveRegionMode.Polite },
+                )
+            }
+        }
         PopupLayer(ui)
         ui.card?.let { c ->
             // The word it's about moved on: the card goes with it, never showing a word gone.
@@ -212,7 +231,7 @@ private fun BarRow(ui: UiState, typist: Typist, version: Int) {
     val camOn = remember(version) { App.instance.flag("buttons.camera") }
     val micOn = remember(version) { App.instance.flag("buttons.mic") }
     val clipboard = clipOn && !ui.password
-    val hasTools = !clipboard || camOn || micOn
+    val hasTools = !ui.password && (camOn || micOn)
     val notice = ui.pictureNotice
     LaunchedEffect(notice) {
         if (notice != null) {
@@ -251,7 +270,17 @@ private fun BarRow(ui: UiState, typist: Typist, version: Int) {
             return@Row
         }
         // Same targets with a word in progress, between words and on a blank line.
-        if (clipboard) BarButton(Icons.paste, "Paste", tint = Colors.accent) { typist.pasteCurrent() }
+        if (clipboard) {
+            val open = ui.panel == Panel.CLIPS
+            BarButton(
+                Icons.paste, "Paste", active = open, tint = Colors.accent,
+                holdLabel = if (open) "Close clipboard" else "Clipboard history",
+                onHold = {
+                    typist.holdBuzz()
+                    if (open) typist.showKeys() else ui.panel = Panel.CLIPS
+                },
+            ) { typist.pasteCurrent() }
+        }
         val tools = ui.panel != Panel.KEYS || bar !is Bar.Words || (hasTools && ui.tools)
         if (notice != null && clipboard) {
             Text(notice, color = Colors.fg, fontSize = 13.sp, textAlign = TextAlign.Center, modifier = Modifier.weight(1f))
@@ -269,30 +298,23 @@ private fun BarRow(ui: UiState, typist: Typist, version: Int) {
             if (!ui.password && camOn) BarButton(Icons.cam, "Camera text") { typist.openCamera() }
             if (!ui.password && micOn) MicButton(typist)
         }
-        if (clipboard) {
-            val open = ui.panel == Panel.CLIPS
-            BarButton(Icons.clip, "Clipboard", open) {
-                typist.tick()
-                if (open) typist.showKeys() else ui.panel = Panel.CLIPS
-            }
-        }
-        // With clipboard disabled the gear is still available on the tools row.
-        if (ui.panel == Panel.CLIPS || ui.panel == Panel.SETTINGS || (!clipboard && tools)) {
-            val open = ui.panel == Panel.SETTINGS
-            BarButton(Icons.gear, "Settings", open) {
-                typist.tick()
-                if (open) typist.showKeys() else ui.panel = Panel.SETTINGS
-            }
+        val settingsOpen = ui.panel == Panel.SETTINGS
+        BarButton(Icons.gear, "Settings", settingsOpen) {
+            typist.tick()
+            if (settingsOpen) typist.showKeys() else ui.panel = Panel.SETTINGS
         }
     }
 }
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun BarButton(icon: ImageVector, label: String, active: Boolean = false, tint: Color = Colors.muted, action: () -> Unit) {
+private fun BarButton(
+    icon: ImageVector, label: String, active: Boolean = false, tint: Color = Colors.muted,
+    holdLabel: String? = null, onHold: (() -> Unit)? = null, action: () -> Unit,
+) {
     Box(
         Modifier.size(44.dp).clip(RoundedCornerShape(8.dp)).background(if (active) Colors.line else Color.Transparent)
-            .combinedClickable(onClick = action),
+            .combinedClickable(onClick = action, onLongClick = onHold, onLongClickLabel = holdLabel),
         contentAlignment = Alignment.Center,
     ) { Icon(icon, label, tint = if (active) Colors.fg else tint, modifier = Modifier.size(20.dp)) }
 }
