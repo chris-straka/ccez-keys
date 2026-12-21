@@ -13,8 +13,13 @@ ccez-lang and ccez-llm use (ccez-words).
 The [review line](docs/layout.html#review-typing) shows due words first.
 When you're caught up, it cycles through your other Learning words.
 Swipe for another word without changing its schedule, or tap a grade
-to update it. The same word stays as you start typing. A translation
+to update it. Swiping the only due word brings up a different Learning
+word if you have one. The same word stays as you start typing. A translation
 or correction takes over when ready. Clear the field to see the word again.
+
+When the dictionary has no definition, the on-device translator fills it
+in and saves it locally for next time. The first lookup may need Wi-Fi
+to download a language model.
 
 Tap the left end of the suggestion row to paste the current Android
 clipboard. Hold Paste to open [clipboard history](docs/layout.html#history).

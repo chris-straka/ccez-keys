@@ -15,7 +15,9 @@ import android.view.HapticFeedbackConstants
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
 import java.text.BreakIterator
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import uk.ccez.keys.core.Key
 import uk.ccez.keys.core.KeyKind
 import uk.ccez.keys.core.Layout
@@ -258,45 +260,52 @@ class Typist(private val service: KeysService, private val ui: UiState) : Keyboa
 
     /** Load once per field or explicit advance. Typing doesn't skip the word. */
     suspend fun loadReview(slot: UiState.ReviewSlot) {
-        if (slot.face != null) return
-        val face = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-            runCatching {
-                Review.next(service, slot.previous)?.let { (lang, word) -> Review.face(service, lang, word) }
-            }.getOrNull()
-        } ?: return
-        if (ui.activeReview !== slot) return
-        slot.face = face
-        Review.seen(service, face.lang, face.word)
+        if (slot.face == null) {
+            val pick = withContext(Dispatchers.IO) {
+                runCatching {
+                    Review.next(service, slot.previous, slot.swiped)?.let { (lang, word) -> Review.face(service, lang, word) }
+                }.getOrNull()
+            } ?: return
+            if (ui.activeReview !== slot) return
+            slot.face = pick
+            Review.seen(service, pick.lang, pick.word)
+        }
+        val face = slot.face?.takeIf { it.meaning.isBlank() } ?: return
+        val target = app.text("languages.default")
+        val meaning = withContext(Dispatchers.IO) { Review.translate(face, target) } ?: return
+        if (ui.activeReview === slot && target == app.text("languages.default")) slot.fillMeaning(face, meaning)
     }
 
     fun reviewOpen() = ui.review?.let { strip.openWord(it.lang, it.word) }
 
     fun reviewKnown() {
-        val face = ui.review ?: return
+        val slot = ui.activeReview ?: return
+        val face = slot.face ?: return
         if (grading?.isActive == true) return
         Review.known(service, face.lang, face.word)
         buzz(HapticFeedbackConstants.CONFIRM)
-        ui.advanceReview(face)
+        ui.advanceReview(slot)
     }
 
     /** Keep the card until its grade is on disk. Ignore repeat taps while saving. */
     private var grading: kotlinx.coroutines.Job? = null
     fun reviewGrade(g: uk.ccez.keys.core.Grade) {
-        val face = ui.review ?: return
+        val slot = ui.activeReview ?: return
+        val face = slot.face ?: return
         if (grading?.isActive == true) return
         grading = app.scope.launch(kotlinx.coroutines.Dispatchers.IO) {
             val saved = Review.grade(service, face.lang, face.word, g)
             kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
                 if (!saved) {
                     toast("Review not saved. Check storage")
-                } else if (ui.advanceReview(face)) {
+                } else if (ui.advanceReview(slot)) {
                     buzz(HapticFeedbackConstants.CONFIRM)
                 }
             }
         }
     }
 
-    fun reviewNext() { ui.review?.let(ui::advanceReview) }
+    fun reviewNext() { ui.activeReview?.let { ui.advanceReview(it, swiped = true) } }
 
     /** After a recovered error: the word as typed so far, and a clean slate. */
     fun recover() {

@@ -1,7 +1,7 @@
 package uk.ccez.keys.learn
 
 import android.content.Context
-import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.delay
 import uk.ccez.keys.App
 import uk.ccez.keys.core.LearningWord
 import uk.ccez.keys.core.Ruby
@@ -41,11 +41,13 @@ object Review {
         learning: List<LearningWord>,
         remaining: List<String>,
         previous: String?,
+        swiped: Boolean = false,
         isDue: (String, String) -> Boolean,
     ): List<String> {
         val words = learning.associateBy { "${it.lang}|${it.word}" }
         val due = words.filterValues { isDue(it.lang, it.word) }.keys
-        val pool = due.ifEmpty { words.keys }
+        // Swipe past a lone due word for one pick. A new field still starts with it.
+        val pool = if (swiped && due.size == 1 && previous in due) words.keys else due.ifEmpty { words.keys }
         val (pending, practice) = remaining.filter { it in words && it != previous }.partition { it in pool }
         if (pending.isNotEmpty()) return pending + practice
         // At the end of a round, let the other words come up before the one just shown.
@@ -54,7 +56,7 @@ object Review {
     }
 
     /** Leave a pick in the round until [seen]. Words explicitly postponed with Later stay out. */
-    fun next(ctx: Context, shown: Pair<String, String>?): Pair<String, String>? = synchronized(this) {
+    fun next(ctx: Context, shown: Pair<String, String>?, swiped: Boolean): Pair<String, String>? = synchronized(this) {
         val now = System.currentTimeMillis()
         val off = later(ctx)
         val e = App.instance.engine
@@ -64,7 +66,7 @@ object Review {
         val p = prefs(ctx)
         val previous = shown?.let { "${it.first}|${it.second}" } ?: p.getString("last", null)
         val saved = p.getString("order", "").orEmpty().split('\n')
-        val order = round(words, saved, previous, e::reviewDue)
+        val order = round(words, saved, previous, swiped, e::reviewDue)
         val k = order.firstOrNull() ?: return null
         if (order != saved) p.edit().putString("order", order.joinToString("\n")).apply()
         return k.split('|', limit = 2).let { it[0] to it[1] }
@@ -102,8 +104,10 @@ object Review {
     /** A meaning that only names its word's form ("past participle of unterhalten"). */
     private fun isForm(meaning: String) = uk.ccez.keys.core.formTag(meaning).isNotEmpty()
 
-    /** How a word shows: from the dictionary, the phone's translator when it has nothing. Off the main thread. */
-    suspend fun face(ctx: Context, lang: String, word: String): Face {
+    private val translations by lazy { ReviewMeanings(App.instance.cacheDir.resolve("review-meanings")) }
+
+    /** Local entries always win, including a dictionary installed since the last review. */
+    fun face(ctx: Context, lang: String, word: String): Face {
         val app = App.instance
         val card = runCatching { app.engine.wordCard(lang, word, "") }.getOrNull()
         val meanings = card?.meanings.orEmpty()
@@ -115,9 +119,9 @@ object Review {
         // The card's meaning, as the Mac shows it ("to reach", not "to reach
         // [with à]"; the owner's own wording first), else the dictionary's.
         val meaning = runCatching { app.engine.cardMeaning(lang, word) }.getOrNull()?.takeIf { it.isNotBlank() }
-            ?: meanings.firstOrNull { !isForm(it) }
-            ?: lemma?.let { l -> runCatching { app.engine.wordCard(lang, l, "") }.getOrNull()?.meanings?.firstOrNull { !isForm(it) } }
-            ?: withTimeoutOrNull(4000) { Translator.translate(word, lang, app.text("languages.default"), download = false) }
+            ?: meanings.firstOrNull { it.isNotBlank() && !isForm(it) }
+            ?: lemma?.let { l -> runCatching { app.engine.wordCard(lang, l, "") }.getOrNull()?.meanings?.firstOrNull { it.isNotBlank() && !isForm(it) } }
+            ?: translations.read(lang, app.text("languages.default"), word)
             ?: ""
         val article = article(word, card?.article.orEmpty())
         val reading = card?.reading?.takeIf { it.isNotEmpty() && it != word }.orEmpty()
@@ -132,5 +136,18 @@ object Review {
             form = pointer?.let { uk.ccez.keys.core.formTag(it) }.orEmpty(),
             meaning = meaning,
         )
+    }
+
+    /** Fill a missing meaning after the word is visible. Only fetch a model over Wi-Fi
+     * if the word stays up long enough, never for words being swiped past. */
+    suspend fun translate(face: Face, target: String): String? {
+        if (face.lang == target) return null
+        val text = Translator.translate(face.word, face.lang, target, download = false) ?: run {
+            delay(750)
+            Translator.translate(face.word, face.lang, target, download = true)
+        }
+        val meaning = text?.trim()?.takeIf { it.isNotEmpty() && !it.equals(face.word, ignoreCase = true) } ?: return null
+        translations.save(face.lang, target, face.word, meaning)
+        return meaning
     }
 }

@@ -3,6 +3,11 @@
 - Show due words first. When none are due, cycle through the other
   Learning words in shuffled rounds. A new review takes priority on the
   next pick. Showing or swiping a word leaves its schedule alone.
+- Swiping the only due word gives another Learning word one turn.
+  Opening a new field still gives due words priority.
+- Show the review immediately. Prefer dictionary meanings, then saved
+  translations. Fill missing meanings in place and keep up to 512
+  translated definitions in the app cache, separate from typed text.
 - Keep the review word in the preview line until a translation or correction
   is ready. Partial input and backspacing keep the same word. Clearing
   the field reveals it again. A swipe or grade advances the review.

@@ -46,8 +46,12 @@ class UiState {
     var card by mutableStateOf<uk.ccez.keys.learn.CardView?>(null)
     var tip by mutableStateOf<uk.ccez.keys.learn.Tip?>(null)
     /** A field keeps its word while a translation or correction covers it. */
-    class ReviewSlot(val previous: Pair<String, String>? = null) {
+    class ReviewSlot(val previous: Pair<String, String>? = null, val swiped: Boolean = false) {
         var face by mutableStateOf<Review.Face?>(null)
+
+        fun fillMeaning(word: Review.Face, meaning: String) {
+            if (face === word && word.meaning.isBlank() && meaning.isNotBlank()) face = word.copy(meaning = meaning)
+        }
     }
     private var reviewSlot by mutableStateOf<ReviewSlot?>(null)
     val activeReview: ReviewSlot? get() =
@@ -61,15 +65,18 @@ class UiState {
     }
 
     /** A late grade may advance its own word under a translation, never another field's. */
-    fun advanceReview(face: Review.Face): Boolean {
-        if (reviewSlot?.face !== face) return false
+    fun advanceReview(slot: ReviewSlot, swiped: Boolean = false): Boolean {
+        if (reviewSlot !== slot) return false
+        val face = slot.face ?: return false
         if (card?.review == true) card = null
-        reviewSlot = ReviewSlot(face.lang to face.word)
+        reviewSlot = ReviewSlot(face.lang to face.word, swiped)
         return true
     }
 
     fun removeFromReview(lang: String, word: String) {
-        reviewSlot?.face?.takeIf { it.lang == lang && it.word == word }?.let(::advanceReview)
+        val slot = reviewSlot ?: return
+        val face = slot.face ?: return
+        if (face.lang == lang && face.word == word) advanceReview(slot)
     }
 
     /** A kaomoji worth offering (chat apps). */

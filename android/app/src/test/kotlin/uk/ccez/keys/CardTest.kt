@@ -46,15 +46,35 @@ class CardTest {
         assertNull(ui.review)
     }
 
+    @Test fun aLateMeaningDoesNotReplaceAnotherWordOrInvalidateAGrade() {
+        val ui = UiState()
+        ui.allowReview(true)
+        val first = requireNotNull(ui.activeReview)
+        val hibou = face("fr", "hibou")
+        first.face = hibou
+        first.fillMeaning(hibou, "búho")
+        assertEquals("búho", ui.review?.meaning)
+        assertTrue(ui.advanceReview(first))
+        val next = requireNotNull(ui.activeReview)
+        val marteau = face("fr", "marteau")
+        next.face = marteau
+        next.fillMeaning(hibou, "búho")
+        assertSame(marteau, ui.review)
+        assertTrue(ui.advanceReview(next, swiped = true))
+        assertTrue(ui.activeReview!!.swiped)
+        assertFalse(ui.advanceReview(first))
+    }
+
     @Test fun aGradeAdvancesOnlyItsOwnReviewEvenWhenATranslationArrived() {
         val ui = UiState()
         ui.allowReview(true)
         val old = face("fr", "marteau")
-        ui.activeReview!!.face = old
+        val slot = requireNotNull(ui.activeReview)
+        slot.face = old
         ui.strip = StripView("es", "", emptyList(), listOf(w("fresco")), "fresco")
         val translationCard = card("es", "fresco")
         ui.card = translationCard
-        assertTrue(ui.advanceReview(old))
+        assertTrue(ui.advanceReview(slot))
         assertSame(translationCard, ui.card)
         ui.strip = null
         assertNull(ui.review)
@@ -63,7 +83,7 @@ class CardTest {
         ui.allowReview(true)
         val next = old.copy()
         ui.activeReview!!.face = next
-        assertFalse(ui.advanceReview(old))
+        assertFalse(ui.advanceReview(slot))
         assertSame(next, ui.review)
     }
 

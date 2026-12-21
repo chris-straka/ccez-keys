@@ -599,8 +599,9 @@ class Strip(private val ui: UiState) {
             // Only if that word is still the one to review.
             withContext(Dispatchers.Main) {
                 if (cardCurrent(view, null, ui.review)) {
-                    ui.card = view
-                    fillMissingMeaning(view)
+                    val ready = ui.review?.meaning?.takeIf { it.isNotBlank() }
+                    ui.card = view.copy(meaning = ready)
+                    if (ready == null) fillMissingMeaning(view)
                 }
             }
         }
