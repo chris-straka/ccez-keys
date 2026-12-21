@@ -26,9 +26,12 @@
 # Android suggestion row, 2026-12-20
 
 - Tap Paste on the left for the current copy. Hold it to open or close
-  clipboard history. The gear on the right toggles settings.
+  clipboard history. On the right, tap the mic with a small gear for
+  dictation or hold it for Settings. Keep the same 44 dp target in the
+  emoji picker. A plain gear closes Settings or opens them when the mic
+  is off or the field is a password.
 - While the emoji picker is open, space the three equal-width tabs evenly
-  between Paste and Settings, with Hands centered on the keyboard.
+  between the two buttons, with Hands centered on the keyboard.
   A held face and Remove use the same space. The grid fits
   four full rows at the default keyboard height. Keep the tabs inside
   the panel when Ask takes the suggestion row.
@@ -460,8 +463,8 @@ videos) stays in ccez-tube, so few words are grey yet.
   `keys key add deepseek`.
 - Noticing the language typed (two words), language per app.
 - Kaomoji offered in chat apps by the message's mood; clipboard history.
-- Dictation: tap (Android's recogniser; asks for a missing language pack),
-  hold (ccez-whisper; silence never sent).
+- Tap the mic for Android's recogniser. Swipe the suggestions and hold
+  the plain mic for ccez-whisper. Silence is never sent.
 - Camera text (OCR, latest screenshot), Into message.
 - Layouts: 16 Latin languages, Cyrillic (ru uk bg), Greek, Arabic,
   Persian, Hebrew, Armenian, Hindi, Thai, Korean (syllables), Japanese

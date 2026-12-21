@@ -95,6 +95,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.Constraints
@@ -236,6 +237,16 @@ private fun PopupLayer(ui: UiState) {
 
 // --- the bar ---
 
+internal enum class BarMic { SHARED, TOOLS, HIDDEN }
+
+internal fun barMic(enabled: Boolean, password: Boolean, panel: Panel, tools: Boolean): BarMic = when {
+    !enabled || password || panel == Panel.SETTINGS -> BarMic.HIDDEN
+    // Keep the held Whisper button mounted until the user lifts their finger.
+    tools && (panel == Panel.KEYS || panel == Panel.VOICE) -> BarMic.TOOLS
+    panel == Panel.VOICE -> BarMic.HIDDEN
+    else -> BarMic.SHARED
+}
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun BarRow(ui: UiState, typist: Typist, version: Int, picker: FacePickerState) {
@@ -246,6 +257,7 @@ private fun BarRow(ui: UiState, typist: Typist, version: Int, picker: FacePicker
     val camOn = remember(version) { App.instance.flag("buttons.camera") }
     val micOn = remember(version) { App.instance.flag("buttons.mic") }
     val clipboard = clipOn && !ui.password
+    val mic = barMic(micOn, ui.password, ui.panel, ui.tools)
     val hasTools = !ui.password && (camOn || micOn)
     val notice = ui.pictureNotice
     LaunchedEffect(notice) {
@@ -261,7 +273,7 @@ private fun BarRow(ui: UiState, typist: Typist, version: Int, picker: FacePicker
             // A swipe either way: the buttons in place of the words, or back.
             detectHorizontalDragGestures(
                 onDragEnd = {
-                    if (kotlin.math.abs(drag) > 60f && (ui.bar is Bar.Words || ui.tools)) ui.tools = !ui.tools
+                    if (kotlin.math.abs(drag) > 60f && ui.bar !is Bar.Convert) ui.tools = !ui.tools
                     drag = 0f
                 },
                 onDragCancel = { drag = 0f },
@@ -314,12 +326,23 @@ private fun BarRow(ui: UiState, typist: Typist, version: Int, picker: FacePicker
             Spacer(Modifier.weight(1f))
             if (ui.panel == Panel.KEYS) ui.face?.let { FaceCell(it, typist) }
             if (!ui.password && camOn) BarButton(Icons.cam, "Camera text") { typist.openCamera() }
-            if (!ui.password && micOn) MicButton(typist)
+            if (mic == BarMic.TOOLS) MicButton(typist)
         }
-        val settingsOpen = ui.panel == Panel.SETTINGS
-        BarButton(Icons.gear, "Settings", settingsOpen) {
-            typist.tick()
-            if (settingsOpen) typist.showKeys() else ui.panel = Panel.SETTINGS
+        if (mic == BarMic.SHARED) {
+            BarButton(
+                Icons.micSettings, "Dictation", iconSize = 24.dp, holdLabel = "Settings",
+                onHold = {
+                    typist.holdBuzz()
+                    ui.panel = Panel.SETTINGS
+                },
+            ) { typist.voice.start(typist.currentLanguage()) }
+        } else {
+            val settingsOpen = ui.panel == Panel.SETTINGS
+            BarButton(Icons.gear, "Settings", settingsOpen) {
+                typist.tick()
+                if (ui.panel == Panel.VOICE) typist.voice.close()
+                if (settingsOpen) typist.showKeys() else ui.panel = Panel.SETTINGS
+            }
         }
     }
 }
@@ -328,13 +351,13 @@ private fun BarRow(ui: UiState, typist: Typist, version: Int, picker: FacePicker
 @Composable
 private fun BarButton(
     icon: ImageVector, label: String, active: Boolean = false, tint: Color = Colors.muted,
-    holdLabel: String? = null, onHold: (() -> Unit)? = null, action: () -> Unit,
+    iconSize: Dp = 20.dp, holdLabel: String? = null, onHold: (() -> Unit)? = null, action: () -> Unit,
 ) {
     Box(
         Modifier.size(BAR_BUTTON_SIZE).clip(RoundedCornerShape(8.dp)).background(if (active) Colors.line else Color.Transparent)
             .combinedClickable(onClick = action, onLongClick = onHold, onLongClickLabel = holdLabel),
         contentAlignment = Alignment.Center,
-    ) { Icon(icon, label, tint = if (active) Colors.fg else tint, modifier = Modifier.size(20.dp)) }
+    ) { Icon(icon, label, tint = if (active) Colors.fg else tint, modifier = Modifier.size(iconSize)) }
 }
 
 /** A picture held: large over the keyboard; a tap closes it. */
@@ -1478,6 +1501,12 @@ internal object Icons {
     val sound = stroke("M4 9h4l5-4v14l-5-4H4z", "M16.5 8.5a5 5 0 0 1 0 7")
     val cam = stroke("M4 8h3l1.5-2h7L17 8h3v11H4z", "M15.5 13a3.5 3.5 0 1 1 -7 0a3.5 3.5 0 1 1 7 0z")
     val mic = stroke("M9 6a3 3 0 0 1 6 0v5a3 3 0 0 1 -6 0z", "M5 11a7 7 0 0 0 14 0M12 18v3")
+    val micSettings = stroke(
+        "M5 5.7a3 3 0 0 1 6 0v5.5a3 3 0 0 1-6 0z",
+        "M1.5 11.3a6.5 6.5 0 0 0 13 0M8 17.8v3.5M5.5 21.3h5",
+        "M21.15 5.8a2.95 2.95 0 1 1-5.9 0 2.95 2.95 0 1 1 5.9 0z",
+        "M18.2 1.45v1.4m0 5.9v1.4M13.85 5.8h1.4m5.9 0h1.4M15.12 2.72l1 1m4.16 4.16 1 1M15.12 8.88l1-1m4.16-4.16 1-1",
+    )
     val tr = stroke("M3 5h9M7.5 3v2M5 5c.5 3 2.5 5.5 5.5 7M10 5c-.7 3.5-3 6-6 7.5", "M13 20l4-10 4 10M14.5 16.5h5")
     val spark = stroke("M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z", "M19 16l.7 1.8 1.8.7-1.8.7L19 21l-.7-1.8-1.8-.7 1.8-.7z")
     val book = stroke("M4 5.5A2.5 2.5 0 0 1 6.5 3H20v15H6.5A2.5 2.5 0 0 0 4 20.5z", "M4 20.5A2.5 2.5 0 0 0 6.5 23H20v-5")

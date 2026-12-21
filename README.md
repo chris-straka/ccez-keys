@@ -23,12 +23,15 @@ to download a language model.
 
 Tap the left end of the suggestion row to paste the current Android
 clipboard. Hold Paste to open [clipboard history](docs/layout.html#history).
-Hold it again to close history. Tap the gear on the right for settings.
-Swipe the suggestions for camera and dictation. The middle suggests
+Hold it again to close history. Tap the [mic on the right](docs/layout.html#clipboard)
+to dictate or hold it for Settings. Tap the gear to close Settings.
+When dictation is off or you're entering a password, the gear opens Settings.
+Swipe the suggestions for the camera and a plain mic. Hold that mic
+for Whisper. The middle suggests
 sentence starters on a new line and after a sentence. Over time, words
 you often start with move up the list.
 
-One or two suggestions use the whole space between Paste and Settings.
+One or two suggestions use the whole space between the two buttons.
 Hold a typo to remove it from suggestions. A [Deleted toast](docs/layout.html#deleted)
 confirms the change. Built-in words stay. Tap your spelling to keep it. Type `pizza`
 and tap 🍕 to replace the word. After a space, tapping 🍕 keeps the word
