@@ -813,7 +813,10 @@ svg.i.dictation { width: 24px; height: 24px; }
       <form class="list" action="#mac-menu">
         <label for="new-word">Add to Learning</label>
         <input id="new-word" value="étouffé" placeholder="Word" required autocomplete="off">
-        <select aria-label="Language"><option>🇫🇷 French</option><option>🇩🇪 German</option><option>🇪🇸 Spanish</option><option>🇯🇵 Japanese</option></select>
+        <select aria-label="Language">
+          <option>🇫🇷 French · Auto</option>
+          <option>🇫🇷 French</option><option>🇩🇪 German</option><option>🇪🇸 Spanish</option><option>🇯🇵 Japanese</option>
+        </select>
         <button>Save</button>
       </form>
     </div>
@@ -1036,6 +1039,16 @@ function showPreview() {
 picker.onchange = () => { location.hash = picker.value; };
 window.addEventListener('hashchange', showPreview);
 showPreview();
+
+const newWord = document.querySelector('#new-word');
+const wordLanguage = document.querySelector('#mac-add-word select');
+newWord.oninput = () => {
+  const word = newWord.value.trim().toLowerCase().normalize();
+  const examples = [['étouffé', 'bonjour'], ['häuser', 'danke'], ['gracias', 'hola'], ['ありがとう']];
+  const match = examples.findIndex(words => words.includes(word));
+  wordLanguage.options[0].text = match < 0 ? 'Automatic' : wordLanguage.options[match + 1].text + ' · Auto';
+  if (!word) wordLanguage.selectedIndex = 0;
+};
 
 for (const panel of document.querySelectorAll('.touch-word')) {
   const hindi = panel.id === 'inspect-hindi';

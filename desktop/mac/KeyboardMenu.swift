@@ -1,9 +1,11 @@
 import AppKit
 import Carbon
+import NaturalLanguage
 
-// These callbacks are synchronous. Only submitted words cross the bridge.
+// Drafts are checked locally. Only SaveWord adds a word to sync.
 typealias Populate = @convention(c) (UnsafeMutableRawPointer) -> Void
 typealias Action = @convention(c) (UnsafePointer<CChar>, UnsafePointer<CChar>?) -> Void
+typealias DetectWord = @convention(c) (UInt64, UnsafePointer<CChar>) -> Void
 typealias SaveWord = @convention(c) (UnsafePointer<CChar>, UnsafePointer<CChar>) -> Bool
 
 private struct Node: Decodable {
@@ -109,6 +111,33 @@ struct LearningLanguage: Decodable {
     let title: String
 }
 
+struct WordMatches: Decodable {
+    let word: String
+    let matches: [String]
+    let unchecked: [String]
+
+    // A dictionary match includes inflections. Use macOS to break ties between
+    // matches, keeping learning order when a short word is inconclusive.
+    func suggestion() -> String? {
+        if matches.count == 1 { return matches.first }
+        guard !matches.isEmpty || !unchecked.isEmpty else { return nil }
+        let recognizer = NLLanguageRecognizer()
+        if !matches.isEmpty {
+            recognizer.languageConstraints = matches.map {
+                $0 == "zh" ? .simplifiedChinese : NLLanguage(rawValue: $0 == "no" ? "nb" : $0)
+            }
+        }
+        recognizer.processString(word)
+        let scores = recognizer.languageHypotheses(withMaximum: 2)
+        if let best = scores.max(by: { $0.value < $1.value }), best.value >= 0.65 {
+            let code = best.key.rawValue
+            let id = code.hasPrefix("zh-") ? "zh" : (code == "nb" ? "no" : code)
+            if (matches.isEmpty ? unchecked : matches).contains(id) { return id }
+        }
+        return matches.first
+    }
+}
+
 // Match the core's selection limit and never truncate at a C string terminator.
 private func canPassWord(_ text: String) -> Bool {
     !text.isEmpty && text.utf8.count <= 512 && !text.utf8.contains(0)
@@ -137,18 +166,28 @@ final class WordEntry: NSViewController, NSTextFieldDelegate {
     let language = NSPopUpButton()
     let save = NSButton(title: "Save", target: nil, action: nil)
     private let heading = NSTextField(labelWithString: "Add to Learning")
+    private let automatic = NSMenuItem(title: "Automatic", action: nil, keyEquivalent: "")
+    private let detect: (UInt64, String) -> Void
+    private static var nextRequest: UInt64 = 0
+    private var pending: UInt64?
+    private var saveWhenReady = false
     private let submit: (String, String) -> Bool
     private let close: () -> Void
 
-    init(languages: [LearningLanguage], submit: @escaping (String, String) -> Bool,
+    init(languages: [LearningLanguage], detect: @escaping (UInt64, String) -> Void,
+         submit: @escaping (String, String) -> Bool,
          close: @escaping () -> Void) {
+        self.detect = detect
         self.submit = submit
         self.close = close
         super.init(nibName: nil, bundle: nil)
+        language.menu?.addItem(automatic)
+        language.menu?.addItem(.separator())
         for item in languages {
             language.addItem(withTitle: item.title)
             language.lastItem?.representedObject = item.id
         }
+        language.select(automatic)
     }
 
     required init?(coder: NSCoder) { fatalError() }
@@ -182,15 +221,54 @@ final class WordEntry: NSViewController, NSTextFieldDelegate {
         view.window?.makeFirstResponder(field)
     }
 
-    func controlTextDidChange(_ obj: Notification) { refresh() }
+    func controlTextDidChange(_ obj: Notification) {
+        if field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            language.select(automatic)
+        }
+        refresh()
+    }
 
     @objc private func refresh() {
+        pending = nil
+        saveWhenReady = false
         heading.stringValue = "Add to Learning"
-        save.isEnabled = !field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        automatic.title = "Automatic"
+        automatic.representedObject = nil
+        let text = field.stringValue
+        save.isEnabled = canPassWord(text) && !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        guard save.isEnabled, language.selectedItem === automatic else { return }
+
+        // Request IDs span popovers, so a late result can't replace an override
+        // or finish a save in a different field.
+        Self.nextRequest &+= 1
+        let request = Self.nextRequest
+        pending = request
+        DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(110)) { [weak self] in
+            guard let self, pending == request else { return }
+            detect(request, text)
+        }
+    }
+
+    func detected(_ request: UInt64, _ id: String?) {
+        guard pending == request, language.selectedItem === automatic else { return }
+        pending = nil
+        guard let id, let item = language.itemArray.first(where: { $0.representedObject as? String == id }) else {
+            automatic.title = "Choose language"
+            save.isEnabled = false
+            return
+        }
+        automatic.title = item.title + " · Auto"
+        automatic.representedObject = id
+        if saveWhenReady { saveWord() }
     }
 
     @objc private func saveWord() {
-        guard save.isEnabled, let lang = language.selectedItem?.representedObject as? String else { return }
+        guard save.isEnabled else { return }
+        if pending != nil {
+            saveWhenReady = true
+            return
+        }
+        guard let lang = language.selectedItem?.representedObject as? String else { return }
         let word = field.stringValue
         guard canPassWord(word), submit(lang, word) else {
             heading.stringValue = "Check the word and language"
@@ -200,7 +278,10 @@ final class WordEntry: NSViewController, NSTextFieldDelegate {
         close()
     }
 
-    override func cancelOperation(_ sender: Any?) { close() }
+    override func cancelOperation(_ sender: Any?) {
+        pending = nil
+        close()
+    }
 }
 
 @MainActor
@@ -260,7 +341,7 @@ final class KeyboardMenu: NSObject, NSMenuDelegate, NSPopoverDelegate {
 
     @objc private func addWord() { action("add_word", nil) }
 
-    func showWordEntry(_ languages: [LearningLanguage], save: @escaping SaveWord) {
+    func showWordEntry(_ languages: [LearningLanguage], detect: @escaping DetectWord, save: @escaping SaveWord) {
         guard let button = status?.button else { return }
         guard !languages.isEmpty else {
             showWords(nil, "No learning languages")
@@ -270,10 +351,14 @@ final class KeyboardMenu: NSObject, NSMenuDelegate, NSPopoverDelegate {
         wordPopover.behavior = .transient
         wordPopover.animates = false
         wordPopover.contentViewController = WordEntry(
-            languages: languages, submit: { save($0, $1) },
+            languages: languages, detect: { detect($0, $1) }, submit: { save($0, $1) },
             close: { [weak self] in self?.wordPopover.close() })
         NSApp.activate()
         wordPopover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
+    }
+
+    func detected(_ request: UInt64, _ id: String?) {
+        (wordPopover.contentViewController as? WordEntry)?.detected(request, id)
     }
 
     func popoverDidClose(_ notification: Notification) {
@@ -451,10 +536,20 @@ func appendMenu(_ menu: UnsafeMutableRawPointer, _ bytes: UnsafePointer<UInt8>, 
 }
 
 @MainActor @_cdecl("keys_show_word_entry")
-func showWordEntry(_ bytes: UnsafePointer<UInt8>, _ length: Int, _ save: @escaping SaveWord) {
+func showWordEntry(_ bytes: UnsafePointer<UInt8>, _ length: Int, _ detect: @escaping DetectWord, _ save: @escaping SaveWord) {
     let data = Data(bytes: bytes, count: length)
     guard let languages = try? JSONDecoder().decode([LearningLanguage].self, from: data) else { return }
-    owner?.showWordEntry(languages, save: save)
+    owner?.showWordEntry(languages, detect: detect, save: save)
+}
+
+// This runs on the dictionary worker. Update AppKit only on the main queue.
+@_cdecl("keys_word_matches")
+func wordMatches(_ request: UInt64, _ bytes: UnsafePointer<UInt8>, _ length: Int) {
+    let result = autoreleasepool {
+        let data = Data(bytes: bytes, count: length)
+        return try? JSONDecoder().decode(WordMatches.self, from: data).suggestion()
+    }
+    DispatchQueue.main.async { owner?.detected(request, result) }
 }
 
 // Dictionary lookups happen on a worker. Copy the bytes before it returns.

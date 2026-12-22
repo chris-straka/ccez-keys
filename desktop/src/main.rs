@@ -912,9 +912,13 @@ mod app {
         pb.setString_forType(&objc2_foundation::NSString::from_str(text), unsafe { objc2_app_kit::NSPasteboardTypeString })
     }
 
+    // AppKit can return the same pasteboard to concurrent callers on first use.
     #[cfg(test)]
+    static PASTEBOARD_TEST: Mutex<()> = Mutex::new(());
+
     #[test]
     fn copies_any_script() {
+        let _guard = PASTEBOARD_TEST.lock().unwrap();
         // A pasteboard of its own: the owner's clipboard is left alone.
         let pb = objc2_app_kit::NSPasteboard::pasteboardWithUniqueName();
         for text in ["Je vais à la gare", "間に合わせられますか？", "我们要去车站"] {
@@ -926,6 +930,7 @@ mod app {
 
     #[test]
     fn copy_uses_the_clicked_form_even_in_dictionary_view() {
+        let _guard = PASTEBOARD_TEST.lock().unwrap();
         let pb = objc2_app_kit::NSPasteboard::pasteboardWithUniqueName();
         assert!(put(&pb, "駅"));
         let mut card = OpenCard {
@@ -1616,7 +1621,8 @@ mod app {
         fn keys_start_menu(populate: extern "C" fn(*mut c_void), action: extern "C" fn(*const c_char, *const c_char), visible: u8);
         fn keys_set_menu_bar_visible(visible: u8);
         fn keys_show_words(bytes: *const u8, len: usize);
-        fn keys_show_word_entry(bytes: *const u8, len: usize, save: extern "C" fn(*const c_char, *const c_char) -> bool);
+        fn keys_show_word_entry(bytes: *const u8, len: usize, detect: extern "C" fn(u64, *const c_char), save: extern "C" fn(*const c_char, *const c_char) -> bool);
+        fn keys_word_matches(request: u64, bytes: *const u8, len: usize);
         fn keys_append_menu(menu: *mut c_void, bytes: *const u8, len: usize);
     }
 
@@ -1716,9 +1722,22 @@ mod app {
         true
     }
 
+    // Resolve the draft locally, off the menu thread. Only save_entry changes status or syncs.
+    extern "C" fn detect_entry(request: u64, word: *const c_char) {
+        let Some(app) = APP_REF.with(|c| c.get()) else { return };
+        let Ok(word) = unsafe { CStr::from_ptr(word) }.to_str() else { return };
+        let text = word.to_owned();
+        let engine = app.engine.clone();
+        std::thread::spawn(move || {
+            let candidates = engine.selected_word(text).map(|s| serde_json::json!({"word": s.word, "matches": s.matches, "unchecked": s.unchecked}));
+            let data = serde_json::to_vec(&candidates).unwrap_or_default();
+            unsafe { keys_word_matches(request, data.as_ptr(), data.len()) };
+        });
+    }
+
     extern "C" fn save_entry(lang: *const c_char, word: *const c_char) -> bool {
         let Some(app) = APP_REF.with(|c| c.get()) else { return false };
-        // The focused word field supplies both strings only on Save.
+        // Only Save supplies a language alongside the word.
         let Ok(lang) = unsafe { CStr::from_ptr(lang) }.to_str() else { return false };
         let Ok(word) = unsafe { CStr::from_ptr(word) }.to_str() else { return false };
         save_word(app, lang, word)
@@ -1734,7 +1753,7 @@ mod app {
         let arg = if arg.is_null() { None } else { unsafe { CStr::from_ptr(arg) }.to_str().ok() };
         if id == "add_word" {
             if let Ok(data) = serde_json::to_vec(&word_languages(&app.engine)) {
-                unsafe { keys_show_word_entry(data.as_ptr(), data.len(), save_entry) };
+                unsafe { keys_show_word_entry(data.as_ptr(), data.len(), detect_entry, save_entry) };
             }
             return;
         }

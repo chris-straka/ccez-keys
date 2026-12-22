@@ -223,15 +223,20 @@ want. Pause is not the right word for it." So:
 ## Add Word to Learning
 
 Choose **Add Word to Learning…** in the [keyboard menu](layout.html#mac-menu).
-Type or paste one word in the [field](layout.html#mac-add-word). The picker
-starts on the first of your learning languages. Press Return or click
-**Save**. Escape or clicking outside discards the draft. If the word
-doesn't match, you can edit it or change languages and try again.
+Type or paste one word in the [field](layout.html#mac-add-word). **Auto**
+shows the suggested language. Choose a language in the picker to override
+it. Your choice holds through edits. Choose **Automatic** or clear the
+field to resume detection.
 
-Only Save sends a word to the same local check used by **Add Copied Word
-to Learning** and the **Add to Learning** Service. A successful save starts
-word sync. Inflected forms share an entry, so French *étouffé* appears under
-*étouffer*. Saving it again keeps its review schedule.
+Keys checks local dictionaries after a short pause. For a word with
+multiple matches, macOS language recognition helps decide between them.
+Close calls follow your learning order. If Keys has no suggestion, choose
+a language yourself.
+
+Press Return or click **Save**. A quick Return waits for detection.
+Escape or clicking outside discards the draft. Only a successful save
+starts word sync. Inflected forms share an entry, so French *étouffé*
+appears under *étouffer*. Saving it again keeps its review schedule.
 
 ## Translate as I type
 

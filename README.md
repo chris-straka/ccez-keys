@@ -128,8 +128,9 @@ Drag sideways along the preview to scroll or swipe up and down to change
 languages. Keys skips missing translations and ones that repeat the original.
 
 On Mac, choose [**Add Word to Learning…**](docs/layout.html#mac-add-word)
-from the Keys Translate menu bar. Type or paste a word, check the language
-and press Return to save. Keys starts with your first learning language.
+from the Keys Translate menu bar. Type or paste a word. Keys detects the
+language on your Mac. Choose another language in the picker to override
+the suggestion, then press Return to save.
 The list uses dictionary forms, so look for *étouffé* under *étouffer*.
 
 You can also select a word in another app and choose **Add to Learning**. On Android

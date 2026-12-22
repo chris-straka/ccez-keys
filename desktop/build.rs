@@ -23,6 +23,7 @@ fn build_menu() {
     println!("cargo:rustc-link-search=native={}", out.display());
     println!("cargo:rustc-link-lib=static=keyboard_menu");
     println!("cargo:rustc-link-lib=framework=Carbon");
+    println!("cargo:rustc-link-lib=framework=NaturalLanguage");
     println!("cargo:rustc-link-search=native=/usr/lib/swift");
 }
 

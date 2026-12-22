@@ -60,10 +60,17 @@ struct MenuChecks {
     }
 
     @MainActor private static func checkWordEntry() {
+        precondition(WordMatches(word: "étouffé", matches: ["fr"], unchecked: []).suggestion() == "fr")
+        precondition(WordMatches(word: "gracias", matches: ["fr", "es"], unchecked: []).suggestion() == "es")
+        precondition(WordMatches(word: "ありがとう", matches: [], unchecked: ["ja", "es"]).suggestion() == "ja")
+        precondition(WordMatches(word: "ありがとう", matches: [], unchecked: ["de", "fr"]).suggestion() == nil)
+        precondition(WordMatches(word: "danke", matches: [], unchecked: []).suggestion() == nil)
+        var lookups = [(UInt64, String)]()
         var attempts = [(String, String)]()
         var closed = 0
         let entry = WordEntry(
-            languages: [.init(id: "fr", title: "🇫🇷 French"), .init(id: "de", title: "🇩🇪 German")],
+            languages: [.init(id: "de", title: "🇩🇪 German"), .init(id: "fr", title: "🇫🇷 French")],
+            detect: { lookups.append(($0, $1)) },
             submit: { lang, word in
                 attempts.append((lang, word))
                 return word == "étouffé"
@@ -74,7 +81,20 @@ struct MenuChecks {
             entry.field.stringValue = text
             entry.controlTextDidChange(Notification(name: NSControl.textDidChangeNotification, object: entry.field))
         }
-        precondition(entry.field.stringValue.isEmpty && !entry.save.isEnabled)
+        func nextLookup() -> UInt64 {
+            let count = lookups.count
+            let deadline = Date().addingTimeInterval(1)
+            while count == lookups.count && Date() < deadline {
+                RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+            }
+            precondition(lookups.count == count + 1)
+            return lookups[count].0
+        }
+        func choose(_ title: String) {
+            entry.language.selectItem(withTitle: title)
+            entry.language.sendAction(entry.language.action, to: entry.language.target)
+        }
+        precondition(entry.field.stringValue.isEmpty && !entry.save.isEnabled && entry.language.title == "Automatic")
         type("  ")
         precondition(!entry.save.isEnabled)
         for invalid in ["mot\0clé", String(repeating: "é", count: 257)] {
@@ -82,17 +102,42 @@ struct MenuChecks {
             entry.save.performClick(nil)
         }
         precondition(attempts.isEmpty && closed == 0)
+        type("Hä")
+        type("Häuser")
+        let first = nextLookup()
+        precondition(lookups.count == 1 && lookups[0].1 == "Häuser")
+        entry.detected(first, "de")
+        precondition(entry.language.title == "🇩🇪 German · Auto")
+        type("bonjour")
+        let late = nextLookup()
+        entry.field.sendAction(entry.field.action, to: entry.field.target)
+        choose("🇩🇪 German")
+        entry.detected(late, "fr")
+        type("zwei Wörter")
+        precondition(entry.language.title == "🇩🇪 German" && attempts.isEmpty)
+        entry.save.performClick(nil)
+        precondition(attempts.count == 1 && attempts[0] == ("de", "zwei Wörter"))
+        precondition(closed == 0 && entry.field.stringValue == "zwei Wörter")
+        choose("Automatic")
+        entry.detected(nextLookup(), nil)
+        precondition(!entry.save.isEnabled && entry.language.title == "Choose language")
+        choose("🇩🇪 German")
+        type("")
+        precondition(entry.language.title == "Automatic" && !entry.save.isEnabled)
+        type("danke")
+        let stale = nextLookup()
         type("étouffé")
         precondition(entry.save.isEnabled && entry.save.keyEquivalent == "\r")
-        precondition(attempts.isEmpty)
         entry.field.sendAction(entry.field.action, to: entry.field.target)
-        precondition(attempts.count == 1 && attempts[0] == ("fr", "étouffé") && closed == 1)
-        entry.language.selectItem(at: 1)
-        type("zwei Wörter")
-        entry.save.performClick(nil)
-        precondition(attempts.count == 2 && attempts[1] == ("de", "zwei Wörter"))
-        precondition(closed == 1 && entry.field.stringValue == "zwei Wörter")
+        entry.detected(stale, "de")
+        precondition(attempts.count == 1)
+        entry.detected(nextLookup(), "fr")
+        precondition(attempts.count == 2 && attempts[1] == ("fr", "étouffé") && closed == 1)
+        type("bonjour")
+        let cancelled = nextLookup()
+        entry.field.sendAction(entry.field.action, to: entry.field.target)
         entry.cancelOperation(nil)
+        entry.detected(cancelled, "fr")
         precondition(closed == 2 && attempts.count == 2)
     }
 }
