@@ -188,6 +188,12 @@ svg.i.dictation { width: 24px; height: 24px; }
 .acts2 .ai { background: var(--k-aibg); color: var(--k-ai); }
 .acts2 .go { margin-left: auto; width: auto; border-radius: 19px; padding: 0 16px; background: #3d4c78; color: #dfe6ff; font-size: 13.5px; }
 /* settings panel */
+.update-line { display:flex; align-items:center; gap:10px; color:var(--k-mut); font-size:14px; min-height:48px }
+.update-line strong { color:var(--k-fg); font-size:22px; font-weight:500 }
+.update-line a, .setup-tools span { display:inline-block; color:var(--k-fg); text-decoration:none; background:var(--k-key); font-weight:500; border-radius:24px; padding:9px 18px }
+.update-line a { margin-left:auto; color:var(--k-acc) }
+.setup-tools { display:flex; gap:10px; margin:14px 0; font-size:14px }
+.test-field { border:1px solid var(--k-dim); border-radius:5px; height:90px }
 .set { padding: 4px 12px 6px; display: grid; gap: 10px; }
 .set h4 { margin: 4px 0 0; font-size: 11px; letter-spacing: .08em; text-transform: uppercase; color: var(--k-dim); font-weight: 500; }
 .tg { display: flex; align-items: center; gap: 10px; font-size: 13.5px; }
@@ -735,6 +741,26 @@ svg.i.dictation { width: 24px; height: 24px; }
       <figcaption><b>Camera text</b>The camera button reads a sign, a menu or a photo of a screen; the corner button reads your latest screenshot instead. Words show known, learning or new, tap one for its card, and Into message types it out. ML Kit can't read Arabic, so Arabic goes to the AI.</figcaption>
     </figure>
 
+    <figure id="keys-update">
+      <div class="ph">
+        <div style="padding:16px;background:var(--k-bg)">
+          <div class="update-line"><strong>Keys</strong> 0.1.391 <a href="#keys-install">Check for updates</a></div>
+          <div class="setup-tools"><span>Turn on</span><span>Choose</span></div>
+          <div class="test-field"></div>
+        </div>
+      </div>
+      <figcaption><b>Keys · Updates</b>Open Keys or tap <a href="#settings">Settings → About → Updates</a> on the keyboard. Check for the latest signed GitHub release.</figcaption>
+    </figure>
+    <figure id="keys-install">
+      <div class="ph">
+        <div style="padding:16px;background:var(--k-bg)">
+          <div class="update-line"><strong>Keys</strong> 0.1.391 <a href="#keys-update">Install 0.1.394</a></div>
+          <div class="setup-tools"><span>Turn on</span><span>Choose</span></div>
+          <div class="test-field"></div>
+        </div>
+      </div>
+      <figcaption><b>Keys · New version available</b>Install the verified release when the keyboard is closed.</figcaption>
+    </figure>
     <!-- E: toolbar + settings -->
     <figure id="settings">
       <div class="ph empty">
@@ -774,6 +800,8 @@ svg.i.dictation { width: 24px; height: 24px; }
             <div class="chips"><span>🇫🇷 Français</span><span>🇩🇪 Deutsch</span><span>🇪🇸 Español</span><span>🇯🇵 日本語</span><span>🇨🇳 中文</span><span>🇸🇦 العربية</span><span class="add">＋</span></div>
             <h4>Preview</h4>
             <div class="chips flags"><span>🇫🇷</span><span class="off">🇩🇪</span><span class="off">🇪🇸</span><span>🇯🇵</span><span>🇨🇳</span><span class="off">🇸🇦</span></div>
+            <h4>About</h4>
+            <a href="#keys-update" class="update-line" style="color:var(--k-fg);text-decoration:none">Updates<span style="margin-left:auto;color:var(--k-mut)">0.1.391　›</span></a>
           </div>
         </div>
       </div>

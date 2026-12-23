@@ -260,7 +260,17 @@ class Typist(private val service: KeysService, private val ui: UiState) : Keyboa
     private var resumed: String? = null
 
     /** Load once per field or explicit advance. Typing doesn't skip the word. */
-    suspend fun loadReview(slot: UiState.ReviewSlot) {
+    suspend fun loadReview(slot: UiState.ReviewSlot, revision: Long) {
+        val shown = slot.face
+        if (shown != null && slot.revision != revision) {
+            val available = withContext(Dispatchers.IO) { runCatching { Review.stillAvailable(shown) }.getOrDefault(true) }
+            if (ui.activeReview !== slot) return
+            if (!available) {
+                ui.advanceReview(slot)
+                return
+            }
+        }
+        slot.revision = revision
         if (slot.face == null) {
             val pick = withContext(Dispatchers.IO) {
                 runCatching {

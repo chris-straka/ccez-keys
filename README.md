@@ -12,6 +12,8 @@ ccez-lang and ccez-llm use (ccez-words).
 
 The [review line](docs/layout.html#review-typing) shows due words first.
 When you're caught up, it cycles through your other Learning words.
+Extra practice skips words graded since local midnight, including reviews
+synced from Tube. A word due again today still comes back on time.
 Swipe for another word without changing its schedule, or tap a grade
 to update it. Swiping the only due word brings up a different Learning
 word if you have one. The same word stays as you start typing. A translation
@@ -126,6 +128,16 @@ Copy keeps the original spelling. Letter forms and marks work offline.
 
 Drag sideways along the preview to scroll or swipe up and down to change
 languages. Keys skips missing translations and ones that repeat the original.
+On Android the automatic preview skips English and the language you're
+typing. If no other language is selected, the translation line stays clear.
+You can still type in English and read English meanings.
+
+Open **Keys** or go to **Settings → About → Updates** on the keyboard.
+Tap [**Check for updates**](docs/layout.html#keys-update) to check GitHub
+immediately, even when automatic updates are off. Tap **Install** to get
+the new version. Android may ask you to allow installs from Keys. The
+keyboard checks the package, version, checksum and signing key before
+installing with the keyboard closed. Store builds use their store for updates.
 
 On Mac, choose [**Add Word to Learning…**](docs/layout.html#mac-add-word)
 from the Keys Translate menu bar. Type or paste a word. Keys detects the

@@ -405,6 +405,8 @@ object Speaker {
 /** Word statuses to and from ccez-words: at start, every five minutes, and soon after a change. */
 object WordSync {
     private val rounds = Mutex()
+    private val synced = kotlinx.coroutines.flow.MutableStateFlow(0L)
+    val reviews: kotlinx.coroutines.flow.StateFlow<Long> get() = synced
     @Volatile private var last = 0L
     private var job: kotlinx.coroutines.Job? = null
 
@@ -429,6 +431,7 @@ object WordSync {
             org.json.JSONObject().put("via", "direct").put("words", n.toLong())
         }
         last = System.currentTimeMillis()
+        synced.value++
         app.log("info", "words-sync", "via" to result.getString("via"), "came" to result.getLong("words"))
         result
     }

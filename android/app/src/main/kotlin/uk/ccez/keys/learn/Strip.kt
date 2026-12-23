@@ -161,9 +161,19 @@ internal fun stripText(source: String, translation: String?): String? {
     return if (source.none { it.isWhitespace() }) word else text
 }
 
+internal fun englishPreview(code: String) =
+    code.substringBefore('-').substringBefore('_').equals("en", ignoreCase = true)
+
+/** English stays available as a typing language and for glosses. If the
+ * normal reverse translation would be English, use the other visible
+ * learning languages instead. This list also drives swipes and prefetch. */
+internal fun previewTargets(typing: String, default: String, languages: (String) -> List<String>): List<String> {
+    val choices = languages(if (englishPreview(default)) default else typing)
+    return choices.filterNot { it == typing || englishPreview(it) }
+}
+
 /**
- * The learning strip: the sentence being typed, in a language being
- * learned (or, typing in one of those, in the default language).
+ * The learning strip: the sentence being typed, in another language.
  *
  * Which language leads is worked out afresh on every refresh, never
  * carried along (owner, 2026-11-13: the line wandered to Chinese and
@@ -195,7 +205,7 @@ class Strip(private val ui: UiState) {
 
     /** Where the strip translates to, in turn. */
     private fun targets(typing: String): List<String> =
-        engine.stripLanguages(typing).filter { Translator.supports(it) }
+        previewTargets(typing, defaultLang(), engine::stripLanguages).filter { Translator.supports(it) }
 
     private var polite = false
     private var refineJob: Job? = null
@@ -354,6 +364,7 @@ class Strip(private val ui: UiState) {
         val all = targets(from)
         if (all.isEmpty()) {
             app.log("info", "strip-off", "why" to "no-languages", "from" to from)
+            withContext(Dispatchers.Main) { if (session == field && source == src) ui.strip = null }
             return
         }
         val pinned = pin?.second?.takeIf { it < all.size }

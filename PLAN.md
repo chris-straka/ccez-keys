@@ -1,3 +1,14 @@
+# Android updates and reviews, 2026-12-22
+
+- In the GitHub build, open Updates from keyboard Settings or check
+  directly in Keys. Show the new version before a manual install.
+- Keep English out of Android's automatic translation previews, including
+  swipes and fallback languages. Preserve the typing layout and glosses.
+- Extra practice skips words graded since local midnight. FSRS due steps
+  take priority, including repeats. On Android 14 and later, Tube can
+  signal a completed review upload. Keys verifies the sender, syncs through
+  its own connection and replaces a stale review in place.
+
 # Android dictation, 2026-12-21
 
 - Tap the mic for the space bar's language. Use the installed Android
@@ -299,10 +310,6 @@ Read-only, cut short; nothing here is checked on screen. Delete each as it ships
 Fixed (v0.1.192): what the phone sends to the AI (see Privacy below).
 
 To fix:
-- The phone's review word runs on its own 1/3/7/14/30-day ladder
-  (`learn/Review.kt`), not the core's FSRS schedule the Mac uses and
-  ccez-words syncs: a word answered on one isn't known to the other, and
-  the buttons differ (Known / Later against Good / Again / Easy).
 - No per-app no-AI / no-learning setting (asked below, "No-AI /
   no-learning is a setting (per app)").
 - Camera text: a tap shows "word · meaning", a hold sets Learning with no

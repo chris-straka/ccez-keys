@@ -48,6 +48,7 @@ class UiState {
     /** A field keeps its word while a translation or correction covers it. */
     class ReviewSlot(val previous: Pair<String, String>? = null, val swiped: Boolean = false) {
         var face by mutableStateOf<Review.Face?>(null)
+        var revision = -1L
 
         fun fillMeaning(word: Review.Face, meaning: String) {
             if (face === word && word.meaning.isBlank() && meaning.isNotBlank()) face = word.copy(meaning = meaning)
@@ -141,6 +142,7 @@ class KeysService : InputMethodService(), LifecycleOwner, SavedStateRegistryOwne
 
     override fun onStartInputView(info: EditorInfo, restarting: Boolean) {
         super.onStartInputView(info, restarting)
+        Updater.typing()
         if (lifecycleRegistry.currentState != Lifecycle.State.DESTROYED) lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_RESUME)
         typist.start(info)
         uk.ccez.keys.learn.WordSync.maybe()

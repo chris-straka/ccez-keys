@@ -1,6 +1,8 @@
 package uk.ccez.keys.learn
 
 import android.content.Context
+import java.time.Instant
+import java.time.ZoneId
 import kotlinx.coroutines.delay
 import uk.ccez.keys.App
 import uk.ccez.keys.core.LearningWord
@@ -36,6 +38,15 @@ object Review {
     /** "lang|word" → "due millis,step": words put off with the old Later, kept off until then. */
     private fun later(ctx: Context) = ctx.getSharedPreferences("widget-later", Context.MODE_PRIVATE)
 
+    // The local calendar day can be 23 or 25 hours. Do not subtract a fixed day.
+    internal fun midnight(now: Instant, zone: ZoneId): Long =
+        now.atZone(zone).toLocalDate().atStartOfDay(zone).toEpochSecond()
+
+    private fun candidates(now: Instant) =
+        App.instance.engine.practiceWords(midnight(now, ZoneId.systemDefault()).toULong(), now.epochSecond.toULong())
+
+    fun stillAvailable(face: Face) = candidates(Instant.now()).any { it.lang == face.lang && it.word == face.word }
+
     /** Due words go first. Keep the rest of a practice round when a review comes due. */
     internal fun round(
         learning: List<LearningWord>,
@@ -60,7 +71,7 @@ object Review {
         val now = System.currentTimeMillis()
         val off = later(ctx)
         val e = App.instance.engine
-        val words = e.learningWords().filter { (l, w) ->
+        val words = candidates(Instant.ofEpochMilli(now)).filter { (l, w) ->
             (off.getString("$l|$w", null)?.substringBefore(',')?.toLongOrNull() ?: 0L) <= now
         }
         val p = prefs(ctx)

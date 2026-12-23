@@ -733,6 +733,13 @@ impl Engine {
         self.review.lock().unwrap_or_else(|e| e.into_inner()).due(&lang, &word, now)
     }
 
+    /// Candidates for the phone's review line, respecting the phone's local midnight.
+    pub fn practice_words(&self, day_start: u64, now: u64) -> Vec<LearningWord> {
+        let mut words = self.learning_words();
+        self.with_review(|schedule| words.retain(|w| schedule.available(&w.lang, &w.word, day_start, now)));
+        words
+    }
+
     // --- Japanese and Chinese ---
 
     pub fn has_converter(&self, lang: String) -> bool {

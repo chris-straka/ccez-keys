@@ -337,6 +337,7 @@ fn chosen_entry(lang: &str, word: &str) -> Option<(&'static str, Option<&'static
 #[test]
 fn the_owners_meanings_come_first() {
     assert_eq!(chosen("de", "Wahl"), Some("election, vote; choice"));
+    assert_eq!(chosen("de", "derselbe"), Some("the same"));
     assert_eq!(chosen("de", "Wahlen"), None);
     assert_eq!(chosen_shown("fr", "marre"), Some("en avoir marre"));
 }

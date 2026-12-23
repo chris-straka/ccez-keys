@@ -13,6 +13,22 @@ class ReviewTest {
     private val words = listOf(LearningWord("fr", "hibou"), LearningWord("fr", "marteau"), LearningWord("es", "halcón"))
     private val keys = words.map { "${it.lang}|${it.word}" }
 
+    @Test fun cutoffIsLocalMidnightEvenOnShortAndLongDays() {
+        val zone = java.time.ZoneId.of("Europe/Paris")
+        for (day in listOf("2026-03-29", "2026-10-25")) {
+            val date = java.time.LocalDate.parse(day)
+            val atNight = date.atTime(23, 30).atZone(zone).toInstant()
+            assertEquals(date.atStartOfDay(zone).toEpochSecond(), Review.midnight(atNight, zone))
+        }
+    }
+
+    @Test fun practiceNeverReintroducesAnExcludedWordFromAnEarlierRound() {
+        assertEquals(keys.drop(1), Review.round(words.drop(1), keys, null) { _, _ -> false })
+        assertEquals(emptyList<String>(), Review.round(emptyList(), keys, null) { _, _ -> false })
+        val swipe = Review.round(words.drop(1), keys, keys[1], swiped = true) { _, word -> word == "marteau" }
+        assertEquals(listOf(keys[2]), swipe)
+    }
+
     @Test fun swipingTheOnlyDueWordBorrowsAnotherLearningWordWithoutLosingTheReview() {
         val only = keys.first()
         val practice = Review.round(words, keys.drop(1), only, swiped = true) { _, word -> word == "hibou" }

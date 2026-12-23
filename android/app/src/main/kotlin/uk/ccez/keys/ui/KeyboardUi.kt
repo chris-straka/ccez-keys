@@ -213,7 +213,10 @@ private fun StripBand(ui: UiState, typist: Typist) {
         val tip = ui.tip
         val strip = ui.strip
         val slot = ui.activeReview
-        if (slot != null) LaunchedEffect(slot) { typist.loadReview(slot) }
+        if (slot != null) {
+            val revision by uk.ccez.keys.learn.WordSync.reviews.collectAsState()
+            LaunchedEffect(slot, revision) { typist.loadReview(slot, revision) }
+        }
         val review = slot?.face
         Crossfade(if (tip != null) 2 else if (strip != null) 1 else if (review != null) 3 else 0, animationSpec = tween(120), label = "strip") { which ->
             when (which) {
@@ -1104,6 +1107,19 @@ private fun SettingsMain(version: Int, go: (Page) -> Unit) {
     Heading("AI")
     AiSettings(version)
     Heading("About")
+    if (!uk.ccez.keys.BuildConfig.STORE) {
+        Row(
+            Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).combinedClickableCompat {
+                ctx.startActivity(android.content.Intent(ctx, uk.ccez.keys.MainActivity::class.java)
+                    .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK or android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP))
+            }.padding(vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text("Updates", color = Colors.fg, fontSize = 14.sp, modifier = Modifier.weight(1f))
+            Text(uk.ccez.keys.BuildConfig.VERSION_NAME, color = Colors.muted, fontSize = 14.sp)
+            Text("  ›", color = Colors.muted, fontSize = 20.sp)
+        }
+    }
     if (uk.ccez.keys.BuildConfig.STORE && uk.ccez.keys.BuildConfig.DONATE_URL.isNotEmpty()) {
         Row(
             Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).combinedClickableCompat {
@@ -1285,7 +1301,7 @@ private fun FlagActions(p: String, order: List<String>, ctx: Context, removed: (
 @Composable
 private fun PreviewFlags(version: Int) {
     val ctx = LocalContext.current
-    val order = remember(version) { learning() }
+    val order = remember(version) { learning().filterNot { uk.ccez.keys.learn.englishPreview(it) } }
     val hidden = remember(version) { App.instance.engine.settingStrings("learning.strip_hidden") }
     val hiddenSet = remember(hidden) { hidden.toSet() }
     val shape = RoundedCornerShape(10.dp)

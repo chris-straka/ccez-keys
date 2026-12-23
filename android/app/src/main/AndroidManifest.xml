@@ -104,6 +104,8 @@
         </service>
 
         <receiver android:name=".Updater$Done" android:exported="false" />
+        <!-- Explicit, no data. The receiver checks Android's sender identity. -->
+        <receiver android:name=".ReviewSyncReceiver" android:exported="true" />
 
         <!-- `keys` on the Mac, over adb (adb shell content call). Only the
              shell user and this app may call it (checked in Control). -->

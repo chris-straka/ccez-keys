@@ -233,6 +233,12 @@ impl Review {
         self.cards.get(&key(lang, word)).is_none_or(|c| c.due <= now)
     }
 
+    /// Extra practice may use yesterday's cards. A real due step (e.g. Again)
+    /// always wins, including on the day of the last answer.
+    pub fn available(&self, lang: &str, word: &str, day_start: u64, now: u64) -> bool {
+        self.cards.get(&key(lang, word)).is_none_or(|c| c.due <= now || c.last < day_start)
+    }
+
     /// Up to `n` of `words` (lang, word) that may show now and aren't up
     /// already. The language with the fewest words up goes first (owner,
     /// 2026-11-13: one language's due cards filled the screen; the screen
@@ -319,6 +325,23 @@ pub fn mixed(words: Vec<(String, String)>) -> Vec<(String, String)> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn practice_skips_todays_answers_including_synced_ones_until_due() {
+        let midnight = 10 * DAY;
+        let mut local = Review::default();
+        local.grade("fr", "lune", Grade::Easy, midnight - 1).unwrap();
+        assert!(local.available("fr", "lune", midnight, midnight + 1));
+        let mut remote = Review::default();
+        remote.grade("fr", "lune", Grade::Easy, midnight).unwrap();
+        remote.grade("fr", "ciel", Grade::Again, midnight + 5).unwrap();
+        local.merge(&remote.export()).unwrap();
+        assert!(!local.available("fr", "lune", midnight, midnight + 6));
+        assert!(local.available("es", "luna", midnight, midnight + 6));
+        assert!(!local.available("fr", "ciel", midnight, midnight + 6));
+        assert!(local.available("fr", "ciel", midnight, local.due_at("fr", "ciel").unwrap()));
+        assert!(local.available("fr", "lune", midnight + DAY, midnight + DAY));
+    }
+
     #[test]
     fn failed_grades_and_undo_never_change_the_schedule() {
         let dir = std::env::temp_dir().join(format!("keys-review-write-{}", std::process::id()));
