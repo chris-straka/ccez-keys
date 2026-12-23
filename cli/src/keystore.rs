@@ -40,7 +40,7 @@ const GITHUB: &str = "https://api.github.com";
 /// The phone apps that update themselves from a private repo's releases
 /// with the `github` key (owner, 2026-11-18: one token, kept in ccez-keys,
 /// instead of a copy in each app).
-pub const UPDATE_REPOS: &[&str] = &["ccez-tube", "ccez-calc", "ccez-gallery", "ccez-home", "ccez-recorder", "ccez-translate"];
+pub const UPDATE_REPOS: &[&str] = &["ccez-tube", "ccez-calc", "ccez-gallery", "ccez-home", "ccez-recorder", "ccez-translate", "ccez-radio"];
 
 /// Where a key goes.
 #[derive(Clone, Copy, PartialEq, Debug)]

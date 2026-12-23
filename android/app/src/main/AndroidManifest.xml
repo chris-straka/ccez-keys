@@ -33,6 +33,7 @@
         <package android:name="uk.ccez.gallery" />
         <package android:name="uk.ccez.home" />
         <package android:name="uk.ccez.recorder" />
+        <package android:name="uk.ccez.radio" />
     </queries>
 
     <application
