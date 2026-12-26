@@ -47,6 +47,7 @@ mk curl "$LOG; cat >> $T/curl-stdin.log
 case \"\$*\" in
   *'-D - '*chat/completions*) printf 'HTTP/1.1 200 OK\r\nx-ai-source: %s\r\n\r\n{\"choices\":[{\"message\":{\"content\":\"OK\"}}]}\n200' \"\${SOURCE:-commandcode}\";;
   *chat/completions*) printf '{\"choices\":[{\"message\":{\"content\":\"OK\"}}]}\n200';;
+  */health*) printf 'ok\n200';;
   *user/balance*) printf '{\"is_available\":true,\"balance_infos\":[{\"currency\":\"USD\",\"total_balance\":\"4.20\"}]}\n200';;
   *gemini-4-hydrogen:generateContent*) printf '{\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"OK\"}]}}]}\n200';;
   *ccez-gallery/releases/latest*) if [ -n \"\${NO_GALLERY:-}\" ]; then printf '{}\n404'; else printf '{}\n200'; fi;;
@@ -143,6 +144,7 @@ leaked "$T/out.txt" && fail "the Command Code key was printed"
 leaked "$T/args.log" && fail "the Command Code key was on a command line"
 grep -q "add-generic-password -U -s uk.ccez.ai -a commandcode .* -w $FAKEC" "$T/stdin.log" || fail "keychain didn't get the Command Code key on stdin"
 grep -q "kickstart -k gui/.*/uk.ccez.words" "$T/args.log" || fail "ccez-words restart for Command Code"
+sed -n '/kickstart/,$p' "$T/args.log" | grep -v kickstart | head -2 | grep -q "/health" || fail "didn't wait for ccez-words before testing"
 grep -q "method key\|wrangler" "$T/args.log" && fail "the Command Code key left z"
 grep -q "Command Code answered “OK”" "$T/out.txt" || fail "the Command Code test"
 SOURCE=deepseek "$KEYS" key test commandcode > "$T/out.txt" 2>&1 && fail "the Command Code test passed on DeepSeek's answer"

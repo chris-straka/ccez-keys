@@ -242,7 +242,19 @@ fn store_z(name: &str, key: &str) -> Result<String, String> {
 fn restart_words() -> Result<(), String> {
     let uid = run(Command::new("id").arg("-u"), None).1.trim().to_string();
     let (ok, out) = run(Command::new(tool("KEYS_LAUNCHCTL", "launchctl")).args(["kickstart", "-k", &format!("gui/{uid}/uk.ccez.words")]), None);
-    if ok { Ok(()) } else { Err(last_line(&out)) }
+    if !ok {
+        return Err(last_line(&out));
+    }
+    // It takes a moment to listen again, and a test call comes next.
+    let hub = std::env::var("KEYS_HUB").unwrap_or_else(|_| HUB.to_string());
+    let health = format!("{}/health", hub.trim_end_matches("/ai/deepseek"));
+    for _ in 0..50 {
+        if curl(&["-m", "2", &health], None).1 == 200 {
+            return Ok(());
+        }
+        std::thread::sleep(std::time::Duration::from_millis(200));
+    }
+    Err("it isn't answering".into())
 }
 
 fn remove_z(name: &str) -> Result<String, String> {
