@@ -190,6 +190,8 @@ just deepseek key"). Copy a key, then on z run `keys key add <name>`:
                             # writing helper)
     keys key add github     # z's keychain and the phone: the token the phone apps
                             # update themselves with (below)
+    keys key add commandcode  # z's keychain: ccez-words sends chat to the Command Code
+                            # plan first, and to the DeepSeek key when it can't
     keys key add <other>    # z's keychain and the phone, which lends it by name
                             # (docs/keyring.md; Settings → AI lists each key)
 
@@ -205,7 +207,7 @@ never prints the key or puts it on a command line.
 - `keys key test [<name>]`: one tiny real call per key (DeepSeek through
   ccez-words with z's balance, and from the phone; Gemini 4 Hydrogen from z,
   where a 429 means Google's free limit is used up; GitHub's reads each
-  app's latest release), and the Cloudflare secrets checked.
+  app's latest release; Command Code's fails if DeepSeek had to answer), and the Cloudflare secrets checked.
 - `keys ai-key [--test]` still works: it's `keys key add|test deepseek`.
 
 ### The apps' updates (owner, 2026-11-18)

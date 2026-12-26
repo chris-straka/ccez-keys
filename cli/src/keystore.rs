@@ -9,7 +9,7 @@
 //!     keys ai-key [--stdin | --test]  the old name for `keys key add|test deepseek`
 //!
 //! Every key is in z's login keychain (service `uk.ccez.ai`, account the
-//! name), where ccez-words reads DeepSeek's. Where else a name goes is
+//! name), where ccez-words reads DeepSeek's and Command Code's. Where else a name goes is
 //! [PLACES]; a name it doesn't know goes to z and the phone's ccez-keys,
 //! which lends keys to the phone apps by name (docs/keyring.md). A Pages
 //! secret only takes effect in a new deployment, so those projects are
@@ -33,6 +33,8 @@ use std::process::{Command, Stdio};
 const SERVICE: &str = "uk.ccez.ai";
 /// ccez-words on z itself (keys key runs on z).
 const HUB: &str = "http://127.0.0.1:8798/ai/deepseek";
+/// The names ccez-words reads itself.
+const HUB_KEYS: &[&str] = &["deepseek", "commandcode"];
 const DEEPSEEK_MODEL: &str = "deepseek-flash";
 const GEMINI: &str = "https://generativelanguage.googleapis.com/v1beta";
 const GEMINI_MODEL: &str = "gemini-4-hydrogen";
@@ -84,6 +86,9 @@ const PLACES: &[Known] = &[
     Known { name: "gemini", label: "Gemini", shape: "AQ.… or AIza…", looks: looks_gemini, places: &[Z, Pages("art-website", "art-website", "GEMINI_API_KEY")] },
     // The phone apps' updates: ccez-keys lends it to each (docs/keyring.md).
     Known { name: "github", label: "GitHub", shape: "fine-grained github_pat_…", looks: looks_github, places: &[Z, Phone] },
+    // ccez-words sends chat to the Command Code plan before the DeepSeek
+    // key; the phone apps reach it through ccez-words or not at all.
+    Known { name: "commandcode", label: "Command Code", shape: "from its Studio's API keys", looks: looks_any, places: &[Z] },
 ];
 const ELSEWHERE: &[Place] = &[Z, Phone];
 
@@ -217,14 +222,15 @@ fn security() -> Command {
 }
 
 /// z's keychain, through macOS's `security`, the command on its stdin
-/// (never a command line); then ccez-words restarted to read DeepSeek's now.
+/// (never a command line); then ccez-words restarted to read its own (DeepSeek's,
+/// Command Code's) now.
 fn store_z(name: &str, key: &str) -> Result<String, String> {
     let line = format!("add-generic-password -U -s {SERVICE} -a {name} -l \"{} API key (ccez)\" -w {key}\n", label(name));
     let (ok, out) = run(security().arg("-i"), Some(&line));
     if !ok || out.contains("returned") || out.contains("rror") {
         return Err(format!("the keychain refused it: {}", last_line(&out)));
     }
-    if name != "deepseek" {
+    if !HUB_KEYS.contains(&name) {
         return Ok("in z's keychain".into());
     }
     Ok(match restart_words() {
@@ -242,7 +248,7 @@ fn restart_words() -> Result<(), String> {
 fn remove_z(name: &str) -> Result<String, String> {
     let (ok, out) = run(security().args(["delete-generic-password", "-s", SERVICE, "-a", name]), None);
     if ok {
-        if name == "deepseek" {
+        if HUB_KEYS.contains(&name) {
             let _ = restart_words();
         }
         Ok("removed from z's keychain".into())
@@ -489,6 +495,32 @@ fn test_hub() -> Result<String, String> {
     Ok(format!("ok, DeepSeek answered “{answer}”{balance}"))
 }
 
+/// One tiny call through ccez-words, which says who answered it: anyone but
+/// the plan means the plan was refused or down and DeepSeek stood in.
+fn test_commandcode() -> Result<String, String> {
+    z_key("commandcode")?;
+    let hub = std::env::var("KEYS_HUB").unwrap_or_else(|_| HUB.to_string());
+    let body = serde_json::json!({
+        "model": DEEPSEEK_MODEL,
+        "messages": [{"role": "user", "content": "Reply with the single word OK."}],
+        "thinking": {"type": "disabled"},
+        "stream": false,
+    })
+    .to_string();
+    let (_, code, text) = curl(&["-D", "-", "-H", "content-type: application/json", "--data-binary", "@-", &format!("{hub}/chat/completions")], Some(&body));
+    let text = text.replace("\r\n", "\n");
+    let (head, answer) = text.rsplit_once("\n\n").unwrap_or(("", &text));
+    if code != 200 {
+        return Err(said(code, answer));
+    }
+    if !head.lines().any(|l| l.eq_ignore_ascii_case("x-ai-source: commandcode")) {
+        return Err("Command Code didn't answer, DeepSeek's key did: the plan may be used up, or have no API access (Go doesn't)".into());
+    }
+    let v: serde_json::Value = serde_json::from_str(answer).unwrap_or_default();
+    let said = v.pointer("/choices/0/message/content").and_then(|c| c.as_str()).unwrap_or("").trim();
+    Ok(format!("ok, Command Code answered “{said}”"))
+}
+
 /// One tiny call to Gemini with z's key: Gemini 4 Hydrogen, low thinking.
 /// curl reads its config (the key header and the body) from stdin.
 fn test_gemini() -> Result<String, String> {
@@ -597,6 +629,7 @@ fn test(name: &str, failed: &mut bool) {
                 "deepseek" => test_hub(),
                 "gemini" => test_gemini(),
                 "github" => test_github(),
+                "commandcode" => test_commandcode(),
                 _ => z_keys().and_then(|z| if z.iter().any(|(n, _)| n == name) { Ok("in z's keychain (no test call for this name)".into()) } else { Err("not in z's keychain".into()) }),
             },
             Phone => test_phone(name),
@@ -853,6 +886,7 @@ mod tests {
         assert!(places("deepseek").contains(&Phone));
         assert!(places("deepseek").contains(&Worker("ccez-keeps", "DEEPSEEK_API_KEY")));
         assert_eq!(places("github"), &[Z, Phone]);
+        assert_eq!(places("commandcode"), &[Z]);
         assert_eq!(places("anything-else"), &[Z, Phone]);
     }
 
