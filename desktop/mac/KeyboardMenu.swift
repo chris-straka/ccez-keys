@@ -16,6 +16,7 @@ private struct Node: Decodable {
     let checked: Bool?
     let items: [Node]?
     let shortcut: String?
+    let icon: String?
 }
 
 private struct Input {
@@ -290,6 +291,7 @@ final class KeyboardMenu: NSObject, NSMenuDelegate, NSPopoverDelegate {
     private let action: Action
     private var status: NSStatusItem?
     private let wordPopover = NSPopover()
+    private var savedNote = 0
     private var definitionLanguage: String?
     private static let viewer: AnyObject? = {
         let path = "/System/Library/PrivateFrameworks/TextInputMenuUI.framework/TextInputMenuUI"
@@ -381,6 +383,23 @@ final class KeyboardMenu: NSObject, NSMenuDelegate, NSPopoverDelegate {
         menu.popUp(positioning: nil, at: NSEvent.mouseLocation, in: nil)
     }
 
+    func learnWord(_ choice: String) { action("learn_word", choice) }
+
+    // The word beside the badge for a moment: saving without a question
+    // would otherwise show nothing.
+    func wordSaved(_ note: String) {
+        guard let button = status?.button else { return }
+        savedNote += 1
+        let shown = savedNote
+        button.imagePosition = .imageLeading
+        button.title = " " + note
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in
+            guard self?.savedNote == shown else { return }
+            button.title = ""
+            button.imagePosition = .imageOnly
+        }
+    }
+
     func setMenuBarVisible(_ visible: Bool) {
         status?.isVisible = visible
     }
@@ -447,6 +466,10 @@ final class KeyboardMenu: NSObject, NSMenuDelegate, NSPopoverDelegate {
         return item
     }
 
+    private func symbol(_ name: String) -> NSImage? {
+        NSImage(systemSymbolName: name, accessibilityDescription: nil)
+    }
+
     func append(_ data: Data, to menu: NSMenu) {
         do {
             append(try JSONDecoder().decode([Node].self, from: data), to: menu)
@@ -467,6 +490,7 @@ final class KeyboardMenu: NSObject, NSMenuDelegate, NSPopoverDelegate {
             let item = add(title, to: menu, action: node.id == nil ? nil : selector)
             item.representedObject = node
             if node.checked == true { item.state = .on }
+            if let icon = node.icon { item.image = symbol(icon) }
             if let children = node.items {
                 let submenu = NSMenu(title: title)
                 append(children, to: submenu)
@@ -495,23 +519,23 @@ final class KeyboardMenu: NSObject, NSMenuDelegate, NSPopoverDelegate {
         }
         menu.addItem(.separator())
         add("Show Emoji & Symbols", to: menu, action: #selector(emoji)).image =
-            NSImage(systemSymbolName: "keyboard.badge.ellipsis", accessibilityDescription: nil)
+            symbol("keyboard.badge.ellipsis")
         let enabled = Self.viewer?.viewerEnabled?() ?? false
         add(
             enabled ? "Hide Keyboard Viewer" : "Show Keyboard Viewer", to: menu,
             action: #selector(keyboardViewer)
-        ).image =
-            NSImage(systemSymbolName: "keyboard", accessibilityDescription: nil)
+        ).image = symbol("keyboard")
         menu.addItem(.separator())
+        add("Add Word to Learning…", to: menu, action: #selector(addWord)).image = symbol("text.badge.plus")
+        add("Add Copied Word to Learning", to: menu, action: #selector(learnCopiedWord)).image =
+            symbol("doc.on.clipboard")
+        menu.addItem(.separator())
+        populate(Unmanaged.passUnretained(menu).toOpaque())
         #if compiler(>=6.4)
             if #available(macOS 27, *) {
                 for item in menu.items where item.image != nil { item.preferredImageVisibility = .visible }
             }
         #endif
-        _ = add("Add Word to Learning…", to: menu, action: #selector(addWord))
-        _ = add("Add Copied Word to Learning", to: menu, action: #selector(learnCopiedWord))
-        menu.addItem(.separator())
-        populate(Unmanaged.passUnretained(menu).toOpaque())
     }
 }
 
@@ -550,6 +574,18 @@ func wordMatches(_ request: UInt64, _ bytes: UnsafePointer<UInt8>, _ length: Int
         return try? JSONDecoder().decode(WordMatches.self, from: data).suggestion()
     }
     DispatchQueue.main.async { owner?.detected(request, result) }
+}
+
+// Called on the dictionary worker for a word with one possible language.
+@_cdecl("keys_learn_word")
+func learnWord(_ bytes: UnsafePointer<UInt8>, _ length: Int) {
+    let choice = String(decoding: UnsafeBufferPointer(start: bytes, count: length), as: UTF8.self)
+    DispatchQueue.main.async { owner?.learnWord(choice) }
+}
+
+@MainActor @_cdecl("keys_word_saved")
+func wordSaved(_ bytes: UnsafePointer<UInt8>, _ length: Int) {
+    owner?.wordSaved(String(decoding: UnsafeBufferPointer(start: bytes, count: length), as: UTF8.self))
 }
 
 // Dictionary lookups happen on a worker. Copy the bytes before it returns.

@@ -25,12 +25,13 @@ struct MenuChecks {
         precondition(populated == 2 && size == menu.items.count)
         precondition(actions.count == 1 && actions[0].0 == "input_language" && actions[0].1 != nil)
         let nodes = """
-            [{"kind":"check","id":"translate","title":"翻訳","checked":true,"shortcut":"⌘⌘"},
+            [{"kind":"check","id":"translate","title":"翻訳","checked":true,"shortcut":"⌘⌘","icon":"translate"},
              {"kind":"sep"},
              {"kind":"submenu","title":"言語","items":[{"kind":"action","id":"choose","title":"日本語","arg":"日本語"}]}]
             """
         controller.append(Data(nodes.utf8), to: menu)
         let item = menu.item(at: size)!
+        precondition(item.image != nil && menu.item(at: size + 2)!.image == nil)
         precondition(item.state == .on && item.attributedTitle?.string == "翻訳\t⌘⌘")
         precondition(menu.item(at: size + 1)!.isSeparatorItem)
         menu.performActionForItem(at: size)
@@ -55,6 +56,9 @@ struct MenuChecks {
         precondition(add >= 0)
         menu.performActionForItem(at: add)
         precondition(actions.count == 5 && actions.last?.0 == "add_word" && actions.last?.1 == nil)
+        precondition(menu.items.prefix(size).allSatisfy { $0.isSeparatorItem || $0.image != nil })
+        controller.learnWord("fr\nenvergure")
+        precondition(actions.count == 6 && actions[5].0 == "learn_word" && actions[5].1 == "fr\nenvergure")
         checkWordEntry()
         print("PASS · input sources, badge, menu refresh, shortcuts, word entry and callbacks")
     }

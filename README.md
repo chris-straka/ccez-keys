@@ -148,8 +148,8 @@ The list uses dictionary forms, so look for *étouffé* under *étouffer*.
 You can also select a word in another app and choose **Add to Learning**. On Android
 look in the selection menu or Share. On Mac look under Services. If an
 app has a custom menu, copy the word and choose **Add Copied Word to
-Learning** in the Keys Translate menu bar. Pick its language to save it.
-Matching dictionaries come first. Only confirmed words enter word sync.
+Learning** in the Keys Translate menu bar. If only one language fits, it
+saves straight away. Otherwise pick one, with matching dictionaries first. Only confirmed words enter word sync.
 
 See the [keyboard layout](docs/layout.html#preview) and [project notes](PLAN.md).
 

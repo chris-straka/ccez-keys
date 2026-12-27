@@ -1621,6 +1621,8 @@ mod app {
         fn keys_start_menu(populate: extern "C" fn(*mut c_void), action: extern "C" fn(*const c_char, *const c_char), visible: u8);
         fn keys_set_menu_bar_visible(visible: u8);
         fn keys_show_words(bytes: *const u8, len: usize);
+        fn keys_learn_word(bytes: *const u8, len: usize);
+        fn keys_word_saved(bytes: *const u8, len: usize);
         fn keys_show_word_entry(bytes: *const u8, len: usize, detect: extern "C" fn(u64, *const c_char), save: extern "C" fn(*const c_char, *const c_char) -> bool);
         fn keys_word_matches(request: u64, bytes: *const u8, len: usize);
         fn keys_append_menu(menu: *mut c_void, bytes: *const u8, len: usize);
@@ -1639,10 +1641,30 @@ mod app {
                 Some("cycle_back") => item["shortcut"] = "⌘⌃⇧".into(),
                 _ => {}
             }
+            // Submenus have no id.
+            if let Some(icon) = item["id"].as_str().or(item["title"].as_str()).and_then(menu_icon) {
+                item["icon"] = icon.into();
+            }
         }
         if let Ok(data) = serde_json::to_vec(&items) {
             unsafe { keys_append_menu(menu, data.as_ptr(), data.len()) };
         }
+    }
+
+    /// The SF Symbol for a row of the main menu.
+    fn menu_icon(row: &str) -> Option<&'static str> {
+        Some(match row {
+            "translate" => "translate",
+            "cycle" => "arrow.right",
+            "cycle_back" => "arrow.left",
+            "Translation settings" => "slider.horizontal.3",
+            "Words on screen" => "textformat.abc",
+            "keyboard_settings" => "gearshape",
+            "login" => "person.crop.circle",
+            "hide_menu_bar" => "eye.slash",
+            "quit" => "power",
+            _ => return None,
+        })
     }
 
     fn show_words(nodes: Vec<crate::menu::Node>) {
@@ -1686,9 +1708,39 @@ mod app {
         std::fs::remove_dir_all(root).unwrap();
     }
 
-    fn selection_menu(engine: &ccez_keys_core::Engine, text: String) -> Vec<crate::menu::Node> {
+    /// `learn_word`'s argument when a word has one possible language: nothing to ask.
+    fn only_language(selected: &ccez_keys_core::SelectedWord) -> Option<String> {
+        let mut langs = selected.matches.iter().chain(&selected.unchecked);
+        let lang = langs.next()?;
+        langs.next().is_none().then(|| format!("{lang}\n{}", selected.word))
+    }
+
+    fn learn_selected(engine: &ccez_keys_core::Engine, text: String) {
+        let selected = engine.selected_word(text);
+        match selected.as_ref().and_then(only_language) {
+            // Saving belongs to the main thread. Swift calls menu_action there.
+            Some(arg) => unsafe { keys_learn_word(arg.as_ptr(), arg.len()) },
+            None => show_words(selection_menu(selected)),
+        }
+    }
+
+    #[test]
+    fn a_word_with_one_language_is_saved_without_asking() {
+        let word = |matches: &[&str], unchecked: &[&str]| ccez_keys_core::SelectedWord {
+            word: "envergure".into(),
+            matches: matches.iter().map(|l| l.to_string()).collect(),
+            unchecked: unchecked.iter().map(|l| l.to_string()).collect(),
+        };
+        assert_eq!(only_language(&word(&["fr"], &[])).as_deref(), Some("fr\nenvergure"));
+        assert_eq!(only_language(&word(&[], &["it"])).as_deref(), Some("it\nenvergure"));
+        for (matches, unchecked) in [(&["fr", "es"][..], &[][..]), (&["fr"], &["it"]), (&[], &["it", "ro"]), (&[], &[])] {
+            assert_eq!(only_language(&word(matches, unchecked)), None);
+        }
+    }
+
+    fn selection_menu(selected: Option<ccez_keys_core::SelectedWord>) -> Vec<crate::menu::Node> {
         use crate::menu::Node;
-        let Some(selected) = engine.selected_word(text) else {
+        let Some(selected) = selected else {
             return vec![Node::Info { title: "Select one word".into() }];
         };
         let names: serde_json::Value = serde_json::from_str(include_str!("../../data/languages.json")).unwrap_or_default();
@@ -1760,14 +1812,19 @@ mod app {
         if id == "selected_word" {
             let engine = app.engine.clone();
             let text = arg.unwrap_or_default().to_owned();
-            std::thread::spawn(move || show_words(selection_menu(&engine, text)));
+            std::thread::spawn(move || learn_selected(&engine, text));
             return;
         }
         if id == "learn_word" {
             let Some((lang, word)) = arg.and_then(|s| s.split_once('\n')) else { return };
             if !save_word(app, lang, word) {
                 show_words(vec![crate::menu::Node::Info { title: "Couldn't save".into() }]);
+                return;
             }
+            let names = serde_json::from_str(include_str!("../../data/languages.json")).unwrap_or_default();
+            let title = language_title(&names, lang);
+            let saved = format!("✓ {word} {}", title.split(' ').next().unwrap_or_default());
+            unsafe { keys_word_saved(saved.as_ptr(), saved.len()) };
             return;
         }
         if id == "input_language" {

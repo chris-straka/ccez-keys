@@ -238,6 +238,11 @@ Escape or clicking outside discards the draft. Only a successful save
 starts word sync. Inflected forms share an entry, so French *étouffé*
 appears under *étouffer*. Saving it again keeps its review schedule.
 
+**Add Copied Word to Learning**, and **Add to Learning** under Services,
+save at once when only one language is possible (owner, 2026-12-27). The
+menu bar shows the word and its flag for two seconds. With several
+possible languages a menu asks which.
+
 ## Translate as I type
 
 Previews start automatically in enabled apps. Double-tap ⌘ or click
