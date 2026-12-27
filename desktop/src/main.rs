@@ -19,6 +19,8 @@ mod badges;
 mod cards;
 #[cfg(target_os = "macos")]
 mod chatswap;
+#[cfg(target_os = "macos")]
+mod control;
 #[cfg(not(target_os = "macos"))]
 mod firefox;
 #[cfg(target_os = "macos")]
@@ -1180,7 +1182,7 @@ mod app {
         // `--update-now`: one look for a newer release, replacing this app if
         // there is one (not started again), for checks.
         if args.iter().any(|a| a == "--update-now") {
-            let replaced = crate::update::check(&|l, w| println!("{l} {w}"), false);
+            let replaced = crate::update::check(&|l, w| println!("{l} {w}"), false).replaced();
             println!("replaced: {replaced}");
             return;
         }
@@ -1279,6 +1281,7 @@ mod app {
         let engine = ccez_keys_core::Engine::new(dirs().to_string_lossy().into_owned());
         let langs = engine.setting_strings("languages.learning".into());
         crate::learn::start(engine.clone(), dirs(), log);
+        crate::update::running();
         crate::update::start(log);
         // On at login from the first start, as decided; the menu changes it after.
         {
@@ -1708,16 +1711,16 @@ mod app {
         std::fs::remove_dir_all(root).unwrap();
     }
 
-    /// `learn_word`'s argument when a word has one possible language: nothing to ask.
-    fn only_language(selected: &ccez_keys_core::SelectedWord) -> Option<String> {
+    /// The language of a word with one possible: nothing to ask.
+    pub(crate) fn only_language(selected: &ccez_keys_core::SelectedWord) -> Option<&str> {
         let mut langs = selected.matches.iter().chain(&selected.unchecked);
         let lang = langs.next()?;
-        langs.next().is_none().then(|| format!("{lang}\n{}", selected.word))
+        langs.next().is_none().then_some(lang)
     }
 
     fn learn_selected(engine: &ccez_keys_core::Engine, text: String) {
         let selected = engine.selected_word(text);
-        match selected.as_ref().and_then(only_language) {
+        match selected.as_ref().and_then(|s| Some(format!("{}\n{}", only_language(s)?, s.word))) {
             // Saving belongs to the main thread. Swift calls menu_action there.
             Some(arg) => unsafe { keys_learn_word(arg.as_ptr(), arg.len()) },
             None => show_words(selection_menu(selected)),
@@ -1731,8 +1734,8 @@ mod app {
             matches: matches.iter().map(|l| l.to_string()).collect(),
             unchecked: unchecked.iter().map(|l| l.to_string()).collect(),
         };
-        assert_eq!(only_language(&word(&["fr"], &[])).as_deref(), Some("fr\nenvergure"));
-        assert_eq!(only_language(&word(&[], &["it"])).as_deref(), Some("it\nenvergure"));
+        assert_eq!(only_language(&word(&["fr"], &[])), Some("fr"));
+        assert_eq!(only_language(&word(&[], &["it"])), Some("it"));
         for (matches, unchecked) in [(&["fr", "es"][..], &[][..]), (&["fr"], &["it"]), (&[], &["it", "ro"]), (&[], &[])] {
             assert_eq!(only_language(&word(matches, unchecked)), None);
         }
@@ -1772,6 +1775,34 @@ mod app {
         });
         wake_main();
         true
+    }
+
+    /// Saves without a question and names the word in the menu bar for a moment.
+    fn save_and_show(app: &App, lang: &str, word: &str) -> bool {
+        if !save_word(app, lang, word) {
+            return false;
+        }
+        let names = serde_json::from_str(include_str!("../../data/languages.json")).unwrap_or_default();
+        let title = language_title(&names, lang);
+        let saved = format!("✓ {word} {}", title.split(' ').next().unwrap_or_default());
+        unsafe { keys_word_saved(saved.as_ptr(), saved.len()) };
+        true
+    }
+
+    /// Answers `keys mac status` and `keys mac add`.
+    fn answer_request(app: &App) {
+        let dir = dirs();
+        let Some(request) = crate::control::take(&dir) else { return };
+        let mut answer = serde_json::json!({
+            "pid": std::process::id(),
+            "version": crate::update::running(),
+            "accessibility": ax::trusted(false),
+            "translating": listening(app),
+        });
+        if let (Some(lang), Some(word)) = (request["lang"].as_str(), request["word"].as_str()) {
+            answer["saved"] = save_and_show(app, lang, word).into();
+        }
+        crate::control::reply(&dir, &request, &answer);
     }
 
     // Resolve the draft locally, off the menu thread. Only save_entry changes status or syncs.
@@ -1817,14 +1848,9 @@ mod app {
         }
         if id == "learn_word" {
             let Some((lang, word)) = arg.and_then(|s| s.split_once('\n')) else { return };
-            if !save_word(app, lang, word) {
+            if !save_and_show(app, lang, word) {
                 show_words(vec![crate::menu::Node::Info { title: "Couldn't save".into() }]);
-                return;
             }
-            let names = serde_json::from_str(include_str!("../../data/languages.json")).unwrap_or_default();
-            let title = language_title(&names, lang);
-            let saved = format!("✓ {word} {}", title.split(' ').next().unwrap_or_default());
-            unsafe { keys_word_saved(saved.as_ptr(), saved.len()) };
             return;
         }
         if id == "input_language" {
@@ -2115,9 +2141,13 @@ mod app {
             eprintln!("{e}");
             1
         };
-        match args.iter().map(String::as_str).collect::<Vec<_>>().as_slice() {
+        let args: Vec<&str> = args.iter().map(String::as_str).collect();
+        if let Some(code) = crate::control::command(&args, dir, login_on, log) {
+            return code;
+        }
+        match args.as_slice() {
             ["help" | "--help" | "-h"] => {
-                println!("usage: keys mac schema | get [key] | set <key> <value>");
+                println!("{}", crate::control::USAGE);
                 0
             }
             ["schema"] => {
@@ -2191,7 +2221,7 @@ mod app {
                 0
             }
             _ => {
-                eprintln!("usage: keys mac schema | get [key] | set <key> <value>");
+                eprintln!("{}", crate::control::USAGE);
                 2
             }
         }
@@ -2289,7 +2319,10 @@ mod app {
         // Poll the settings file so an agent's `keys mac set` applies without a restart.
         let watch = RcBlock::new(move |_t: NonNull<NSTimer>| {
             if MainThreadMarker::new().is_some() {
-                autoreleasepool(|_| poll_prefs(app));
+                autoreleasepool(|_| {
+                    poll_prefs(app);
+                    answer_request(app);
+                });
             }
         });
         let timer = unsafe { NSTimer::scheduledTimerWithTimeInterval_repeats_block(0.5, true, &watch) };

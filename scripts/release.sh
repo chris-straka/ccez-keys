@@ -6,7 +6,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 [ -z "$(git status --porcelain)" ] || { echo "commit first" >&2; exit 1; }
-NO_INSTALL=1 scripts/build.sh
+GRADLE_ONCE=1 NO_INSTALL=1 scripts/build.sh
 CODE="$(git rev-list --count HEAD)"
 TAG="v0.1.$CODE"
 APK="android/app/build/outputs/apk/release/app-release.apk"

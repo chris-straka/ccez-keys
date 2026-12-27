@@ -219,6 +219,13 @@ want. Pause is not the right word for it." So:
   Changes apply live while the app is running and persist across restarts.
   For example, `keys mac set hide_menu_bar false` brings the icon back;
   `keys mac set login false` turns off Open at login.
+- **Agent commands**: `keys mac status` reports what the running app says of
+  itself (version, Accessibility, translating) with the last update check and
+  word sync. `keys mac add <word>` takes the menu's steps, and `--dry-run`
+  stops before the save. `log`, `update` and `restart` do what they say, and
+  never take focus. A command leaves one request file in the app's folder,
+  which the settings timer takes within half a second
+  (`desktop/src/control.rs`). An unanswered request is dropped.
 
 ## Add Word to Learning
 

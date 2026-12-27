@@ -45,31 +45,70 @@ fn me() -> Option<(PathBuf, String)> {
     Some((app, v))
 }
 
-/// One look for a newer release; true when this app was replaced (and should quit).
-pub fn check(log: &dyn Fn(&str, &str), relaunch: bool) -> bool {
-    let Some((app, mine)) = me() else { return false };
-    let Some(json) = curl(LATEST, None) else { return false };
-    let Ok(v) = serde_json::from_str::<serde_json::Value>(&json) else { return false };
+/// The version now on disk: newer than `running` after an update without a restart.
+pub fn installed() -> Option<String> {
+    me().map(|(_, v)| v)
+}
+
+/// The version this process started as. First called at start.
+pub fn running() -> Option<&'static str> {
+    static VERSION: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+    VERSION.get_or_init(installed).as_deref()
+}
+
+#[derive(Debug)]
+pub enum Outcome {
+    Current,
+    Updated(String),
+    Failed(String),
+}
+
+impl Outcome {
+    /// This app was replaced, and should quit.
+    pub fn replaced(&self) -> bool {
+        matches!(self, Outcome::Updated(_))
+    }
+
+    pub fn text(&self) -> &str {
+        match self {
+            Outcome::Current => "up to date",
+            Outcome::Updated(s) | Outcome::Failed(s) => s,
+        }
+    }
+}
+
+/// One look for a newer release, remembered for `keys mac status`.
+pub fn check(log: &dyn Fn(&str, &str), relaunch: bool) -> Outcome {
+    let outcome = look(log, relaunch);
+    crate::control::save_update(&crate::paths::data(), outcome.text());
+    outcome
+}
+
+fn look(log: &dyn Fn(&str, &str), relaunch: bool) -> Outcome {
+    let failed = |what: &str| Outcome::Failed(what.into());
+    let Some((app, mine)) = me() else { return failed("update: not running from an app") };
+    let Some(json) = curl(LATEST, None) else { return failed("update: couldn't reach GitHub") };
+    let Some(v) = serde_json::from_str::<serde_json::Value>(&json).ok().filter(|v| v["tag_name"].is_string()) else {
+        return failed("update: GitHub named no release");
+    };
     let tag = v["tag_name"].as_str().unwrap_or("");
     if !newer(tag, &mine) {
-        return false;
+        return Outcome::Current;
     }
     let asset = |suffix: &str| {
         v["assets"].as_array()?.iter().find(|a| a["name"].as_str().is_some_and(|n| n.starts_with("ccez-keys-mac-") && n.ends_with(suffix)))?["browser_download_url"]
             .as_str()
             .map(str::to_string)
     };
-    let (Some(zip_url), Some(sum_url)) = (asset(".zip"), asset(".zip.sha256")) else { return false };
+    let (Some(zip_url), Some(sum_url)) = (asset(".zip"), asset(".zip.sha256")) else { return failed("update: the release has no Mac app") };
     let tmp = std::env::temp_dir().join(format!("ccez-keys-update-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&tmp);
     if std::fs::create_dir_all(&tmp).is_err() {
-        return false;
+        return failed("update: no temporary folder");
     }
     let done = |ok: bool, what: &str| {
-        if !what.is_empty() {
-            log(if ok { "info" } else { "warn" }, what);
-        }
-        ok
+        log(if ok { "info" } else { "warn" }, what);
+        if ok { Outcome::Updated(what.into()) } else { Outcome::Failed(what.into()) }
     };
     let zip = tmp.join("app.zip");
     let (Some(_), Some(sum)) = (curl(&zip_url, Some(&zip)), curl(&sum_url, None)) else {
@@ -123,14 +162,14 @@ pub fn check(log: &dyn Fn(&str, &str), relaunch: bool) -> bool {
     }
     let _ = std::fs::remove_dir_all(&old);
     let _ = Command::new("xattr").args(["-dr", "com.apple.quarantine"]).arg(&app).status();
-    done(true, &format!("updated {mine} → {tag}"));
+    let updated = done(true, &format!("updated {mine} → {tag}"));
     if !relaunch {
         let _ = std::fs::remove_dir_all(&tmp);
-        return true;
+        return updated;
     }
     // The new one starts once this has quit.
     let _ = Command::new("sh").arg("-c").arg(format!("sleep 1; open -n {:?}; rm -rf {:?}", app, tmp)).spawn();
-    true
+    updated
 }
 
 /// Looks now and then in the background; quits this app when it's been replaced.
@@ -138,7 +177,7 @@ pub fn start(log: impl Fn(&str, &str) + Send + 'static) {
     std::thread::spawn(move || {
         std::thread::sleep(Duration::from_secs(120));
         loop {
-            if check(&log, true) {
+            if check(&log, true).replaced() {
                 std::process::exit(0);
             }
             std::thread::sleep(Duration::from_secs(6 * 3600));

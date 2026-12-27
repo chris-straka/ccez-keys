@@ -4,6 +4,7 @@
 # and installs it on the phone when one is connected.
 #   scripts/build.sh            build + install
 #   NO_INSTALL=1 scripts/build.sh
+#   GRADLE_ONCE=1               leave no build process running (releases)
 set -euo pipefail
 cd "$(dirname "$0")/.."
 KEYDIR="$HOME/.config/ccez-keys"
@@ -13,7 +14,11 @@ export CCEZ_KEYS_VERSION_CODE="$(git rev-list --count HEAD)"
 export CCEZ_KEYS_VERSION_NAME="0.1.$CCEZ_KEYS_VERSION_CODE"
 # The phone only (an emulator build: CCEZ_KEYS_ABIS=arm64-v8a,x86_64).
 export CCEZ_KEYS_ABIS="${CCEZ_KEYS_ABIS:-arm64-v8a}"
-(cd android && ./gradlew --console=plain -q assembleRelease)
+# A release is one build: its Gradle and Kotlin processes end with it. They
+# held 5 GB on the owner's Mac after one (2026-12-27).
+ONCE=()
+[ "${GRADLE_ONCE:-}" = 1 ] && ONCE=(--no-daemon -Pkotlin.compiler.execution.strategy=in-process)
+(cd android && ./gradlew --console=plain -q ${ONCE[@]+"${ONCE[@]}"} assembleRelease)
 APK=android/app/build/outputs/apk/release/app-release.apk
 # aapt expands and renames .gz assets. Make sure every page still opens
 # at the path HanBook uses and the bytes survived packaging unchanged.

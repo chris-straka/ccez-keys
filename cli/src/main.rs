@@ -24,7 +24,8 @@
 //!     keys clip rm <id>            out of the history; off the clipboard if it's on it
 //!                                  (an agent's put: what was there before comes back)
 //!     keys clip clear              empties the clipboard (the history stays)
-//!     keys mac schema | get [key] | set <key> <value>   Keys Translate Mac settings
+//!     keys mac status | add <word> | log | update | restart   Keys Translate on this Mac
+//!     keys mac schema | get [key] | set <key> <value>   its settings
 //!
 //! The clipboard works with the keyboard closed: nothing opens on the phone.
 //!
@@ -60,7 +61,7 @@ Usage: keys <command> [arguments]
   clip [now|ls|get <id>]           Inspect the phone clipboard
   clip put <text|-> | rm <id> | clear      Change the phone clipboard
   backup [dir] | restore <file>    Save settings or restore and restart
-  mac [schema|get|set]             Read or change Keys Translate Mac settings
+  mac [status|add|log|update|restart|get|set]  Check and control Keys Translate
   -h, --help                       Print this menu without contacting a device
 
 Set KEYS_SERIAL to select an authorized adb device. Treat clipboard data,
@@ -165,15 +166,22 @@ fn main() {
     }
 }
 
-const MAC_HELP: &str = "Read or change Keys Translate (Mac app) settings.
+const MAC_HELP: &str = "Check and control Keys Translate (the Mac app).
 
 Usage: keys mac <command> [arguments]
+  status                    Version, permission, last update check and word sync
+  add <word> [--lang fr] [--dry-run]
+                            Save a word to Learning, as the menu does.
+                            --dry-run only shows its languages
+  log [-n N]                Events and errors, newest last (never typed text)
+  update                    Install a newer release now and restart into it
+  restart                   Quit and reopen without taking focus
   schema                    Every setting with its kind, default and meaning
   get [key]                 Every setting, or one, as JSON
   set <key> <value>         Change a setting (true, 4, '[\"com.example.app\"]')
   -h, --help                Print this menu without contacting the app
 
-Changes apply live while Keys Translate is running and persist across restarts.";
+Settings apply live while Keys Translate is running and persist across restarts.";
 
 fn mac(args: &[&str]) -> i32 {
     use std::path::PathBuf;
