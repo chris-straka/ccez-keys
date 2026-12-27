@@ -124,7 +124,7 @@ grep -q "add-generic-password -U -s uk.ccez.ai -a github .* -w $FAKEP" "$T/stdin
 grep -q "^$(b64 "$FAKEP")\$" "$T/stdin.log" || fail "the phone didn't get the GitHub token on stdin"
 grep -q "content call .* --method key --arg 'github'" "$T/args.log" || fail "github to the phone, by name"
 grep -q "wrangler" "$T/args.log" && fail "the GitHub token went to Cloudflare"
-for r in ccez-tube ccez-calc ccez-gallery ccez-home ccez-recorder ccez-translate; do
+for r in ccez-tube ccez-calc ccez-gallery ccez-home ccez-recorder ccez-translate ccez-radio ccez-camera; do
   grep -q "/repos/chris-straka/$r/releases/latest" "$T/args.log" || fail "the GitHub test skipped $r"
 done
 grep -q "header = \"authorization: Bearer $FAKEP\"" "$T/curl-stdin.log" || fail "the GitHub test didn't send the token in curl's config"

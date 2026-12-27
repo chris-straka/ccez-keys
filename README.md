@@ -214,11 +214,11 @@ never prints the key or puts it on a command line.
 ### The apps' updates (owner, 2026-11-18)
 
 The owner's phone apps whose repos are private (ccez-tube, ccez-calc,
-ccez-gallery, ccez-home, ccez-recorder, ccez-translate, ccez-radio) update themselves
+ccez-gallery, ccez-home, ccez-recorder, ccez-translate, ccez-radio and ccez-camera) update themselves
 from their GitHub releases with one token, kept here as `github` and lent
 to each app by the keyring, instead of a copy in each ("I don't have to
 store github tokens redundantly"). Make it once on GitHub: a fine-grained
-token, Repository access those seven repos (or All repositories), Repository
+token, Repository access those eight repos, Repository
 permissions → Contents: Read-only, nothing else. Copy it, then on z:
 
     keys key add github     # then `keys key test github` reads each app's release
