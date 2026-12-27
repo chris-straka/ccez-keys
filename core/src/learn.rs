@@ -149,7 +149,7 @@ impl Learn {
         let first = |s: &ccez_lang_core::words::Sense| -> Option<String> {
             let m = s.meanings.first()?;
             match s.meanings.get(1) {
-                Some(next) if m.contains(" of ") && m.split_whitespace().count() <= 8 => {
+                Some(next) if m.contains(" of ") && !crate::text::form_tag(m.clone()).is_empty() => {
                     // Without a leading label: "(copulative) to be" → "to be".
                     let next = next.strip_prefix('(').and_then(|r| r.split_once(") ")).map_or(next.as_str(), |(_, rest)| rest);
                     Some(format!("{m} ({next})"))
@@ -196,7 +196,7 @@ mod tests {
     use super::*;
     use std::io::Write;
 
-    /// A small French and German dictionary on disk, the way the apps pack one.
+    /// Small dictionaries on disk, the way the apps pack them.
     fn learn_with_dicts() -> (Learn, PathBuf) {
         static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
         let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -232,7 +232,25 @@ mod tests {
                 "Haus\t[\"/haʊ̯s/\",[[\"noun\",\"n\",[\"house\"]]],[]]",
             ],
         );
+        pack(
+            "ja",
+            &[
+                "#1328820\t[[\"種\"],[\"たね\"],1,[[[\"noun\"],[\"seed (e.g. of a plant)\",\"pip\"]]]]",
+                "種\t[1328820]",
+            ],
+        );
         (learn, dir)
+    }
+
+    #[test]
+    fn examples_do_not_turn_the_next_meaning_into_a_form_note() {
+        let (learn, dir) = learn_with_dicts();
+        let seed = learn.card("ja", "種", "").unwrap();
+        assert_eq!(seed.meanings, ["seed (e.g. of a plant)", "pip"]);
+        assert_eq!(crate::gloss::short_gloss("種", &seed.meanings, |_| vec![]).1, "seed; pip");
+        let plural = learn.card("de", "häuser", "").unwrap();
+        assert!(plural.meanings.iter().any(|m| m == "plural of Haus (house)"), "{:?}", plural.meanings);
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]
