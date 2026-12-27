@@ -1,3 +1,8 @@
+# Android preview line, 2026-12-27
+
+- No furigana or pinyin in the line, review words included. The word is
+  plain and centered. Tap it: the card has the reading.
+
 # Android updates and reviews, 2026-12-22
 
 - In the GitHub build, open Updates from keyboard Settings or check

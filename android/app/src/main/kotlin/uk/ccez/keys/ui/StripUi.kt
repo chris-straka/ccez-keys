@@ -541,9 +541,9 @@ private fun Sources(l: uk.ccez.keys.learn.Line) {
 
 /**
  * One of the owner's Learning words, on an empty field (the keyboard just
- * opened): flag, the word with its article (furigana or pinyin over it), its
- * meaning, then easy, medium and hard as faces (hold easy: Known). Tap the
- * word: its card; hold it: copied. Swipe: another word.
+ * opened): flag, the word with its article, its meaning, then easy, medium and
+ * hard as faces (hold easy: Known). Tap the word: its card, with the furigana
+ * or pinyin; hold it: copied. Swipe: another word.
  */
 @Composable
 fun ReviewRow(f: uk.ccez.keys.learn.Review.Face, typist: Typist) {
@@ -566,19 +566,22 @@ fun ReviewRow(f: uk.ccez.keys.learn.Review.Face, typist: Typist) {
         ) {
             MutedFlag(f.flag, 15)
             Spacer(Modifier.width(8.dp))
-            if (f.article.isNotEmpty()) {
-                Text(if (f.article.endsWith("'")) f.article else "${f.article} ", color = Colors.dim, fontSize = 15.sp, modifier = Modifier.alignBy(androidx.compose.ui.layout.LastBaseline))
+            // A row of its own: aligned by their baselines, they still centre as one in the strip.
+            Row(Modifier.weight(1f)) {
+                if (f.article.isNotEmpty()) {
+                    Text(if (f.article.endsWith("'")) f.article else "${f.article} ", color = Colors.dim, fontSize = 15.sp, modifier = Modifier.alignBy(androidx.compose.ui.layout.LastBaseline))
+                }
+                Text(f.word, color = Colors.fg, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, modifier = Modifier.alignBy(androidx.compose.ui.layout.LastBaseline))
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    f.meaning.ifEmpty { f.form },
+                    color = Colors.muted,
+                    fontSize = 13.sp,
+                    maxLines = 1,
+                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                    modifier = Modifier.alignBy(androidx.compose.ui.layout.LastBaseline),
+                )
             }
-            RubyWord(f.ruby, Colors.fg, 17.sp, FontWeight.SemiBold, Colors.muted, 9.5.sp, Modifier.alignBy(androidx.compose.ui.layout.LastBaseline))
-            Spacer(Modifier.width(8.dp))
-            Text(
-                f.meaning.ifEmpty { f.form },
-                color = Colors.muted,
-                fontSize = 13.sp,
-                maxLines = 1,
-                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-                modifier = Modifier.alignBy(androidx.compose.ui.layout.LastBaseline),
-            )
         }
         ReviewButton(Icons.easy, "Easy", Color(0xFF8FD3A8), onLongClick = { typist.reviewKnown() }) { typist.reviewGrade(uk.ccez.keys.core.Grade.EASY) }
         Spacer(Modifier.width(4.dp))
