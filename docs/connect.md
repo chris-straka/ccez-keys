@@ -74,7 +74,7 @@ The same provider accepts method `connect` on a worker thread. It checks
 the signed caller and existing approval before making a request. The
 keyboard chooses the operation. Gallery can upload selected files to the
 paired Mac. Tube can submit audio to the song renderer and read the mix.
-Neither can fetch keyboard items or choose network endpoints.
+Camera can append pictures and live recordings. None can fetch keyboard items or choose network endpoints.
 
 Pass a JSON string in `request`, an Android SharedMemory region of exactly
 1 MiB in `memory`, and the number of upload bytes at offset zero in `count`.
@@ -83,7 +83,14 @@ bytes the keyboard placed in memory. Keep one region per transfer, and
 unmap and close it on completion. A missing reply indicates an unavailable
 connection, unsupported version, busy provider or unapproved caller.
 
-Probe with `ready`. Use a unique id for `start` (length in bytes), then
+Camera (uk.ccez.camera) uses only the camera operation. Start with a UUID
+in `id`, a plain filename and the start time in milliseconds (`name`,
+`started`). No length is required. Repeat `start` or use `state` to resume at
+`offset`. Send `part` at that offset and `finish` with `length` and lowercase
+hex `sha256`. Unfinished files persist. Camera cannot cancel, replace, read
+or enumerate files. The keyboard supplies the operation on every request.
+
+For Gallery and Tube, probe with `ready`. Use a unique id for `start` (length in bytes), then
 `part` with the confirmed byte offset. Finish with `finish`. Gallery includes
 a batch, relative path and modified time in milliseconds and gets a saved
 name. A retry with the same id resumes from the acknowledged offset. Tube

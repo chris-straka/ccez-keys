@@ -116,7 +116,7 @@ object Connect {
             try {
                 conn.instanceFollowRedirects = false
                 conn.useCaches = false
-                val transfer = q.optString("op") in setOf("gallery", "song")
+                val transfer = q.optString("op") in setOf("gallery", "song", "camera")
                 val sync = q.optString("op") == "sync"
                 conn.connectTimeout = when {
                     (transfer || sync) && away -> 5000

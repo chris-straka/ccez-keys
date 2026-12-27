@@ -6,8 +6,17 @@ import org.junit.Test
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertEquals
 import uk.ccez.keys.learn.replaceHistory
+import uk.ccez.keys.keyring.transferOperation
 
 class ConnectTest {
+    @Test fun transfersAreBoundToApprovedPackages() {
+        for ((pkg, op) in mapOf("camera" to "camera", "gallery" to "gallery", "tube" to "song")) {
+            assertEquals(op, transferOperation("uk.ccez.$pkg", true))
+            assertEquals(null, transferOperation("uk.ccez.$pkg", false))
+        }
+        assertEquals(null, transferOperation("uk.ccez.camera.other", true))
+    }
+
     @Test fun historyWriteMustSucceedBeforeReceipt() {
         val dir = java.nio.file.Files.createTempDirectory("clips").toFile()
         try {

@@ -54,13 +54,9 @@ class Provider : ContentProvider() {
         }
         val pkg = Keyring.caller(ctx, uid, callingPackage) ?: throw SecurityException("unknown caller")
         if (method == "connect") {
-            val op = when (pkg) {
-                "uk.ccez.gallery" -> "gallery"
-                "uk.ccez.tube" -> "song"
-                else -> return Bundle()
-            }
-            if (Build.VERSION.SDK_INT < 27 || extras == null || !Keyring.allowed(ctx, pkg) ||
+            if (Build.VERSION.SDK_INT < 27 || extras == null ||
                 ctx.getSystemService(UserManager::class.java)?.isUserUnlocked != true) return Bundle()
+            val op = transferOperation(pkg, Keyring.allowed(ctx, pkg)) ?: return Bundle()
             val identity = Binder.clearCallingIdentity()
             return try {
                 uk.ccez.keys.Connect.transfer(ctx, op, extras)
@@ -102,6 +98,14 @@ class Provider : ContentProvider() {
     override fun insert(uri: Uri, values: ContentValues?): Uri? = null
     override fun delete(uri: Uri, s: String?, a: Array<out String>?) = 0
     override fun update(uri: Uri, v: ContentValues?, s: String?, a: Array<out String>?) = 0
+}
+
+internal fun transferOperation(pkg: String, allowed: Boolean): String? = when {
+    !allowed -> null
+    pkg == "uk.ccez.camera" -> "camera"
+    pkg == "uk.ccez.gallery" -> "gallery"
+    pkg == "uk.ccez.tube" -> "song"
+    else -> null
 }
 
 object Keyring {
