@@ -80,6 +80,17 @@ figure, section { scroll-margin-top: 80px; }
 .tools .hot { background: #2a2a2a; color: var(--k-fg); }
 svg.i { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
 svg.i.dictation { width: 24px; height: 24px; }
+.voice { display: flex; flex-direction: column; gap: 14px; padding: 15px 20px 10px; min-height: 206px; }
+.voice header, .voice footer, .voice .levels, .voice .done { display: flex; align-items: center; }
+.voice header { justify-content: space-between; color: var(--k-mut); font-size: 14px; font-variant-numeric: tabular-nums; }
+.voice header strong { color: var(--k-acc); font-weight: 600; display: flex; align-items: center; gap: 7px; }
+.voice header strong::before { content: ""; width: 8px; height: 8px; background: currentColor; border-radius: 50%; }
+.voice .levels { height: 42px; justify-content: center; gap: 4px; }
+.voice .levels i { width: 4px; border-radius: 4px; background: var(--k-acc); }
+.voice .phrase { margin: auto 0; text-align: center; font-size: 18px; line-height: 1.35; }
+.voice footer { gap: 12px; }
+.voice button { flex: 1; height: 48px; border: none; border-radius: 24px; background: var(--k-key); color: var(--k-fg); font: 600 16px system-ui; cursor: pointer; }
+.voice .done { flex: 1.45; justify-content: center; gap: 7px; color: var(--k-bg); background: var(--k-acc); }
 /* keys */
 .keys { padding: 6px 3px 0; display: grid; gap: 9px; }
 .row { display: flex; gap: 5px; justify-content: center; padding: 0 2px; }
@@ -662,6 +673,40 @@ svg.i.dictation { width: 24px; height: 24px; }
       </div>
       <figcaption><b>Next sentence</b>Tap Paste on the left for the current copy. Hold it for clipboard history. Tap the mic on the right to dictate. Hold it for <a href="#settings">Settings</a>.</figcaption>
     </figure>
+    <figure id="dictation">
+      <div class="ph">
+        <div class="app">
+          <div class="appbar"><span class="av">L</span>Léa · Messages</div>
+          <div class="bub">Tu viens au ciné ce soir ?</div>
+          <div class="field"><span class="t"><span id="dictated"></span><span class="caret"></span></span><span class="send"></span></div>
+        </div>
+        <div class="kb voice">
+          <header><span>🇫🇷</span><strong>Listening</strong><time>0:12</time></header>
+          <div class="levels" aria-hidden="true"></div>
+          <div class="phrase">Je peux te retrouver devant le cinéma à sept heures</div>
+          <footer><button>Cancel</button><button class="done"><svg class="i" viewBox="0 0 24 24"><path d="M4 12l5 5L20 6"/></svg>Done</button></footer>
+        </div>
+        <div class="kb" hidden>
+          <div class="sugg"><div>Tu</div><div class="mid">Je</div><div>On</div></div>
+          <div class="keys" data-space="Français"></div>
+        </div>
+      </div>
+      <figcaption><b>Dictation</b>Pause between phrases. Done inserts the words. Cancel discards them. Tap the mic to try the preview again. See <a href="#dictation-fix">word corrections</a>.</figcaption>
+    </figure>
+    <figure id="dictation-fix">
+      <div class="ph">
+        <div class="app">
+          <div class="appbar"><span class="av">L</span>Léa · Messages</div>
+          <div class="bub">Tu viens au ciné ce soir ?</div>
+          <div class="field"><span class="t">On se retrouve à <span id="misheard">c<span class="caret"></span>ette</span> heures.</span><span class="send"></span></div>
+        </div>
+        <div class="kb">
+          <div class="sugg"><div>ses</div><div class="mid">sept</div><div>ces</div></div>
+          <div class="keys" data-space="Français"></div>
+        </div>
+      </div>
+      <figcaption><b>Dictation · Fix a word</b>Tap a word in the text field to see suggestions. Try <bdi>sept</bdi> here. Select a word to type or dictate its replacement.</figcaption>
+    </figure>
     <figure id="history">
       <div class="ph">
         <div class="app">
@@ -1050,6 +1095,29 @@ for (const bar of document.querySelectorAll('.sugg:not(.tall)')) {
   bar.insertAdjacentHTML('afterbegin', '<span aria-label="Paste"><svg class="i"><use href="#paste"/></svg></span>');
   bar.insertAdjacentHTML('beforeend', '<span aria-label="Dictation, hold for Settings"><svg class="i dictation"><use href="#mic-settings"/></svg></span>');
 }
+const voice = document.querySelector('#dictation .voice');
+for (const choice of document.querySelectorAll('#dictation-fix .sugg div')) {
+  choice.style.cursor = 'pointer';
+  choice.onclick = () => document.querySelector('#misheard').textContent = choice.textContent;
+}
+const letters = voice.nextElementSibling;
+for (const height of [4,4,6,12,22,14,6,4,9,17,36,24,14,28,18,10,6,4,4,6,9,19,30,42,26,17,11,6,9,17,25,13,8,4,4]) {
+  const bar = document.createElement('i');
+  bar.style.height = height + 'px';
+  voice.querySelector('.levels').append(bar);
+}
+function finishVoice(keep) {
+  document.querySelector('#dictated').textContent = keep ? voice.querySelector('.phrase').textContent + ' ' : '';
+  voice.hidden = true;
+  letters.hidden = false;
+}
+voice.querySelector('button').onclick = () => finishVoice(false);
+voice.querySelector('.done').onclick = () => finishVoice(true);
+letters.querySelector('.sugg span:last-child').onclick = () => {
+  letters.hidden = true;
+  voice.hidden = false;
+  document.querySelector('#dictated').textContent = '';
+};
 const picker = document.querySelector('select');
 const previews = [...document.querySelectorAll('.wrap > figure, .wrap > section')];
 for (const preview of previews) {

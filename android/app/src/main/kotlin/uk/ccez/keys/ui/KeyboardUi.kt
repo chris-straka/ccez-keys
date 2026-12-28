@@ -83,7 +83,6 @@ import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.animation.core.animateFloat
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -155,7 +154,8 @@ fun KeyboardUi(ui: UiState, typist: Typist) {
         Column(Modifier.fillMaxWidth()) {
             // The tabs and grid share one selection for this opening of the picker.
             val picker = remember(ui.panel) { FacePickerState() }
-            if (ui.ask == null) BarRow(ui, typist, version, picker)
+            // The Tools mic must keep receiving the held finger until release.
+            if (ui.ask == null && (panel != Panel.VOICE || ui.voice?.held == true)) BarRow(ui, typist, version, picker)
             // Faces replace only the letter rows. Keep the measured keyboard and its
             // bottom row mounted so neither the app nor the punctuation shifts.
             AnimatedContent(panel, transitionSpec = { fadeIn(tween(120)) togetherWith fadeOut(tween(90)) }, label = "panel") { target ->
@@ -772,57 +772,6 @@ private fun MicButton(typist: Typist) {
             },
         contentAlignment = Alignment.Center,
     ) { Icon(Icons.mic, "Dictation", tint = Colors.muted, modifier = Modifier.size(20.dp)) }
-}
-
-@Composable
-private fun VoicePanel(ui: UiState, typist: Typist) {
-    val v = ui.voice ?: return
-    val ctx = LocalContext.current
-    val pulse by androidx.compose.animation.core.rememberInfiniteTransition(label = "mic").animateFloat(
-        initialValue = 1f,
-        targetValue = 1.12f,
-        animationSpec = androidx.compose.animation.core.infiniteRepeatable(tween(700), androidx.compose.animation.core.RepeatMode.Reverse),
-        label = "pulse",
-    )
-    Column(
-        Modifier.fillMaxWidth().height(ui.keysHeightDp.dp).padding(16.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(14.dp, Alignment.CenterVertically),
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(Langs.of(ctx, v.lang)?.flag ?: v.lang, fontSize = 20.sp)
-            if (v.whisper) Text("  Whisper", color = Colors.muted, fontSize = 12.sp)
-        }
-        Text(
-            when (v.problem) {
-                "mic" -> "Allow the microphone"
-                "none" -> "Didn't catch that"
-                "whisper" -> "Whisper isn't ready"
-                "download" -> "Downloading"
-                "error" -> "Couldn't listen"
-                else -> v.heard
-            },
-            color = if (v.problem != null) Colors.muted else Colors.fg,
-            fontSize = 17.sp,
-            maxLines = 3,
-            textAlign = TextAlign.Center,
-            modifier = Modifier.combinedClickableCompat {
-                if (v.problem == "mic") ctx.startActivity(android.content.Intent(ctx, uk.ccez.keys.MainActivity::class.java).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
-            },
-        )
-        Box(
-            Modifier.size(64.dp).let { if (v.listening) it.graphicsLayer { scaleX = pulse; scaleY = pulse } else it }
-                .clip(RoundedCornerShape(32.dp)).background(if (v.listening) Colors.accent else Colors.key)
-                .combinedClickableCompat {
-                    when {
-                        v.listening -> typist.voice.stopListening()
-                        v.problem != null && v.problem != "mic" -> typist.voice.start(v.lang)
-                        else -> typist.voice.close()
-                    }
-                },
-            contentAlignment = Alignment.Center,
-        ) { Icon(Icons.mic, "Stop", tint = if (v.listening) Color(0xFF1A1A1A) else Colors.fg, modifier = Modifier.size(28.dp)) }
-    }
 }
 
 // --- drawing a character ---

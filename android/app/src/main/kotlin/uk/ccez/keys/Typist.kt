@@ -1,5 +1,7 @@
 package uk.ccez.keys
 
+import uk.ccez.keys.learn.SpokenChoice
+import uk.ccez.keys.learn.spokenReplacement
 import uk.ccez.keys.learn.ImageDelivery
 import uk.ccez.keys.learn.Emoji
 import uk.ccez.keys.learn.Review
@@ -54,20 +56,31 @@ class Typist(private val service: KeysService, private val ui: UiState) : Keyboa
     val voice = uk.ccez.keys.learn.Voice(
         service,
         onState = { v -> ui.voice = v; ui.panel = if (v != null) Panel.VOICE else if (ui.panel == Panel.VOICE) Panel.KEYS else ui.panel },
-        onText = { t -> dictated(t) },
+        onText = ::dictated,
     )
 
+    private var spokenChoices = emptyList<SpokenChoice>()
+
     /** Dictated text, spaced and capitalised like typed text. */
-    private fun dictated(text: String) {
+    private fun dictated(text: String, choices: List<SpokenChoice>) {
         // Never into a password field (the field may have changed while Whisper worked).
         if (password) return
         val ic = ic ?: return
         acted()
         endWord(correct = false)
+        ui.tools = false
+        val selected = ic.getSelectedText(0)?.toString().orEmpty()
         val before = ic.getTextBeforeCursor(1, 0)?.toString().orEmpty()
-        var t = text.trim()
-        if (shift != Shift.OFF && t.isNotEmpty()) t = t[0].uppercase() + t.substring(1)
-        ic.commitText((if (before.isNotEmpty() && !before[0].isWhitespace()) " " else "") + t + " ", 1)
+        val prefix = if (selected.isEmpty() && before.isNotBlank() && !noSpaces()) " " else ""
+        val insert = if (selected.isNotEmpty()) spokenReplacement(selected, text) else {
+            val words = if (shift == Shift.OFF) text.trim() else text.trim().replaceFirstChar(Char::uppercase)
+            prefix + words + if (noSpaces()) "" else " "
+        }
+        val start = if (choices.isEmpty() || noLearn || noCorrect) null else selectionNow()?.let { minOf(it.first, it.second) }
+        if (ic.commitText(insert, 1) && start != null && start >= 0) {
+            val offset = start + insert.takeWhile { it.isWhitespace() }.length
+            spokenChoices = choices.map { it.copy(start = offset + it.start) }
+        }
         updateShift()
         updateBar()
     }
@@ -185,6 +198,7 @@ class Typist(private val service: KeysService, private val ui: UiState) : Keyboa
     /** The last key was delete: the text is being taken back, the AI not asked about it yet. */
     private var deleting = false
     private fun acted() {
+        spokenChoices = emptyList()
         actedAt = SystemClock.uptimeMillis()
         editingWord = false
         deleting = false
@@ -202,6 +216,7 @@ class Typist(private val service: KeysService, private val ui: UiState) : Keyboa
     private var inbox: kotlinx.coroutines.Job? = null
 
     fun start(info: EditorInfo) {
+        spokenChoices = emptyList()
         voice.close()
         inbox?.cancel()
         editingWord = false
@@ -328,6 +343,7 @@ class Typist(private val service: KeysService, private val ui: UiState) : Keyboa
     }
 
     fun finish() {
+        spokenChoices = emptyList()
         inbox?.cancel()
         strip.leaveField()
         lastSuggest = null
@@ -1328,7 +1344,17 @@ class Typist(private val service: KeysService, private val ui: UiState) : Keyboa
                 ic?.getSelectedText(0).isNullOrEmpty()) {
                 // Backspace in committed text asks for fixes just like a cursor tap.
                 val edits = if (editingWord || deleting || head.isNotEmpty()) {
-                    engine.correctionsAt(lang, before, tail, head)
+                    val fixes = engine.correctionsAt(lang, before, tail, head)
+                    val spoken = if (editingWord && spokenChoices.isNotEmpty()) {
+                        val cursor = selectionNow()?.first
+                        spokenChoices.firstOrNull { it.start + tail.length == cursor && it.word.equals(whole, true) }
+                    } else null
+                    if (spoken == null) fixes else {
+                        val suggestions = spoken.alternatives.map {
+                            if (whole.first().isUpperCase()) it.replaceFirstChar(Char::uppercase) else it
+                        }
+                        (suggestions + fixes).distinctBy { it.lowercase() }
+                    }
                 } else emptyList()
                 val offered = if (edits.isNotEmpty() || editingWord || head.isNotEmpty()) edits else {
                     // Keep completions for partial words when there is no whole-word fix.

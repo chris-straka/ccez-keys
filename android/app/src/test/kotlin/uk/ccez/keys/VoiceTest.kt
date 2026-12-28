@@ -4,7 +4,11 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import uk.ccez.keys.learn.SpeechPause
+import uk.ccez.keys.learn.SpokenChoice
+import uk.ccez.keys.learn.speechChoices
+import uk.ccez.keys.learn.spokenReplacement
+import uk.ccez.keys.learn.SpeechLevel
+import uk.ccez.keys.learn.SpeechDraft
 import uk.ccez.keys.learn.installedSpeechTag
 
 class VoiceTest {
@@ -24,35 +28,87 @@ class VoiceTest {
         assertEquals(null, installedSpeechTag("zh", listOf("cmn-Hant-TW", "zh-TW")))
     }
 
-    private fun SpeechPause.feed(frames: Int, level: Int = 0): Boolean {
+    private fun SpeechLevel.feed(frames: Int, level: Int = 0): Float {
         val chunk = ByteArray(640 * frames) { (if (it % 2 == 0) level else level shr 8).toByte() }
-        return ended(chunk, chunk.size)
+        return read(chunk, chunk.size)
     }
 
     @Test fun noTranscriptionForSilenceOrAnIsolatedTap() {
-        val p = SpeechPause()
-        assertFalse(p.feed(1, 12000))
-        assertFalse(p.feed(348, 60))
-        assertTrue(p.feed(1))
+        val p = SpeechLevel()
+        assertEquals(1f, p.feed(1, 12000))
+        assertEquals(0f, p.feed(450))
         assertFalse(p.heard)
     }
 
-    @Test fun shortPausesDontEndAnUtterance() {
-        val p = SpeechPause()
-        assertFalse(p.feed(6, -1800))
-        assertFalse(p.feed(40))
-        assertFalse(p.feed(8, 600))
+    @Test fun meterFollowsRealAudioAcrossLongPauses() {
+        val p = SpeechLevel()
+        assertEquals(0f, p.feed(500))
+        assertTrue(p.feed(6, -1800) > 0.5f)
+        assertEquals(0f, p.feed(500))
         assertTrue(p.heard)
-        assertFalse(p.feed(54))
-        assertTrue(p.feed(1))
+        assertTrue(p.feed(8, 600) in 0.1f..0.2f)
     }
 
-    @Test fun readBoundariesDontChangeThePause() {
-        val p = SpeechPause()
+    @Test fun readBoundariesDontChangeSpeechDetection() {
+        val p = SpeechLevel()
         val speech = ByteArray(3210) { if (it % 2 == 0) 0 else 10 }
-        assertFalse(p.ended(speech, 1560))
-        assertFalse(p.ended(speech, 1640))
+        p.read(speech, 1560)
+        assertFalse(p.heard)
+        p.read(speech, 1640)
         assertTrue(p.heard)
-        assertTrue(p.feed(55))
+    }
+
+    @Test fun partialsAreRevisedAndNoMatchPreservesTheDraft() {
+        val draft = SpeechDraft("fr")
+        draft.preview("On")
+        draft.preview("On peut")
+        draft.endPhrase("On peut se voir")
+        draft.endPhrase()
+        draft.preview("demain")
+        draft.preview("")
+        assertEquals("On peut se voir demain", draft.text)
+        draft.endPhrase("")
+        draft.endPhrase("à midi")
+        assertEquals("On peut se voir demain à midi", draft.text)
+    }
+
+    @Test fun repeatedWordsAndLongMessagesSurvive() {
+        val draft = SpeechDraft("hi")
+        repeat(400) { draft.endPhrase("बार बार") }
+        assertEquals(List(800) { "बार" }.joinToString(" "), draft.text)
+    }
+
+    @Test fun keepPunctuationAndJoinWithoutSpacesWhereAppropriate() {
+        val draft = SpeechDraft("ja")
+        draft.endPhrase("明日は")
+        draft.preview("花火です。")
+        assertEquals("明日は花火です。", draft.text)
+        val fr = SpeechDraft("fr")
+        fr.endPhrase("Demain")
+        fr.endPhrase(", à midi.")
+        assertEquals("Demain, à midi.", fr.text)
+    }
+
+    @Test fun alternativeMatchesTheExactWordEvenAfterSeveralPhrases() {
+        val draft = SpeechDraft("fr")
+        draft.endPhrase("Cette fois,")
+        val phrase = " à cette heure."
+        val choices = speechChoices(phrase, listOf("à sept heures.", "à sept heure.", "à ses heure."),
+            listOf(SpokenChoice(3, "cette", listOf("sept", "cette", "ces", "ces mots"))))
+        draft.endPhrase(phrase, choices)
+        val choice = draft.choices.single()
+        assertEquals(draft.text.indexOf("cette"), choice.start)
+        assertEquals(listOf("sept", "ces", "ses"), choice.alternatives)
+    }
+
+    @Test fun noSuggestionCanRewriteTheRestOfThePhrase() {
+        assertTrue(speechChoices("Je viens", listOf("On part", "Je reviens demain"),
+            listOf(SpokenChoice(0, "Je viens", listOf("Viens")))).isEmpty())
+    }
+
+    @Test fun redictatingASelectionDoesNotInsertExtraSpaces() {
+        assertEquals("sept", spokenReplacement("cette", " sept "))
+        assertEquals("Sept ", spokenReplacement("Cette ", "sept"))
+        assertEquals("花火", spokenReplacement("花見", "花火"))
     }
 }

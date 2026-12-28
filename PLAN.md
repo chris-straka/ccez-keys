@@ -14,14 +14,19 @@
   signal a completed review upload. Keys verifies the sender, syncs through
   its own connection and replaces a stale review in place.
 
-# Android dictation, 2026-12-21
+# Android dictation, 2026-12-28
 
 - Tap the mic for the space bar's language. Use the installed Android
   speech pack first. Fall back to ccez-whisper for missing packs or
   when no on-device recogniser is available. Keep speech offline.
-- End automatic Whisper capture on a pause or a tap on Stop. A hold
-  on the plain mic in Tools records until release. Holding the shared
-  mic still opens Settings.
+- Tap for a draft. Keep listening through pauses until Done, with
+  a visible mic state, elapsed time, input levels and Cancel. Keep
+  the last nonempty phrase when recognition times out or finds no match.
+  Preserve Whisper's ten-minute capture limit. A hold on the plain mic
+  in Tools records until release. Holding the shared mic opens Settings.
+- On a cursor tap in the inserted phrase, prefer speech alternatives
+  for that word when available. Dictating over a selection replaces it
+  in place. Keep recognition alternatives in memory only for this field.
 - Ignore silence and discard pending speech when the field changes.
 
 # Android review while typing, 2026-12-21

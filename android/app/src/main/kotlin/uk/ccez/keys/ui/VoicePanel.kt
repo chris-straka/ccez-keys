@@ -1,0 +1,170 @@
+package uk.ccez.keys.ui
+
+import android.content.Intent
+import android.os.SystemClock
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.delay
+import uk.ccez.keys.Colors
+import uk.ccez.keys.MainActivity
+import uk.ccez.keys.Typist
+import uk.ccez.keys.UiState
+import uk.ccez.keys.learn.Voice
+import uk.ccez.keys.learn.VoicePhase
+import uk.ccez.keys.learn.VoiceState
+
+@Composable
+internal fun VoicePanel(ui: UiState, typist: Typist) {
+    val v = ui.voice ?: return
+    val ctx = LocalContext.current
+    val voice = typist.voice
+    val held = v.held && v.phase == VoicePhase.LISTENING
+    val listening = v.phase == VoicePhase.LISTENING
+    val finishing = v.phase == VoicePhase.FINISHING
+    val status = when (v.phase) {
+        VoicePhase.STARTING -> if (v.startedAt == 0L) "Starting…" else "Resuming…"
+        VoicePhase.LISTENING -> "Listening"
+        VoicePhase.PROCESSING -> "Processing…"
+        VoicePhase.FINISHING -> "Finishing…"
+        VoicePhase.ERROR -> when (v.problem) {
+            "mic" -> "Allow the microphone"
+            "none" -> "Didn't catch that"
+            "whisper" -> "Whisper isn't ready"
+            else -> if (v.heard.isEmpty()) "Couldn't listen" else "Listening stopped"
+        }
+    }
+    Column(
+        Modifier.fillMaxWidth().height(ui.keysHeightDp.dp + if (v.held) 0.dp else 46.dp)
+            .padding(horizontal = 20.dp, vertical = 14.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+            Text(Langs.of(ctx, v.lang)?.flag ?: v.lang, fontSize = 19.sp, modifier = Modifier.align(Alignment.CenterStart))
+            Row(
+                Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                horizontalArrangement = Arrangement.spacedBy(7.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (listening) Box(Modifier.size(8.dp).background(Colors.accent, CircleShape))
+                Text(status, color = if (listening) Colors.accent else Colors.fg, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
+            }
+            if (v.problem == null) VoiceTimer(v, Modifier.align(Alignment.CenterEnd))
+        }
+        if (v.problem == null && !finishing) Levels(voice, listening)
+        Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+            val scroll = rememberScrollState()
+            LaunchedEffect(v.heard, scroll.maxValue) { scroll.scrollTo(scroll.maxValue) }
+            if (v.heard.isNotEmpty()) {
+                Text(v.heard, fontSize = 18.sp, lineHeight = 24.sp, color = Colors.fg, textAlign = TextAlign.Center,
+                    modifier = Modifier.verticalScroll(scroll))
+            } else if (v.whisper && v.problem == null) {
+                Text("Whisper", fontSize = 14.sp, color = Colors.muted)
+            }
+        }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            VoiceAction("Cancel", Modifier.weight(1f), primary = false) { voice.close() }
+            when {
+                finishing || held -> Unit
+                v.problem == "mic" && v.heard.isEmpty() -> VoiceAction("Open Keys", Modifier.weight(1.45f)) {
+                    voice.close()
+                    ctx.startActivity(Intent(ctx, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                }
+                v.problem != null && v.heard.isEmpty() -> VoiceAction("Try again", Modifier.weight(1.45f)) { voice.start(v.lang) }
+                else -> VoiceAction("Done", Modifier.weight(1.45f), check = true) { voice.stopListening() }
+            }
+        }
+    }
+}
+
+@Composable
+private fun VoiceAction(label: String, modifier: Modifier, primary: Boolean = true, check: Boolean = false, action: () -> Unit) {
+    val ink = if (primary) Colors.bg else Colors.fg
+    Row(
+        modifier.height(48.dp).clip(CircleShape).background(if (primary) Colors.accent else Colors.key)
+            .clickable(role = Role.Button, onClick = action),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(7.dp, Alignment.CenterHorizontally),
+    ) {
+        if (check) Icon(Icons.check, null, tint = ink, modifier = Modifier.size(20.dp))
+        Text(label, color = ink, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+    }
+}
+
+@Composable
+private fun VoiceTimer(v: VoiceState, modifier: Modifier) {
+    var seconds by remember(v.startedAt) { mutableIntStateOf(0) }
+    LaunchedEffect(v.startedAt, v.phase == VoicePhase.FINISHING) {
+        if (v.startedAt == 0L || v.phase == VoicePhase.FINISHING) return@LaunchedEffect
+        while (true) {
+            val elapsed = SystemClock.elapsedRealtime() - v.startedAt
+            seconds = (elapsed / 1000).toInt()
+            delay(1000 - elapsed % 1000)
+        }
+    }
+    Text("${seconds / 60}:${(seconds % 60).toString().padStart(2, '0')}", color = Colors.muted, fontSize = 14.sp, modifier = modifier)
+}
+
+/** Recent mic levels, sampled on the drawing side so only the meter redraws. */
+@Composable
+private fun Levels(voice: Voice, listening: Boolean) {
+    val bars = remember { FloatArray(35) }
+    var cursor by remember { mutableIntStateOf(0) }
+    LaunchedEffect(listening) {
+        if (!listening) {
+            bars.fill(0f)
+            cursor = 0
+            return@LaunchedEffect
+        }
+        while (true) {
+            bars[cursor] = voice.level()
+            cursor = (cursor + 1) % bars.size
+            delay(80)
+        }
+    }
+    Canvas(Modifier.widthIn(max = 280.dp).fillMaxWidth().height(42.dp)) {
+        val step = size.width / bars.size
+        val width = step * 0.5f
+        for (i in bars.indices) {
+            val h = bars[(cursor + i) % bars.size] * (size.height - width) / 2
+            val x = (i + 0.5f) * step
+            drawLine(if (listening) Colors.accent else Colors.dim, Offset(x, center.y - h),
+                Offset(x, center.y + h), width, StrokeCap.Round)
+        }
+    }
+}

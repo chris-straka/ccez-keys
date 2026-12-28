@@ -29,12 +29,22 @@ Hold it again to close history. Tap the [mic on the right](docs/layout.html#clip
 to dictate or hold it for Settings. Tap the gear to close Settings.
 When dictation is off or you're entering a password, the gear opens Settings.
 
-Dictation follows the language on the space bar. Keys uses Android's
-on-device recognizer when its speech pack is installed. Otherwise,
-[ccez-whisper](https://github.com/chris-straka/ccez-whisper) listens
-offline and inserts the words when you pause or tap Stop. Open Whisper
-once to download its multilingual model. Swipe the suggestions for
-the camera and a plain mic. Hold that mic to use Whisper until you let go.
+[Dictation](docs/layout.html#dictation) follows the language on the space
+bar. Tap the mic and wait for **Listening**. The timer shows elapsed time.
+The bars respond to sound when the recognizer reports levels. Pause between
+phrases, then tap **Done** to insert the draft or **Cancel** to discard it.
+Android's on-device recognizer can briefly process a phrase and resume.
+Wait for **Listening** before speaking again. Leaving the field cancels the draft.
+
+[Tap a word](docs/layout.html#dictation-fix) in the field for suggestions.
+Keys puts available speech alternatives ahead of spelling fixes. Select a word
+to type over it or tap the mic and dictate a replacement.
+
+Without an installed Android speech pack, Keys records offline for
+[ccez-whisper](https://github.com/chris-straka/ccez-whisper). It transcribes
+when you tap Done or reach its ten-minute recording limit. Open Whisper
+once to download its multilingual model. Swipe the suggestions for the
+camera and a plain mic. Hold that mic to use Whisper until you let go.
 
 The middle suggests sentence starters on a new line and after a sentence. Over
 time, words you often start with move up the list.
