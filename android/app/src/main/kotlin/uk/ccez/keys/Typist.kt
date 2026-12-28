@@ -40,6 +40,12 @@ sealed interface Bar {
     }
 }
 
+/** Only a field explicitly offering Send can send hands-free. */
+internal fun dictationSendAllowed(enabled: Boolean, privateField: Boolean, inputType: Int, options: Int): Boolean =
+    enabled && !privateField && (inputType and InputType.TYPE_MASK_CLASS) == InputType.TYPE_CLASS_TEXT &&
+        (options and EditorInfo.IME_MASK_ACTION) == EditorInfo.IME_ACTION_SEND &&
+        (options and EditorInfo.IME_FLAG_NO_ENTER_ACTION) == 0
+
 /**
  * Turns keys into text: the word being typed stays "composing" (underlined
  * in the app) until a space or a mark ends it, and then it's corrected if
@@ -56,13 +62,24 @@ class Typist(private val service: KeysService, private val ui: UiState) : Keyboa
     val voice = uk.ccez.keys.learn.Voice(
         service,
         onState = { v -> ui.voice = v; ui.panel = if (v != null) Panel.VOICE else if (ui.panel == Panel.VOICE) Panel.KEYS else ui.panel },
+        canAutoSend = ::canAutoSend,
         onText = ::dictated,
     )
 
     private var spokenChoices = emptyList<SpokenChoice>()
 
+    private fun canAutoSend(): Boolean {
+        val info = editor ?: return false
+        if (!dictationSendAllowed(app.flag("dictation.auto_send"), noLearn, info.inputType, info.imeOptions) ||
+            service.currentInputEditorInfo !== info || !service.isInputViewShown) return false
+        val connection = service.currentInputConnection ?: return false
+        // Don't submit an existing message, a selection, or a field we can't inspect.
+        return connection.getTextBeforeCursor(1, 0)?.isEmpty() == true &&
+            connection.getTextAfterCursor(1, 0)?.isEmpty() == true && connection.getSelectedText(0).isNullOrEmpty()
+    }
+
     /** Dictated text, spaced and capitalised like typed text. */
-    private fun dictated(text: String, choices: List<SpokenChoice>) {
+    private fun dictated(text: String, choices: List<SpokenChoice>, send: Boolean) {
         // Never into a password field (the field may have changed while Whisper worked).
         if (password) return
         val ic = ic ?: return
@@ -77,7 +94,11 @@ class Typist(private val service: KeysService, private val ui: UiState) : Keyboa
             prefix + words + if (noSpaces()) "" else " "
         }
         val start = if (choices.isEmpty() || noLearn || noCorrect) null else selectionNow()?.let { minOf(it.first, it.second) }
-        if (ic.commitText(insert, 1) && start != null && start >= 0) {
+        val committed = ic.commitText(if (send) insert.trimEnd() else insert, 1)
+        if (committed && send && service.currentInputEditorInfo === editor) {
+            ic.performEditorAction(EditorInfo.IME_ACTION_SEND)
+        }
+        if (committed && !send && start != null && start >= 0) {
             val offset = start + insert.takeWhile { it.isWhitespace() }.length
             spokenChoices = choices.map { it.copy(start = offset + it.start) }
         }

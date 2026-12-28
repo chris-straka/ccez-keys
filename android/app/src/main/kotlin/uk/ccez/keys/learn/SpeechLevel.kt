@@ -41,11 +41,15 @@ internal class SpeechAudio(private val held: Boolean) {
     val full get() = total >= 16_000 * 2 * 600
     @Volatile var level = 0f
         private set
+    @Volatile var phrasesStarted = 0
+        private set
 
     fun append(pcm: ByteArray, n: Int): ByteArray? {
         bytes.write(pcm, 0, n)
         total += n
+        val wasSpeaking = meter.heard
         level = meter.read(pcm, n)
+        if (!wasSpeaking && meter.heard) phrasesStarted++
         if (held) return null
         if (meter.betweenPhrases) return drain()
         // Keep a little lead-in while waiting, instead of transcribing minutes of silence.

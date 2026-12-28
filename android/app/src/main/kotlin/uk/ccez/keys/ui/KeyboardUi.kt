@@ -1001,6 +1001,7 @@ private fun SettingsMain(version: Int, go: (Page) -> Unit) {
             Triple(Icons.clip, "Clipboard", "buttons.clipboard"),
             Triple(Icons.face, "Face key", "buttons.face"),
             Triple(Icons.mic, "Dictation", "buttons.mic"),
+            Triple(Icons.sendUp, "Auto-send", "dictation.auto_send"),
             Triple(Icons.cam, "Camera text", "buttons.camera"),
             Triple(Icons.tr, "Translate", "learning.strip"),
             // A word tapped in the strip, copied (owner, 2026-11-12).

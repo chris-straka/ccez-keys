@@ -101,7 +101,10 @@ internal fun VoicePanel(ui: UiState, typist: Typist) {
                 if (listening) Box(Modifier.size(8.dp).background(Colors.accent, CircleShape))
                 Text(status, color = if (listening) Colors.accent else Colors.fg, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
             }
-            if (v.problem == null) VoiceTimer(v, Modifier.align(Alignment.CenterEnd))
+            if (v.sendIn > 0) {
+                Text("Send in ${v.sendIn}s", color = Colors.accent, fontSize = 14.sp,
+                    modifier = Modifier.align(Alignment.CenterEnd).semantics { liveRegion = LiveRegionMode.Polite })
+            } else if (v.problem == null) VoiceTimer(v, Modifier.align(Alignment.CenterEnd))
         }
         if (selected != null) {
             Row(Modifier.fillMaxWidth().height(42.dp), horizontalArrangement = Arrangement.spacedBy(5.dp, Alignment.End)) {

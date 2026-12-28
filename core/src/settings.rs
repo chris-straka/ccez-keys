@@ -45,6 +45,7 @@ pub const DEFS: &[Def] = &[
     Def { key: "buttons.face", kind: Kind::Bool, default: || json!(true), about: "The face key (emoji and kaomoji)." },
     Def { key: "buttons.camera", kind: Kind::Bool, default: || json!(true), about: "Camera text: read a sign, a menu or a screenshot." },
     Def { key: "buttons.mic", kind: Kind::Bool, default: || json!(true), about: "Tap the mic to dictate. Hold for Settings. Swipe the suggestions and hold the plain mic for Whisper." },
+    Def { key: "dictation.auto_send", kind: Kind::Bool, default: || json!(false), about: "Send dictation after a four-second countdown in empty message fields with a Send action." },
     Def { key: "typing.autocorrect", kind: Kind::Bool, default: || json!(true), about: "Correct the word on space." },
     Def { key: "typing.capitals", kind: Kind::Bool, default: || json!(true), about: "Capital at the start of a sentence." },
     Def { key: "typing.double_space_period", kind: Kind::Bool, default: || json!(true), about: "Two spaces type a period." },
@@ -194,6 +195,15 @@ pub fn schema() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn automatic_dictation_send_requires_opt_in() {
+        let key = "dictation.auto_send";
+        let mut settings = Settings::from_json("{}");
+        assert_eq!(settings.get(key), Some(&json!(false)));
+        settings.set(key, json!(true)).unwrap();
+        assert!(Settings::from_json(&settings.to_json()).bool(key));
+    }
 
     #[test]
     fn the_ai_is_deepseek_by_default_and_an_old_provider_choice_is_dropped() {

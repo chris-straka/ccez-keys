@@ -1,5 +1,7 @@
 package uk.ccez.keys
 
+import android.text.InputType
+import android.view.inputmethod.EditorInfo
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -13,6 +15,20 @@ import uk.ccez.keys.learn.SpeechDraft
 import uk.ccez.keys.learn.installedSpeechTag
 
 class VoiceTest {
+    @Test fun autoSendIsOptInAndOnlyForAnExplicitMessageAction() {
+        val text = InputType.TYPE_CLASS_TEXT
+        val send = EditorInfo.IME_ACTION_SEND
+        assertTrue(dictationSendAllowed(true, false, text, send))
+        assertFalse(dictationSendAllowed(false, false, text, send))
+        assertFalse(dictationSendAllowed(true, true, text, send))
+        assertFalse(dictationSendAllowed(true, false, InputType.TYPE_CLASS_NUMBER, send))
+        for (other in listOf(EditorInfo.IME_ACTION_GO, EditorInfo.IME_ACTION_DONE,
+            EditorInfo.IME_ACTION_NEXT, EditorInfo.IME_ACTION_SEARCH, EditorInfo.IME_ACTION_NONE,
+            EditorInfo.IME_ACTION_UNSPECIFIED, send or EditorInfo.IME_FLAG_NO_ENTER_ACTION)) {
+            assertFalse(dictationSendAllowed(true, false, text, other))
+        }
+    }
+
     @Test fun preferOnlyInstalledPacksForTheRequestedLanguage() {
         assertEquals(null, installedSpeechTag("fr", emptyList()))
         assertEquals(null, installedSpeechTag("fr", listOf("de-DE", "fi-FI")))
@@ -203,10 +219,13 @@ class VoiceTest {
         val speech = ByteArray(3200) { if (it % 2 == 0) 0 else 10 }
         val quiet = ByteArray(3200)
         repeat(100) { assertEquals(null, audio.append(quiet, quiet.size)) }
-        repeat(2) {
+        assertEquals(0, audio.phrasesStarted)
+        repeat(2) { index ->
             assertEquals(null, audio.append(speech, speech.size))
+            assertEquals(index + 1, audio.phrasesStarted)
             repeat(8) { assertEquals(null, audio.append(quiet, quiet.size)) }
             val phrase = audio.append(quiet, quiet.size)
+            assertEquals(index + 1, audio.phrasesStarted)
             assertTrue(phrase != null && phrase.any { it != 0.toByte() })
             assertFalse(audio.full)
         }

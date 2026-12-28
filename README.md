@@ -38,6 +38,14 @@ Keys suggests a period in the draft. A lowercase continuation keeps the space.
 Android's on-device recognizer can briefly process a phrase and resume.
 Wait for **Listening** before speaking again. Leaving the field cancels the draft.
 
+For hands-free messages, hold the mic to open [Settings](docs/layout.html#settings)
+and turn on **Auto-send** next to **Dictation**. It starts off disabled.
+In an empty message field that offers Android's Send action, a completed phrase
+starts a four-second countdown. Speak again to restart it after your next
+phrase. Tap a word to stop the countdown and edit. Tap **✓** to insert the
+draft without sending or **×** to discard it. If you see no countdown,
+use **✓**. Private fields, existing drafts and hold-to-record stay manual.
+
 [Tap a word in the draft](docs/layout.html#dictation-live) while dictating.
 Pick a suggestion or tap the keyboard icon to type a replacement.
 The top **✓** applies the edit. The back arrow returns to the choices.

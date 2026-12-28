@@ -227,6 +227,8 @@ svg.i.dictation { width: 24px; height: 24px; }
 .tg .sw::after { content: ""; position: absolute; top: 2px; left: 2px; width: 14px; height: 14px; border-radius: 50%; background: #8a8a8a; }
 .tg .sw.on { background: #6b3a36; }
 .tg .sw.on::after { left: 16px; background: var(--k-acc); }
+.tg[role=switch] { cursor: pointer; min-height: 38px; }
+.voice time.sending { color: var(--k-acc); }
 .tg.off { color: var(--k-dim); }
 .chips { display: flex; flex-wrap: wrap; gap: 6px; }
 .chips span { font-size: 12.5px; background: #232325; border-radius: 14px; padding: 4px 10px; }
@@ -309,6 +311,7 @@ svg.i.dictation { width: 24px; height: 24px; }
 
 <svg width="0" height="0" style="position:absolute" aria-hidden="true">
   <defs>
+    <symbol id="voice-send" viewBox="0 0 24 24"><path d="M12 20V4M5 11l7-7 7 7"/></symbol>
     <symbol id="voice-accept" viewBox="0 0 24 24"><path d="M4 12l5 5L20 6"/></symbol>
     <symbol id="voice-cancel" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol>
     <symbol id="voice-type" viewBox="0 0 24 24"><path d="M4 5h16a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2z M6 9h.1M10 9h.1M14 9h.1M18 9h.1M6 12h.1M10 12h.1M14 12h.1M18 12h.1M8 15h8"/></symbol>
@@ -862,8 +865,8 @@ svg.i.dictation { width: 24px; height: 24px; }
       <div class="ph empty">
         <div class="app">
           <div class="appbar"><span class="av">M</span>Marie · Messages</div>
-          <div class="bub">Hey! Any plans this week?</div>
-          <div class="field"><span class="t">Text message<span class="caret"></span></span><span class="send"></span></div>
+          <div class="bub">On se voit cette semaine ?</div>
+          <div class="field"><span class="t">Message<span class="caret"></span></span><span class="send"></span></div>
         </div>
         <div class="kb">
           <div class="tools">
@@ -876,17 +879,13 @@ svg.i.dictation { width: 24px; height: 24px; }
             <h4>Buttons</h4>
             <div class="grid2">
               <div class="tg"><svg class="i"><use href="#clip"/></svg>Clipboard<span class="sw on"></span></div>
-              <div class="tg"><svg class="i"><use href="#smile"/></svg>Emoji<span class="sw on"></span></div>
-              <div class="tg"><svg class="i"><use href="#kao"/></svg>Kaomoji<span class="sw on"></span></div>
+              <div class="tg"><svg class="i"><use href="#smile"/></svg>Face key<span class="sw on"></span></div>
               <div class="tg"><svg class="i"><use href="#mic"/></svg>Dictation<span class="sw on"></span></div>
-              <div class="tg"><svg class="i"><use href="#tr"/></svg>Translate<span class="sw on"></span></div>
-              <div class="tg"><svg class="i"><use href="#spark"/></svg>AI<span class="sw on"></span></div>
-              <div class="tg"><svg class="i"><use href="#book"/></svg>Words<span class="sw on"></span></div>
+              <div id="auto-send" class="tg" role="switch" aria-checked="false" tabindex="0"><svg class="i"><use href="#voice-send"/></svg>Auto-send<span class="sw"></span></div>
               <div class="tg"><svg class="i"><use href="#cam"/></svg>Camera text<span class="sw on"></span></div>
+              <div class="tg"><svg class="i"><use href="#tr"/></svg>Translate<span class="sw on"></span></div>
+              <div class="tg"><svg class="i"><use href="#dup"/></svg>Copy words<span class="sw on"></span></div>
               <div class="tg"><svg class="i"><use href="#vib"/></svg>Vibrate<span class="sw on"></span></div>
-              <div class="tg off"><svg class="i"><use href="#gif"/></svg>GIFs<span class="sw"></span></div>
-              <div class="tg off"><svg class="i"><use href="#num"/></svg>Numbers<span class="sw"></span></div>
-              <div class="tg off"><svg class="i"><use href="#swipe"/></svg>Swipe<span class="sw"></span></div>
             </div>
             <h4>Learning</h4>
             <div class="tg">Use Mac voices<span class="sw on"></span></div>
@@ -901,7 +900,7 @@ svg.i.dictation { width: 24px; height: 24px; }
           </div>
         </div>
       </div>
-      <figcaption><b>Settings</b>Tap the gear again to return to typing. Drag languages into preview order. Use Mac voices appears after pairing with Connect and applies across the phone apps.</figcaption>
+      <figcaption><b>Settings</b>Toggle Auto-send and open <a href="#dictation">dictation</a> to preview the countdown. Drag languages into preview order. Use Mac voices appears after pairing with Connect and applies across the phone apps.</figcaption>
     </figure>
 
   <section id="mac-menu">
@@ -1151,6 +1150,17 @@ for (const choice of document.querySelectorAll('#dictation-fix .sugg div')) {
   choice.style.cursor = 'pointer';
   choice.onclick = () => document.querySelector('#misheard').textContent = choice.textContent;
 }
+const autoSend = document.querySelector('#auto-send');
+autoSend.onclick = () => {
+  const on = autoSend.querySelector('.sw').classList.toggle('on');
+  autoSend.setAttribute('aria-checked', String(on));
+  const time = voice.querySelector('time');
+  time.classList.toggle('sending', on);
+  time.textContent = on ? 'Send in 4s' : '0:12';
+};
+autoSend.onkeydown = event => {
+  if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); autoSend.click(); }
+};
 const letters = voice.nextElementSibling;
 for (const height of [4,4,6,12,22,14,6,4,9,17,36,24,14,28,18,10,6,4,4,6,9,19,30,42,26,17,11,6,9,17,25,13,8,4,4]) {
   const bar = document.createElement('i');

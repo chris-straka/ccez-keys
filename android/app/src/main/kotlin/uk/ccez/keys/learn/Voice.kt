@@ -51,6 +51,7 @@ data class VoiceState(
     val startedAt: Long = 0,
     val problem: String? = null,
     val selected: SpokenChoice? = null,
+    val sendIn: Int = 0,
 )
 
 /** Android may list other regions or use cmn-Hans-CN for the Simplified Chinese keyboard. */
@@ -67,12 +68,18 @@ internal fun installedSpeechTag(lang: String, installed: List<String>): String? 
 }
 
 /** Tap for live, on-device Android dictation or hands-free Whisper. Hold for explicit Whisper. */
-class Voice(private val ctx: Context, private val onState: (VoiceState?) -> Unit, private val onText: (String, List<SpokenChoice>) -> Unit) {
+class Voice(
+    private val ctx: Context,
+    private val onState: (VoiceState?) -> Unit,
+    private val canAutoSend: () -> Boolean,
+    private val onText: (String, List<SpokenChoice>, Boolean) -> Unit,
+) {
     private val app = App.instance
     private var recognizer: SpeechRecognizer? = null
     private var live: SpeechDraft? = null
     private var pending: Job? = null
     private var timeout: Job? = null
+    private var countdown: Job? = null
     private var state: VoiceState? = null
     private class Capture(val mic: AudioRecord, val held: Boolean) {
         val sound = SpeechAudio(held)
@@ -93,7 +100,36 @@ class Voice(private val ctx: Context, private val onState: (VoiceState?) -> Unit
         onState(s)
     }
 
+    private fun cancelSend() {
+        countdown?.cancel()
+        countdown = null
+        state?.takeIf { it.sendIn != 0 }?.let { set(it.copy(sendIn = 0)) }
+    }
+
+    /** Only a newly completed phrase can arm this. Empty retries never extend
+     * the countdown. A tap or fresh speech returns the draft to the user. */
+    private fun offerAutoSend(draft: SpeechDraft, quiet: () -> Boolean = { true }) {
+        val current = state ?: return
+        if (current.held || current.selected != null || current.phase == VoicePhase.FINISHING ||
+            draft.text.isBlank() || !quiet() || !canAutoSend()) return
+        cancelSend()
+        countdown = app.scope.launch(Dispatchers.Main) {
+            for (seconds in 4 downTo 1) {
+                val shown = state ?: return@launch
+                set(shown.copy(sendIn = seconds))
+                repeat(10) {
+                    delay(100)
+                    if (!quiet()) return@launch cancelSend()
+                }
+            }
+            if (live !== draft || state?.phase != VoicePhase.LISTENING || !canAutoSend() || !quiet())
+                return@launch cancelSend()
+            deliver(draft.text, send = true)
+        }
+    }
+
     fun selectWord(start: Int, word: String) {
+        cancelSend()
         val current = state ?: return
         val draft = live ?: return
         if (current.phase == VoicePhase.FINISHING) return
@@ -142,7 +178,9 @@ class Voice(private val ctx: Context, private val onState: (VoiceState?) -> Unit
 
             override fun onPartialResults(b: Bundle?) {
                 if (recognizer !== r) return
-                draft.preview(result(b))
+                val words = result(b)
+                if (words.isNotBlank()) cancelSend()
+                draft.preview(words)
                 listening()
                 state?.let { set(it.copy(heard = draft.text)) }
             }
@@ -161,6 +199,7 @@ class Voice(private val ctx: Context, private val onState: (VoiceState?) -> Unit
 
             private fun nextPhrase(words: String, alternatives: List<SpokenChoice> = emptyList()) {
                 if (recognizer !== r) return
+                if (words.isNotBlank()) cancelSend()
                 val current = state ?: return
                 draft.endPhrase(words, alternatives)
                 if (current.phase == VoicePhase.FINISHING) return deliver(draft.text)
@@ -183,6 +222,7 @@ class Voice(private val ctx: Context, private val onState: (VoiceState?) -> Unit
                     delay(200)
                     resumeListening()
                 }
+                if (words.isNotBlank() && recognizer === r) offerAutoSend(draft)
             }
 
             override fun onError(error: Int) {
@@ -206,6 +246,7 @@ class Voice(private val ctx: Context, private val onState: (VoiceState?) -> Unit
             override fun onReadyForSpeech(p: Bundle?) { if (recognizer === r) listening() }
             override fun onBeginningOfSpeech() {
                 if (recognizer !== r) return
+                cancelSend()
                 speechStarted = true
                 listening()
             }
@@ -290,7 +331,9 @@ class Voice(private val ctx: Context, private val onState: (VoiceState?) -> Unit
         app.log("info", "whisper-record", "held" to held, "lang" to lang)
         val draft = SpeechDraft(lang).also { live = it }
         pending = app.scope.launch {
+            var transcribed = 0
             for (pcm in capture.phrases) {
+                val phrase = ++transcribed
                 if (loudest(pcm) < 600) continue
                 val text = whisper(pcm, lang)
                 withContext(Dispatchers.Main) {
@@ -299,6 +342,8 @@ class Voice(private val ctx: Context, private val onState: (VoiceState?) -> Unit
                     if (text.isNotBlank()) {
                         draft.endPhrase(text)
                         state?.let { set(it.copy(heard = draft.text)) }
+                        // A newer phrase may already be recording or queued for Whisper.
+                        offerAutoSend(draft) { capture.sound.phrasesStarted == phrase }
                     }
                 }
             }
@@ -339,6 +384,7 @@ class Voice(private val ctx: Context, private val onState: (VoiceState?) -> Unit
     }
 
     private fun submit(capture: Capture) {
+        cancelSend()
         stopMic()
         val current = state ?: return
         set(current.copy(phase = VoicePhase.FINISHING, selected = null))
@@ -399,14 +445,15 @@ class Voice(private val ctx: Context, private val onState: (VoiceState?) -> Unit
         cont.invokeOnCancellation { runCatching { ctx.unbindService(conn) } }
     }
 
-    private fun deliver(text: String) {
+    private fun deliver(text: String, send: Boolean = false) {
         if (text.isBlank()) return problem("none")
         val choices = live?.choices.orEmpty()
         finish()
-        onText(text, choices)
+        onText(text, choices, send)
     }
 
     fun stopListening() {
+        cancelSend()
         val current = state ?: return
         if (current.phase == VoicePhase.FINISHING) return
         recording?.let { submit(it); return }
@@ -426,6 +473,7 @@ class Voice(private val ctx: Context, private val onState: (VoiceState?) -> Unit
     }
 
     private fun stop() {
+        cancelSend()
         pending?.cancel()
         pending = null
         recording?.phrases?.cancel()
