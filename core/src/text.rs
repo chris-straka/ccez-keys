@@ -338,23 +338,27 @@ const GRAMMAR_WORDS: &[&str] = &[
 /// meaning ("to entertain").
 #[uniffi::export]
 pub fn form_tag(meaning: String) -> String {
+    dictionary_form(&meaning).map(|(grammar, lemma)| format!("{} · {lemma}", short_grammar(&grammar))).unwrap_or_default()
+}
+
+pub(crate) fn dictionary_form(meaning: &str) -> Option<(String, &str)> {
     let t = meaning.trim();
     // A leading note in brackets ("(archaic) …") isn't part of it.
     let t = if t.starts_with('(') { t.find(") ").map_or(t, |i| &t[i + 2..]) } else { t };
-    let Some(of) = t.find(" of ") else { return String::new() };
+    let of = t.find(" of ")?;
     let grammar = t[..of].to_lowercase();
     // A form word, and only grammar words, in the same clause.
     let words: Vec<&str> = grammar.split(|c: char| !c.is_alphanumeric() && c != '-').filter(|w| !w.is_empty()).collect();
     if grammar.contains(';') || !words.iter().any(|w| FORM_WORDS.contains(w)) || !words.iter().all(|w| GRAMMAR_WORDS.contains(w)) {
-        return String::new();
+        return None;
     }
-    let Some(lemma) = t[of + 4..].split_whitespace().next().map(|w| w.trim_end_matches(['.', ',', ';', ':'])) else { return String::new() };
+    let lemma = t[of + 4..].split_whitespace().next()?.trim_end_matches(['.', ',', ';', ':']);
     let mut grammar = grammar;
     // Wiktionary's tag order ("participle past") as said ("past participle").
     for tense in ["past", "present", "perfect", "future"] {
         grammar = grammar.replace(&format!("participle {tense}"), &format!("{tense} participle"));
     }
-    format!("{} · {lemma}", short_grammar(&grammar))
+    Some((grammar, lemma))
 }
 
 /// Grammar words short, as every app draws them (owner, 2026-10-24, from

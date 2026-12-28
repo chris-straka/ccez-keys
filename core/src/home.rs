@@ -85,10 +85,82 @@ fn pick(
     }
 }
 
+/// Grammar for the displayed review word. A form from another sense (a noun
+/// that can also be a conjugated verb) or from an example doesn't describe it.
+#[uniffi::export]
+pub fn home_grammar(word: ScreenWord, card: Option<crate::Card>) -> Vec<String> {
+    let mut facts = Vec::new();
+    let mut add = |tag: &str| {
+        let label = match tag {
+            "n" | "proper noun" => "noun",
+            "tr" => "transitive",
+            "intr" => "intransitive",
+            "m" => "masculine",
+            "f" => "feminine",
+            "refl" => "reflexive",
+            "v" | "verb" | "suru verb" | "" => return,
+            other => other,
+        };
+        if !facts.iter().any(|s| s == label) {
+            facts.push(label.to_owned());
+        }
+    };
+    if let Some(c) = card.filter(|c| c.word.to_lowercase() == word.word.to_lowercase()) {
+        for label in c.gender.split_whitespace() {
+            add(label);
+        }
+        if !c.lemma.is_empty() && c.lemma != c.word {
+            if let Some((form, _)) = c.meanings.iter().filter_map(|m| crate::text::dictionary_form(m)).find(|(_, lemma)| *lemma == c.lemma) {
+                let form = form.replace("past participle", "past-participle").replace("present participle", "present-participle");
+                for label in form.split_whitespace() {
+                    add(&label.replace('-', " "));
+                }
+            }
+        } else if word.lang == "fr" && c.pos.first().is_some_and(|p| p.split([',', ';']).next() == Some("verb"))
+            && ["er", "ir", "re"].iter().any(|ending| c.word.ends_with(ending))
+        {
+            add("infinitive");
+        }
+        for pos in &c.pos {
+            for label in pos.split([',', ';']) {
+                add(label.trim());
+            }
+        }
+    }
+    for tag in &word.tags {
+        add(tag);
+    }
+    // Without context, picking one of two incompatible labels would mislead.
+    for pair in [["transitive", "intransitive"], ["singular", "plural"], ["masculine", "feminine"]] {
+        if pair.iter().all(|label| facts.iter().any(|s| s == label)) {
+            facts.retain(|s| !pair.contains(&s.as_str()));
+        }
+    }
+    facts
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::Grade;
+
+    #[test]
+    fn review_grammar_follows_the_displayed_form_and_its_lemma() {
+        let labels = |word: &str, lemma: &str, pos: &str, meaning: &str| {
+            let screen = ScreenWord { lang: "fr".into(), word: word.into(), shown: word.into(), meaning: String::new(), tags: vec![] };
+            let card = crate::Card {
+                word: word.into(), lemma: lemma.into(), reading: String::new(), gender: String::new(), article: String::new(),
+                pos: vec![pos.into()], meanings: vec![meaning.into()], credit: String::new(), status: crate::WordStatus::Learning,
+            };
+            home_grammar(screen, Some(card))
+        };
+        assert_eq!(labels("vendre", "", "verb", "to sell"), ["infinitive"]);
+        assert_eq!(labels("vendu", "vendre", "verb", "past participle of vendre"), ["past participle"]);
+        assert_eq!(labels("venaient", "venir", "verb", "third-person plural imperfect indicative of venir"), ["third person", "plural", "imperfect", "indicative"]);
+        assert_eq!(labels("livre", "", "noun", "first-person singular present indicative of livrer"), ["noun"]);
+        assert!(labels("suis", "être", "verb", "first-person singular present indicative of suivre").is_empty());
+        assert_eq!(labels("monter", "", "verb, transitive, intransitive", "to go up"), ["infinitive"]);
+    }
 
     fn word(lang: &str, word: &str) -> LearningWord {
         LearningWord { lang: lang.into(), word: word.into() }
