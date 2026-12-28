@@ -45,6 +45,16 @@ impl From<Grade> for fsrs::Grade {
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Snapshot(Option<Card>);
 
+/// One successful answer on Home. Keep both snapshots inside the scheduler
+/// so the caller cannot apply an undo to another word or a later answer.
+#[derive(uniffi::Object)]
+pub struct HomeGrade {
+    lang: String,
+    word: String,
+    before: Snapshot,
+    after: Snapshot,
+}
+
 #[derive(Default)]
 pub struct Review {
     cards: HashMap<String, Card>,
@@ -183,14 +193,40 @@ impl Review {
 
     fn answer(&mut self, lang: &str, word: &str, g: Grade, now: u64, come_back: Option<u64>) -> std::io::Result<()> {
         let mut next = self.cards.clone();
-        let card = next.entry(key(lang, word)).or_default();
+        let k = key(lang, word);
+        // Sync compares whole seconds. A corrected answer can follow its
+        // undo in the same second. Keep FSRS's actual answer time in last.
+        let at = next.get(&k).map_or(now, |c| now.max(c.at.saturating_add(1)));
+        let card = next.entry(k).or_default();
         card.answer(g.into(), now);
+        card.at = at;
         if let Some(secs) = come_back
             && g == Grade::Again
         {
             card.due = now + secs;
         }
         self.commit(next)
+    }
+
+    pub(crate) fn grade_home(&mut self, lang: String, word: String, grade: Grade, now: u64, come_back: u64) -> std::io::Result<HomeGrade> {
+        let before = self.snapshot(&lang, &word);
+        self.grade_with_come_back(&lang, &word, grade, now, come_back)?;
+        let after = self.snapshot(&lang, &word);
+        Ok(HomeGrade { lang, word, before, after })
+    }
+
+    pub(crate) fn undo_home(&mut self, grade: &HomeGrade) -> std::io::Result<bool> {
+        let HomeGrade { lang, word, before, after } = grade;
+        let Some(answer) = after.0 else { return Ok(false) };
+        if self.snapshot(lang, word) != *after {
+            return Ok(false);
+        }
+        // An absent card would be pulled straight back after sync. Send a
+        // fresh, zero-repetition card for a first answer. Supersede only
+        // this answer, even if the user waited before going back.
+        let restored = Snapshot(Some(before.0.unwrap_or_default()));
+        self.restore(lang, word, restored, answer.at.saturating_add(1))?;
+        Ok(true)
     }
 
     /// A word's schedule as it is now, to put back after a mistaken answer.
@@ -397,6 +433,47 @@ mod tests {
         assert_eq!(r.next(&words, &[w("zh", "过去")], 1, now, 0)[0].0, "fr");
         // Only Chinese left to show: Chinese.
         assert_eq!(r.next(&words[..3], &[w("fr", "balayer")], 1, now, 0)[0].0, "zh");
+    }
+
+    #[test]
+    fn undo_of_a_synced_first_grade_and_a_fast_correction_both_sync() {
+        let mut home = Review::default();
+        let mut peer = Review::default();
+        let first = home.grade_home("fr".into(), "lune".into(), Grade::Easy, 100, 120).unwrap();
+        peer.merge(&home.export()).unwrap();
+        assert!(home.undo_home(&first).unwrap());
+        assert!(!home.undo_home(&first).unwrap());
+        let wire = |r: &Review| format!(r#"{{"cards":{}}}"#, r.export());
+        let (changed, out) = home.merge_for_sync(&wire(&peer)).unwrap();
+        assert_eq!(changed, 0);
+        assert_eq!(peer.merge(&out[0]).unwrap(), 1);
+        let fresh = peer.snapshot("fr", "lune").0.unwrap();
+        assert_eq!(fresh, Card { at: 101, ..Card::default() });
+        home.grade_home("fr".into(), "lune".into(), Grade::Again, 100, 180).unwrap();
+        assert_eq!(peer.merge(&home.export()).unwrap(), 1);
+        let corrected = peer.snapshot("fr", "lune").0.unwrap();
+        assert_eq!((corrected.reps, corrected.last, corrected.due), (1, 100, 280));
+        assert!(corrected.at > fresh.at);
+    }
+
+    #[test]
+    fn home_undo_restores_the_prior_card_and_never_overwrites_a_newer_review() {
+        let mut home = Review::default();
+        home.grade("fr", "lune", Grade::Good, 1000).unwrap();
+        let before = home.snapshot("fr", "lune").0.unwrap();
+        let mistake = home.grade_home("fr".into(), "lune".into(), Grade::Again, 1600, 120).unwrap();
+        home.grade("fr", "chat", Grade::Easy, 1601).unwrap();
+        let other = home.snapshot("fr", "chat");
+        assert!(home.undo_home(&mistake).unwrap());
+        assert_eq!(home.snapshot("fr", "lune").0, Some(Card { at: 1601, ..before }));
+        assert_eq!(home.snapshot("fr", "chat"), other);
+        let retry = home.grade_home("fr".into(), "lune".into(), Grade::Good, 1700, 120).unwrap();
+        let mut peer = Review::default();
+        peer.grade("fr", "lune", Grade::Easy, 1702).unwrap();
+        home.merge(&peer.export()).unwrap();
+        let latest = home.export();
+        assert!(!home.undo_home(&retry).unwrap());
+        assert_eq!(home.export(), latest);
     }
 
     #[test]
