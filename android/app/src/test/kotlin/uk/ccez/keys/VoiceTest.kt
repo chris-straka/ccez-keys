@@ -7,6 +7,7 @@ import org.junit.Test
 import uk.ccez.keys.learn.SpokenChoice
 import uk.ccez.keys.learn.speechChoices
 import uk.ccez.keys.learn.spokenReplacement
+import uk.ccez.keys.learn.SpeechAudio
 import uk.ccez.keys.learn.SpeechLevel
 import uk.ccez.keys.learn.SpeechDraft
 import uk.ccez.keys.learn.installedSpeechTag
@@ -110,5 +111,66 @@ class VoiceTest {
         assertEquals("sept", spokenReplacement("cette", " sept "))
         assertEquals("Sept ", spokenReplacement("Cette ", "sept"))
         assertEquals("花火", spokenReplacement("花見", "花火"))
+    }
+
+    @Test fun fixAnUnfinishedPhraseAndKeepListening() {
+        val d = SpeechDraft("fr")
+        d.endPhrase("On se retrouve")
+        d.preview("à cette heure")
+        val target = d.select(d.text.indexOf("cette"), "cette")!!
+        d.preview("à cette heures devant")
+        assertTrue(d.replace(target, "sept"))
+        d.endPhrase("à cette heures devant le cinéma.")
+        d.endPhrase()
+        d.endPhrase("À demain.")
+        assertEquals("On se retrouve à sept heures devant le cinéma. À demain.", d.text)
+    }
+
+    @Test fun editEarlierWordsWithoutMovingSuggestionsToAnotherOccurrence() {
+        val d = SpeechDraft("fr")
+        d.endPhrase("Elle arrive", listOf(SpokenChoice(5, "arrive", listOf("arrivait"))))
+        d.preview("quand elle arrive")
+        val target = d.select(0, "Elle")!!
+        d.preview("quand elle arrive demain")
+        assertTrue(d.replace(target, "Marianne"))
+        assertEquals("Marianne arrive quand elle arrive demain", d.text)
+        assertEquals(listOf("arrivait"), d.select(9, "arrive")!!.alternatives)
+        assertTrue(d.select(d.text.lastIndexOf("arrive"), "arrive")!!.alternatives.isEmpty())
+        assertFalse(d.replace(target, "Léa"))
+    }
+
+    @Test fun twoEditsInTheSamePartialSurviveFinalPunctuation() {
+        val d = SpeechDraft("fr")
+        d.preview("une mer bleue")
+        assertTrue(d.replace(d.select(0, "une")!!, "la grande"))
+        d.preview("une mer bleue ici")
+        assertTrue(d.replace(d.select(d.text.indexOf("bleue"), "bleue")!!, "verte"))
+        d.endPhrase("une mer bleue ici.")
+        assertEquals("la grande mer verte ici.", d.text)
+    }
+
+    @Test fun whisperHandsOffEachPhraseWhileKeepingTheMicrophoneOpen() {
+        val audio = SpeechAudio(held = false)
+        val speech = ByteArray(3200) { if (it % 2 == 0) 0 else 10 }
+        val quiet = ByteArray(3200)
+        repeat(100) { assertEquals(null, audio.append(quiet, quiet.size)) }
+        repeat(2) {
+            assertEquals(null, audio.append(speech, speech.size))
+            repeat(8) { assertEquals(null, audio.append(quiet, quiet.size)) }
+            val phrase = audio.append(quiet, quiet.size)
+            assertTrue(phrase != null && phrase.any { it != 0.toByte() })
+            assertFalse(audio.full)
+        }
+        assertEquals(null, audio.drain())
+        audio.append(speech, speech.size)
+        assertEquals(speech.size, audio.drain()?.size)
+    }
+
+    @Test fun holdGestureKeepsOneRecording() {
+        val audio = SpeechAudio(held = true)
+        val speech = ByteArray(3200) { if (it % 2 == 0) 0 else 10 }
+        audio.append(speech, speech.size)
+        repeat(40) { assertEquals(null, audio.append(ByteArray(3200), 3200)) }
+        assertEquals(41 * 3200, audio.drain()?.size)
     }
 }

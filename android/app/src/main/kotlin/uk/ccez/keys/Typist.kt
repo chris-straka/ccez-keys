@@ -1651,7 +1651,7 @@ class Typist(private val service: KeysService, private val ui: UiState) : Keyboa
             return Layout(listOf(uk.ccez.keys.core.Row(digits), top) + l.rows.drop(1))
         }
 
-        private fun withoutFace(l: Layout, drop: Boolean): Layout {
+        internal fun withoutFace(l: Layout, drop: Boolean): Layout {
             if (!drop) return l
             return Layout(
                 l.rows.map { r ->

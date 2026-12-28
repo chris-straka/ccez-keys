@@ -24,6 +24,11 @@
   the last nonempty phrase when recognition times out or finds no match.
   Preserve Whisper's ten-minute capture limit. A hold on the plain mic
   in Tools records until release. Holding the shared mic opens Settings.
+- Tap a draft word to correct it before Done. Keep listening, protect
+  edits from recognition revisions, and keep typed replacements out of
+  the editor until Done. Request segmented Android recognition where
+  supported. A tap on the Tools mic uses Whisper, transcribing at pauses
+  without interrupting recording.
 - On a cursor tap in the inserted phrase, prefer speech alternatives
   for that word when available. Dictating over a selection replaces it
   in place. Keep recognition alternatives in memory only for this field.

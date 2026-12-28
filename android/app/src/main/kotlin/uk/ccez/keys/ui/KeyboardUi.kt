@@ -762,7 +762,7 @@ private fun MicButton(typist: Typist) {
         Modifier.padding(end = 4.dp).size(36.dp).clip(RoundedCornerShape(8.dp))
             .pointerInput(Unit) {
                 detectTapGestures(
-                    onTap = { typist.voice.start(typist.currentLanguage()) },
+                    onTap = { typist.voice.record(typist.currentLanguage(), held = false) },
                     onLongPress = { typist.voice.record(typist.currentLanguage()) },
                     onPress = {
                         tryAwaitRelease()
@@ -771,7 +771,7 @@ private fun MicButton(typist: Typist) {
                 )
             },
         contentAlignment = Alignment.Center,
-    ) { Icon(Icons.mic, "Dictation", tint = Colors.muted, modifier = Modifier.size(20.dp)) }
+    ) { Icon(Icons.mic, "Whisper", tint = Colors.muted, modifier = Modifier.size(20.dp)) }
 }
 
 // --- drawing a character ---

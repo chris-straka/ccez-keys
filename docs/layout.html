@@ -91,6 +91,15 @@ svg.i.dictation { width: 24px; height: 24px; }
 .voice footer { gap: 12px; }
 .voice button { flex: 1; height: 48px; border: none; border-radius: 24px; background: var(--k-key); color: var(--k-fg); font: 600 16px system-ui; cursor: pointer; }
 .voice .done { flex: 1.45; justify-content: center; gap: 7px; color: var(--k-bg); background: var(--k-acc); }
+.voice .fixes { display: flex; gap: 5px; align-items: center; height: 42px; }
+.voice .fixes button { height: 40px; font-size: 15px; font-weight: 500; border-radius: 12px; }
+.voice .fixes button:last-child, .voice .selected { color: var(--k-acc); background: #3a2a2a; }
+.voice .selected { border-radius: 4px; cursor: pointer; }
+.voice.editor { gap: 4px; padding-bottom: 6px; min-height: 0; }
+.voice.editor button { flex: none; width: 56px; background: none; height: 34px; font-size: 15px; padding: 0; }
+.voice.editor button:last-child { color: var(--k-acc); }
+.voice.editor .phrase small { color: var(--k-mut); margin-right: 10px; }
+.voice.editor input { background: transparent; font: inherit; color: var(--k-fg); width: 110px; outline: 0; border: 0; caret-color: var(--k-acc); }
 /* keys */
 .keys { padding: 6px 3px 0; display: grid; gap: 9px; }
 .row { display: flex; gap: 5px; justify-content: center; padding: 0 2px; }
@@ -691,7 +700,31 @@ svg.i.dictation { width: 24px; height: 24px; }
           <div class="keys" data-space="Français"></div>
         </div>
       </div>
-      <figcaption><b>Dictation</b>Pause between phrases. Done inserts the words. Cancel discards them. Tap the mic to try the preview again. See <a href="#dictation-fix">word corrections</a>.</figcaption>
+      <figcaption><b>Dictation</b>Pause between phrases. Done inserts the words. Cancel discards them. Tap the mic to try the preview again. Try a <a href="#dictation-live">live correction</a>.</figcaption>
+    </figure>
+    <figure id="dictation-live">
+      <div class="ph">
+        <div class="app">
+          <div class="appbar"><span class="av">L</span>Léa · Messages</div>
+          <div class="bub">Tu viens au ciné ce soir ?</div>
+          <div class="field"><span class="t"><span id="live-result"></span><span class="caret"></span></span><span class="send"></span></div>
+        </div>
+        <div class="kb voice">
+          <header><span>🇫🇷</span><strong>Listening</strong><time>0:12</time></header>
+          <div class="fixes"><button>sept</button><button>ses</button><button>ces</button><button>Type</button></div>
+          <div class="levels" hidden></div>
+          <div class="phrase">On se retrouve à <span class="selected">cette</span> heures devant le cinéma.</div>
+          <footer><button>Cancel</button><button class="done"><svg class="i" viewBox="0 0 24 24"><path d="M4 12l5 5L20 6"/></svg>Done</button></footer>
+        </div>
+        <div class="kb" hidden>
+          <div id="dictation-type" class="voice editor">
+            <header><button>Back</button><strong>Listening</strong><button>Apply</button></header>
+            <div class="phrase"><small>cette →</small><input value="sept" aria-label="Replacement"></div>
+          </div>
+          <div class="keys" data-space="Français"></div>
+        </div>
+      </div>
+      <figcaption><b>Dictation · While listening</b>Tap <bdi>cette</bdi> to show or hide alternatives. Pick <bdi>sept</bdi> or choose Type to enter your own word. Done inserts the corrected message.</figcaption>
     </figure>
     <figure id="dictation-fix">
       <div class="ph">
@@ -1105,6 +1138,46 @@ for (const height of [4,4,6,12,22,14,6,4,9,17,36,24,14,28,18,10,6,4,4,6,9,19,30,
   const bar = document.createElement('i');
   bar.style.height = height + 'px';
   voice.querySelector('.levels').append(bar);
+}
+const live = document.querySelector('#dictation-live .voice');
+const editor = live.nextElementSibling;
+const replacement = editor.querySelector('input');
+const tapped = live.querySelector('.selected');
+live.querySelector('.levels').innerHTML = voice.querySelector('.levels').innerHTML;
+function liveChoices(open) {
+  live.querySelector('.fixes').hidden = !open;
+  live.querySelector('.levels').hidden = open;
+  tapped.classList.toggle('selected', open);
+}
+tapped.onclick = () => liveChoices(!tapped.classList.contains('selected'));
+function changeLive(word) {
+  if (word.trim()) tapped.textContent = word.trim();
+  live.hidden = false;
+  editor.hidden = true;
+  liveChoices(false);
+}
+for (const button of live.querySelectorAll('.fixes button')) button.onclick = () => {
+  if (button.textContent !== 'Type') return changeLive(button.textContent);
+  live.hidden = true;
+  editor.hidden = false;
+  editor.querySelector('small').textContent = tapped.textContent + ' →';
+  replacement.value = tapped.textContent;
+  replacement.select();
+};
+editor.querySelector('button').onclick = () => changeLive('');
+editor.querySelector('button:last-child').onclick = () => changeLive(replacement.value);
+live.querySelector('footer button').onclick = () => {
+  tapped.textContent = 'cette';
+  document.querySelector('#live-result').textContent = '';
+  liveChoices(true);
+};
+live.querySelector('.done').onclick = () => {
+  document.querySelector('#live-result').textContent = live.querySelector('.phrase').textContent;
+  liveChoices(false);
+};
+if (location.hash === '#dictation-type') {
+  live.hidden = true;
+  editor.hidden = false;
 }
 function finishVoice(keep) {
   document.querySelector('#dictated').textContent = keep ? voice.querySelector('.phrase').textContent + ' ' : '';

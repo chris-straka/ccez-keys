@@ -23,6 +23,13 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.text.LinkAnnotation
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.style.TextOverflow
+import uk.ccez.keys.learn.speechTokens
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -68,6 +75,13 @@ internal fun VoicePanel(ui: UiState, typist: Typist) {
             else -> if (v.heard.isEmpty()) "Couldn't listen" else "Listening stopped"
         }
     }
+    val selected = v.selected
+    var typing by remember(selected) { mutableStateOf(false) }
+    val scroll = rememberScrollState()
+    if (selected != null && typing) {
+        WordReplacement(typist, v.lang, selected, status, listening, onBack = { typing = false })
+        return
+    }
     Column(
         Modifier.fillMaxWidth().height(ui.keysHeightDp.dp + if (v.held) 0.dp else 46.dp)
             .padding(horizontal = 20.dp, vertical = 14.dp),
@@ -86,12 +100,47 @@ internal fun VoicePanel(ui: UiState, typist: Typist) {
             }
             if (v.problem == null) VoiceTimer(v, Modifier.align(Alignment.CenterEnd))
         }
-        if (v.problem == null && !finishing) Levels(voice, listening)
+        if (selected != null) {
+            Row(Modifier.fillMaxWidth().height(42.dp), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                for (option in selected.alternatives) {
+                    Box(Modifier.weight(1f).height(42.dp).clip(RoundedCornerShape(12.dp)).background(Colors.key)
+                        .clickable(role = Role.Button) { voice.replaceWord(selected, option) },
+                        contentAlignment = Alignment.Center) {
+                        Text(option, fontSize = 15.sp, color = Colors.fg, maxLines = 2,
+                            overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
+                    }
+                }
+                Box(Modifier.weight(1f).height(42.dp).clip(RoundedCornerShape(12.dp)).background(Colors.faceOn)
+                    .clickable(role = Role.Button) { typing = true }, contentAlignment = Alignment.Center) {
+                    Text("Type", fontSize = 15.sp, fontWeight = FontWeight.Medium, color = Colors.accent)
+                }
+            }
+        } else if (v.problem == null && !finishing) Levels(voice, listening)
         Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-            val scroll = rememberScrollState()
-            LaunchedEffect(v.heard, scroll.maxValue) { scroll.scrollTo(scroll.maxValue) }
+            var oldMax by remember { mutableIntStateOf(0) }
+            LaunchedEffect(scroll.maxValue, selected) {
+                if (selected == null && !scroll.isScrollInProgress && scroll.value >= oldMax) scroll.scrollTo(scroll.maxValue)
+                oldMax = scroll.maxValue
+            }
             if (v.heard.isNotEmpty()) {
-                Text(v.heard, fontSize = 18.sp, lineHeight = 24.sp, color = Colors.fg, textAlign = TextAlign.Center,
+                val message = remember(v.heard, selected, finishing, v.problem) {
+                    buildAnnotatedString {
+                        append(v.heard)
+                        if (finishing || v.problem != null) return@buildAnnotatedString
+                        for (token in speechTokens(v.heard)) {
+                            val start = token.range.first
+                            val end = token.range.last + 1
+                            val word = token.value
+                            addLink(LinkAnnotation.Clickable("word-$start") {
+                                voice.selectWord(start, word)
+                            }, start, end)
+                            if (selected?.start == start) {
+                                addStyle(SpanStyle(color = Colors.accent, background = Colors.faceOn), start, end)
+                            }
+                        }
+                    }
+                }
+                Text(message, fontSize = 18.sp, lineHeight = 24.sp, color = Colors.fg, textAlign = TextAlign.Center,
                     modifier = Modifier.verticalScroll(scroll))
             } else if (v.whisper && v.problem == null) {
                 Text("Whisper", fontSize = 14.sp, color = Colors.muted)

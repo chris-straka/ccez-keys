@@ -19,10 +19,10 @@ import android.speech.RecognitionSupport
 import android.speech.RecognitionSupportCallback
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
-import java.io.ByteArrayOutputStream
 import java.util.Locale
 import kotlin.coroutines.resume
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -50,6 +50,7 @@ data class VoiceState(
     val held: Boolean = false,
     val startedAt: Long = 0,
     val problem: String? = null,
+    val selected: SpokenChoice? = null,
 )
 
 /** Android may list other regions or use cmn-Hans-CN for the Simplified Chinese keyboard. */
@@ -74,22 +75,43 @@ class Voice(private val ctx: Context, private val onState: (VoiceState?) -> Unit
     private var timeout: Job? = null
     private var state: VoiceState? = null
     private class Capture(val mic: AudioRecord, val held: Boolean) {
-        val bytes = ByteArrayOutputStream()
-        val meter = SpeechLevel()
-        @Volatile var level = 0f
+        val sound = SpeechAudio(held)
+        // Bounded by the session's ten minutes of PCM. One consumer keeps phrases in order.
+        val phrases = Channel<ByteArray>(Channel.UNLIMITED)
     }
     @Volatile private var recording: Capture? = null
     private var rms = 0f
     private var lastRms = 0L
 
     /** Some Android services send no level events. Never simulate microphone activity. */
-    fun level(): Float = recording?.level ?: if (SystemClock.elapsedRealtime() - lastRms < 180) rms else 0f
+    fun level(): Float = recording?.sound?.level ?: if (SystemClock.elapsedRealtime() - lastRms < 180) rms else 0f
 
     fun allowed() = ctx.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
 
     private fun set(s: VoiceState?) {
         state = s
         onState(s)
+    }
+
+    fun selectWord(start: Int, word: String) {
+        val current = state ?: return
+        val draft = live ?: return
+        if (current.phase == VoicePhase.FINISHING) return
+        if (current.selected?.start == start) return set(current.copy(selected = null))
+        val choice = draft.select(start, word) ?: return
+        val before = draft.text.take(start + word.length).takeLast(320)
+        val fixes = if (word.length in 2..39) app.engine.correctionsAt(current.lang, before, word, "") else emptyList()
+        val options = (choice.alternatives + fixes).filterNot { it.equals(word, true) }
+            .map { if (word.first().isUpperCase()) it.replaceFirstChar(Char::uppercase) else it }
+            .distinctBy { it.lowercase() }.take(3)
+        set(current.copy(selected = choice.copy(alternatives = options)))
+    }
+
+    fun replaceWord(target: SpokenChoice, value: String) {
+        val current = state ?: return
+        val draft = live ?: return
+        if (current.selected !== target || current.phase == VoicePhase.FINISHING) return
+        if (draft.replace(target, value)) set(current.copy(heard = draft.text, selected = null))
     }
 
     private fun listening() {
@@ -125,13 +147,29 @@ class Voice(private val ctx: Context, private val onState: (VoiceState?) -> Unit
                 state?.let { set(it.copy(heard = draft.text)) }
             }
 
+            private fun alternatives(b: Bundle?, words: String): List<SpokenChoice> {
+                val others = b?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.drop(1).orEmpty()
+                val spans = if (b != null && Build.VERSION.SDK_INT >= 34) spans(b, words) else emptyList()
+                return speechChoices(words, others, spans)
+            }
+
             override fun onResults(b: Bundle?) {
                 if (recognizer !== r) return
                 val words = result(b)
-                val others = b?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.drop(1).orEmpty()
-                val spans = if (b != null && Build.VERSION.SDK_INT >= 34) spans(b, words) else emptyList()
-                nextPhrase(words, speechChoices(words, others, spans))
+                nextPhrase(words, alternatives(b, words))
             }
+
+            override fun onSegmentResults(segmentResults: Bundle) {
+                if (recognizer !== r) return
+                val words = result(segmentResults)
+                draft.endPhrase(words, alternatives(segmentResults, words))
+                state?.let {
+                    val phase = if (it.phase == VoicePhase.FINISHING) it.phase else VoicePhase.LISTENING
+                    set(it.copy(heard = draft.text, phase = phase))
+                }
+            }
+
+            override fun onEndOfSegmentedSession() = nextPhrase("")
 
             private fun nextPhrase(words: String, alternatives: List<SpokenChoice> = emptyList()) {
                 if (recognizer !== r) return
@@ -234,6 +272,14 @@ class Voice(private val ctx: Context, private val onState: (VoiceState?) -> Unit
         .putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
         .putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 4)
         .putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
+        .apply {
+            // Supporting providers keep one audio stream across phrase boundaries.
+            // Other providers still use onResults and the normal restart path.
+            if (Build.VERSION.SDK_INT >= 33) {
+                putExtra(RecognizerIntent.EXTRA_SEGMENTED_SESSION, RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS)
+                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 2500L)
+            }
+        }
 
     /** A tap waits for Done. Only the Tools long press submits on release. */
     fun record(lang: String, held: Boolean = true) {
@@ -258,15 +304,31 @@ class Voice(private val ctx: Context, private val onState: (VoiceState?) -> Unit
         if (!started) return problem("error")
         listening()
         app.log("info", "whisper-record", "held" to held, "lang" to lang)
+        val draft = SpeechDraft(lang).also { live = it }
+        pending = app.scope.launch {
+            for (pcm in capture.phrases) {
+                if (loudest(pcm) < 600) continue
+                val text = whisper(pcm, lang)
+                withContext(Dispatchers.Main) {
+                    if (live !== draft) return@withContext
+                    if (text == null) return@withContext problem("whisper")
+                    if (text.isNotBlank()) {
+                        draft.endPhrase(text)
+                        state?.let { set(it.copy(heard = draft.text)) }
+                    }
+                }
+            }
+            withContext(Dispatchers.Main) { if (live === draft) deliver(draft.text) }
+        }
         app.scope.launch {
-            val buf = ByteArray(3200)
+            val buf = ByteArray(1280)
             while (recording === capture) {
                 val n = runCatching { mic.read(buf, 0, buf.size) }.getOrDefault(-1)
                 if (recording !== capture) return@launch
                 val done = n <= 0 || synchronized(capture) {
-                    capture.bytes.write(buf, 0, n)
-                    capture.level = capture.meter.read(buf, n)
-                    capture.bytes.size() >= rate * 2 * 600
+                    if (recording !== capture) return@launch
+                    capture.sound.append(buf, n)?.let { capture.phrases.trySend(it) }
+                    capture.sound.full
                 }
                 if (done) {
                     withContext(Dispatchers.Main) {
@@ -294,18 +356,11 @@ class Voice(private val ctx: Context, private val onState: (VoiceState?) -> Unit
 
     private fun submit(capture: Capture) {
         stopMic()
-        val sound = synchronized(capture) {
-            if (!capture.held && !capture.meter.heard) null else capture.bytes.toByteArray()
-        }
-        if (sound == null || loudest(sound) < 600) return problem("none")
         val current = state ?: return
-        set(current.copy(phase = VoicePhase.FINISHING))
-        pending = app.scope.launch {
-            val text = whisper(sound, current.lang)
-            withContext(Dispatchers.Main) {
-                if (text == null) problem("whisper")
-                else deliver(text)
-            }
+        set(current.copy(phase = VoicePhase.FINISHING, selected = null))
+        synchronized(capture) {
+            capture.sound.drain()?.let { capture.phrases.trySend(it) }
+            capture.phrases.close()
         }
     }
 
@@ -377,20 +432,19 @@ class Voice(private val ctx: Context, private val onState: (VoiceState?) -> Unit
             if (current.heard.isEmpty()) finish() else deliver(current.heard)
             return
         }
-        set(current.copy(phase = VoicePhase.FINISHING))
+        set(current.copy(phase = VoicePhase.FINISHING, selected = null))
         // A few services never send a terminal callback after stopListening.
         timeout = app.scope.launch(Dispatchers.Main) {
             delay(2500)
             if (recognizer === r) deliver(state?.heard.orEmpty())
         }
-        if (current.phase != VoicePhase.PROCESSING) {
-            try { r.stopListening() } catch (_: RuntimeException) { deliver(current.heard) }
-        }
+        try { r.stopListening() } catch (_: RuntimeException) { deliver(current.heard) }
     }
 
     private fun stop() {
         pending?.cancel()
         pending = null
+        recording?.phrases?.cancel()
         timeout?.cancel()
         timeout = null
         rms = 0f
@@ -403,7 +457,7 @@ class Voice(private val ctx: Context, private val onState: (VoiceState?) -> Unit
 
     private fun problem(reason: String) {
         stop()
-        state?.let { set(it.copy(phase = VoicePhase.ERROR, problem = reason)) }
+        state?.let { set(it.copy(phase = VoicePhase.ERROR, problem = reason, selected = null)) }
     }
 
     private fun finish() {
