@@ -216,13 +216,20 @@ See the [keyboard layout](docs/layout.html#preview) and [project notes](PLAN.md)
   `keys-next` and `keys-joined`.
 
     NO_INSTALL=1 scripts/build.sh     # signed APK for emulator checks
-    scripts/release.sh                # publish; install the APK downloaded from GitHub
+    scripts/release.sh                # publish the keyboard and start desktop builds
     cargo run -p ccez-keys-cli --bin keys -- status | get [key] | set <key> <value> | schema | log
     keys sync                   # vocabulary and reviews, route and incoming counts
     keys clip put <text|-> | now | ls | get <id> | rm <id> | clear   # the phone's clipboard
     keys key add <name> | ls | rm <name> | test [<name>]   # API keys, once, everywhere (below)
     keys mac status | add <word> [--lang fr] [--dry-run] | log | update | restart   # Keys Translate on this Mac
     keys mac schema | get [key] | set <key> <value>        # its settings
+
+Download the APK from GitHub as soon as the script prints `Android released`.
+On a Mac, the script starts signing and uploading Keys Translate in the
+background and prints the log path. To retry just that upload, run
+`scripts/release-mac.sh <tag>` on the signing Mac. It builds the tagged
+source even if you have since changed the checkout. GitHub builds the
+Windows and Linux downloads separately.
 
 Paired keyboards use [Connect](docs/connect.md) for word statuses and review
 schedules. Clear `words.server` to keep both local.
