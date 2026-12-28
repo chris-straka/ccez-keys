@@ -38,33 +38,36 @@ fn pick(
 ) -> Option<(String, String)> {
     let mut due = vec![Vec::new(); languages.len()];
     let mut practice = vec![Vec::new(); languages.len()];
-    let mut skipped_due = None;
+    let skipped = skip.map(|w| (w.lang.clone(), w.word.clone()));
     for w in words {
         let Some(i) = languages.iter().position(|l| *l == w.lang) else { continue };
-        let skip_this = Some(&w) == skip;
         if review.due(&w.lang, &w.word, now) {
-            if skip_this {
-                skipped_due = Some((w.lang, w.word));
-            } else {
-                due[i].push((w.lang, w.word));
-            }
-        } else if !skip_this && review.available(&w.lang, &w.word, day_start, now) {
+            due[i].push((w.lang, w.word));
+        } else if review.available(&w.lang, &w.word, day_start, now) {
             practice[i].push((w.lang, w.word));
         }
     }
 
-    // Only fall back to practice after all due words (except a swipe) are exhausted.
-    let has_due = due.iter().any(|group| !group.is_empty());
-    let mut groups = if has_due { due } else { practice };
-    groups.retain(|group| !group.is_empty());
-    if groups.is_empty() {
-        return skipped_due;
-    }
+    // Leave the skipped word in its slot. Removing it shifts every later
+    // word back one place, then forward again after a different language.
+    let eligible = |group: &Vec<(String, String)>| !group.is_empty() && group.as_slice() != skipped.as_slice();
+    let has_due = due.iter().any(eligible);
+    let mut groups = if has_due {
+        due
+    } else if practice.iter().any(eligible) {
+        practice
+    } else {
+        // The skipped word itself is the sole due word, or there is nothing.
+        return due.into_iter().flatten().next();
+    };
+    let single_language = groups.iter().filter(|group| !group.is_empty()).count() == 1;
+    groups.retain(eligible);
 
     // Give the first available language two turns in three. Use a separate
     // offset within each language so a three-word list doesn't repeat one word.
     let (index, offset) = match groups.len() {
-        1 => (0, turn),
+        1 if single_language => (0, turn),
+        1 => (0, turn - turn / 3),
         n if turn % 3 == 2 => {
             let others = (n - 1) as u64;
             (1 + ((turn / 3) % others) as usize, turn / 3 / others)
@@ -74,9 +77,11 @@ fn pick(
     let group = &groups[index];
     if has_due {
         // FSRS picks the oldest overdue word before any unseen one.
-        review.next(group, &[], 1, now, offset as usize).pop()
+        review.next(group, skipped.as_slice(), 1, now, offset as usize).pop()
     } else {
-        Some(group[offset as usize % group.len()].clone())
+        let at = offset as usize % group.len();
+        let step = usize::from(Some(&group[at]) == skipped.as_ref());
+        Some(group[(at + step) % group.len()].clone())
     }
 }
 
@@ -101,6 +106,38 @@ mod tests {
         assert_eq!(turns(&["ja", "es", "fr", "de"]), ["es", "es", "fr", "es", "es", "de"]);
         assert_eq!(turns(&["fr"]), ["fr"; 6]);
         assert!(pick(&r, &[], words, None, 0, 10, 20).is_none());
+    }
+
+    #[test]
+    fn swiping_through_languages_preserves_each_lists_position() {
+        let mut r = Review::default();
+        let words = vec![
+            word("fr", "livre"),
+            word("fr", "lune"),
+            word("fr", "maison"),
+            word("fr", "soleil"),
+            word("de", "Buch"),
+            word("es", "libro"),
+        ];
+        let langs = ["fr".into(), "de".into(), "es".into()];
+        let swipe = |r: &Review, langs: &[String]| {
+            let mut skip = None;
+            (0..6)
+                .map(|turn| {
+                    let (lang, text) = pick(r, langs, words.clone(), skip.as_ref(), turn, 1000, 1200).unwrap();
+                    skip = Some(word(&lang, &text));
+                    text
+                })
+                .collect::<Vec<_>>()
+        };
+        let expected = ["livre", "lune", "Buch", "maison", "soleil", "libro"];
+        assert_eq!(swipe(&r, &langs), expected);
+        assert_eq!(swipe(&r, &langs[..2]), ["livre", "lune", "Buch", "maison", "soleil", "Buch"]);
+        for w in words.iter() {
+            r.grade(&w.lang, &w.word, Grade::Easy, 900).unwrap();
+        }
+        assert_eq!(swipe(&r, &langs), expected);
+        assert_eq!(swipe(&r, &langs[..2]), ["livre", "lune", "Buch", "maison", "soleil", "Buch"]);
     }
 
     #[test]
