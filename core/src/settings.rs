@@ -45,7 +45,7 @@ pub const DEFS: &[Def] = &[
     Def { key: "buttons.face", kind: Kind::Bool, default: || json!(true), about: "The face key (emoji and kaomoji)." },
     Def { key: "buttons.camera", kind: Kind::Bool, default: || json!(true), about: "Camera text: read a sign, a menu or a screenshot." },
     Def { key: "buttons.mic", kind: Kind::Bool, default: || json!(true), about: "Tap the mic to dictate. Hold for Settings. Swipe the suggestions and hold the plain mic for Whisper." },
-    Def { key: "dictation.auto_send", kind: Kind::Bool, default: || json!(false), about: "Send dictation after a four-second countdown in empty message fields with a Send action." },
+    Def { key: "dictation.auto_send", kind: Kind::Int { min: 0, max: 2 }, default: || json!(0), about: "Send dictation in empty message fields with a Send action. 0 inserts only, 1 waits three seconds after a pause, 2 sends on a pause." },
     Def { key: "typing.autocorrect", kind: Kind::Bool, default: || json!(true), about: "Correct the word on space." },
     Def { key: "typing.capitals", kind: Kind::Bool, default: || json!(true), about: "Capital at the start of a sentence." },
     Def { key: "typing.double_space_period", kind: Kind::Bool, default: || json!(true), about: "Two spaces type a period." },
@@ -200,9 +200,13 @@ mod tests {
     fn automatic_dictation_send_requires_opt_in() {
         let key = "dictation.auto_send";
         let mut settings = Settings::from_json("{}");
-        assert_eq!(settings.get(key), Some(&json!(false)));
-        settings.set(key, json!(true)).unwrap();
-        assert!(Settings::from_json(&settings.to_json()).bool(key));
+        assert_eq!(settings.get(key), Some(&json!(0)));
+        for mode in [1, 2, 0] {
+            settings.set(key, json!(mode)).unwrap();
+            assert_eq!(Settings::from_json(&settings.to_json()).get(key), Some(&json!(mode)));
+        }
+        assert!(settings.set(key, json!(3)).is_err());
+        assert_eq!(Settings::from_json(r#"{"dictation.auto_send":true}"#).get(key), Some(&json!(0)));
     }
 
     #[test]

@@ -102,7 +102,7 @@ internal fun VoicePanel(ui: UiState, typist: Typist) {
                 Text(status, color = if (listening) Colors.accent else Colors.fg, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
             }
             if (v.sendIn > 0) {
-                Text("Send in ${v.sendIn}s", color = Colors.accent, fontSize = 14.sp,
+                Text("Sending in ${v.sendIn}…", color = Colors.accent, fontSize = 14.sp,
                     modifier = Modifier.align(Alignment.CenterEnd).semantics { liveRegion = LiveRegionMode.Polite })
             } else if (v.problem == null) VoiceTimer(v, Modifier.align(Alignment.CenterEnd))
         }

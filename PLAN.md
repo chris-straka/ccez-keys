@@ -21,7 +21,8 @@
 - Separate a capitalized restart from an unfinished phrase with a period.
   Respect existing punctuation, lowercase continuations and live edits.
 - Auto-send is opt-in for empty, non-private text fields with an explicit
-  Send action. Show a four-second countdown after a complete phrase.
+  Send action. Offer immediate sending or a three-second countdown
+  after a complete phrase. Default to manual insertion.
   Cancel it on new speech, a word tap, a field change, an error or a
   manual action. A checkmark always inserts without sending. Never fall
   back to an Enter keystroke.

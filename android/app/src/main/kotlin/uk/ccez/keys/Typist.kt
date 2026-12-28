@@ -1,6 +1,7 @@
 package uk.ccez.keys
 
 import uk.ccez.keys.learn.SpokenChoice
+import uk.ccez.keys.learn.DictationSend
 import uk.ccez.keys.learn.spokenReplacement
 import uk.ccez.keys.learn.ImageDelivery
 import uk.ccez.keys.learn.Emoji
@@ -70,7 +71,7 @@ class Typist(private val service: KeysService, private val ui: UiState) : Keyboa
 
     private fun canAutoSend(): Boolean {
         val info = editor ?: return false
-        if (!dictationSendAllowed(app.flag("dictation.auto_send"), noLearn, info.inputType, info.imeOptions) ||
+        if (!dictationSendAllowed(DictationSend.current() != DictationSend.MANUAL, noLearn, info.inputType, info.imeOptions) ||
             service.currentInputEditorInfo !== info || !service.isInputViewShown) return false
         val connection = service.currentInputConnection ?: return false
         // Don't submit an existing message, a selection, or a field we can't inspect.

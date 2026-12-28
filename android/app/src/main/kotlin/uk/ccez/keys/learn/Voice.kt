@@ -42,6 +42,17 @@ private val REGION = mapOf(
 /** What the voice panel shows. */
 enum class VoicePhase { STARTING, LISTENING, PROCESSING, FINISHING, ERROR }
 
+internal enum class DictationSend(val code: Int, val label: String, val summary: String) {
+    MANUAL(0, "Off · Insert text only", "Off"),
+    COUNTDOWN(1, "3 seconds after I pause", "After 3s"),
+    IMMEDIATE(2, "As soon as I pause", "On pause");
+
+    companion object {
+        const val KEY = "dictation.auto_send"
+        fun current(): DictationSend = entries.firstOrNull { it.code == App.instance.number(KEY) } ?: MANUAL
+    }
+}
+
 data class VoiceState(
     val lang: String,
     val phase: VoicePhase = VoicePhase.STARTING,
@@ -113,8 +124,12 @@ class Voice(
         if (current.held || current.selected != null || current.phase == VoicePhase.FINISHING ||
             draft.text.isBlank() || !quiet() || !canAutoSend()) return
         cancelSend()
+        if (DictationSend.current() == DictationSend.IMMEDIATE) {
+            deliver(draft.text, send = true)
+            return
+        }
         countdown = app.scope.launch(Dispatchers.Main) {
-            for (seconds in 4 downTo 1) {
+            for (seconds in 3 downTo 1) {
                 val shown = state ?: return@launch
                 set(shown.copy(sendIn = seconds))
                 repeat(10) {
@@ -122,7 +137,8 @@ class Voice(
                     if (!quiet()) return@launch cancelSend()
                 }
             }
-            if (live !== draft || state?.phase != VoicePhase.LISTENING || !canAutoSend() || !quiet())
+            if (live !== draft || state?.phase != VoicePhase.LISTENING ||
+                DictationSend.current() != DictationSend.COUNTDOWN || !canAutoSend() || !quiet())
                 return@launch cancelSend()
             deliver(draft.text, send = true)
         }
@@ -203,6 +219,8 @@ class Voice(
                 val current = state ?: return
                 draft.endPhrase(words, alternatives)
                 if (current.phase == VoicePhase.FINISHING) return deliver(draft.text)
+                if (words.isNotBlank()) offerAutoSend(draft)
+                if (recognizer !== r) return
                 // Wait for a terminal callback before starting another request. A broken
                 // service returning immediately must not repeatedly open the microphone.
                 val now = SystemClock.elapsedRealtime()
@@ -222,7 +240,6 @@ class Voice(
                     delay(200)
                     resumeListening()
                 }
-                if (words.isNotBlank() && recognizer === r) offerAutoSend(draft)
             }
 
             override fun onError(error: Int) {

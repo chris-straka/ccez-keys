@@ -1,6 +1,9 @@
 package uk.ccez.keys.ui
 
 import uk.ccez.keys.learn.KeyNames
+import uk.ccez.keys.learn.DictationSend
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.ui.semantics.Role
 import android.content.Context
 import android.view.ViewGroup
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -958,7 +961,7 @@ private object Voices {
     private val OLD = mapOf("iw" to "he", "in" to "id", "nb" to "no", "nn" to "no")
 }
 
-private enum class Page { MAIN, ADD, DEFAULT, LICENCES }
+private enum class Page { MAIN, ADD, DEFAULT, DICTATION_SEND, LICENCES }
 
 @Composable
 private fun SettingsPanel(ui: UiState, typist: Typist, version: Int) {
@@ -970,6 +973,7 @@ private fun SettingsPanel(ui: UiState, typist: Typist, version: Int) {
     ) {
         when (page) {
             Page.MAIN -> SettingsMain(version) { page = it }
+            Page.DICTATION_SEND -> DictationSendMenu(version) { page = Page.MAIN }
             Page.ADD -> LanguageList("Add", version, { page = Page.MAIN }) { code ->
                 set("languages.learning", JSONArray(learning() + code).toString())
                 page = Page.MAIN
@@ -1001,8 +1005,23 @@ private fun SettingsMain(version: Int, go: (Page) -> Unit) {
             Triple(Icons.clip, "Clipboard", "buttons.clipboard"),
             Triple(Icons.face, "Face key", "buttons.face"),
             Triple(Icons.mic, "Dictation", "buttons.mic"),
-            Triple(Icons.sendUp, "Auto-send", "dictation.auto_send"),
             Triple(Icons.cam, "Camera text", "buttons.camera"),
+        ),
+        version,
+    )
+    val mode = remember(version) { DictationSend.current() }
+    Row(
+        Modifier.fillMaxWidth().height(44.dp).clip(RoundedCornerShape(10.dp))
+            .combinedClickableCompat { go(Page.DICTATION_SEND) }.padding(horizontal = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(Icons.sendUp, null, tint = Colors.muted, modifier = Modifier.size(18.dp))
+        Spacer(Modifier.width(10.dp))
+        Text("Auto-send dictation", color = Colors.fg, fontSize = 13.5.sp, modifier = Modifier.weight(1f))
+        Text("${mode.summary}   ›", color = Colors.muted, fontSize = 13.5.sp)
+    }
+    TwoColumns(
+        listOf(
             Triple(Icons.tr, "Translate", "learning.strip"),
             // A word tapped in the strip, copied (owner, 2026-11-12).
             Triple(Icons.copy, "Copy words", "learning.copy_click"),
@@ -1311,6 +1330,24 @@ private fun LanguageList(title: String, @Suppress("UNUSED_PARAMETER") version: I
             }
             Spacer(Modifier.weight(1f))
             if (voices != null && l.code in voices) Icon(Icons.sound, "Voice", tint = Colors.muted, modifier = Modifier.size(18.dp))
+        }
+    }
+}
+
+@Composable
+private fun DictationSendMenu(version: Int, back: () -> Unit) {
+    val current = remember(version) { DictationSend.current() }
+    BackRow("Auto-send dictation", back)
+    for (mode in DictationSend.entries) {
+        val active = current == mode
+        Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(RoundedCornerShape(10.dp))
+            .selectable(active, role = Role.RadioButton) {
+                set(DictationSend.KEY, mode.code.toString())
+                back()
+            }.padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(mode.label, color = if (active) Colors.accent else Colors.fg,
+                fontSize = 14.sp, modifier = Modifier.weight(1f))
+            if (active) Icon(Icons.check, null, tint = Colors.accent, modifier = Modifier.size(20.dp))
         }
     }
 }
