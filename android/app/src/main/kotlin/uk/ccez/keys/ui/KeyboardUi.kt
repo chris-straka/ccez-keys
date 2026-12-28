@@ -758,7 +758,7 @@ private fun Modifier.combinedClickableCompat(onClick: () -> Unit) = this.combine
 
 // --- dictation ---
 
-/** Tap: Android's recogniser, live. Hold: recorded, ccez-whisper hears it when let go. */
+/** The plain mic uses Whisper. Hold for a single recording until release. */
 @Composable
 private fun MicButton(typist: Typist) {
     Box(
@@ -1374,6 +1374,8 @@ private fun Licences(back: () -> Unit) {
         Triple("Unihan", "Hanzi readings · Unicode", "Unicode v3"),
         Triple("Make Me a Hanzi", "Components and strokes", "LGPL 3+ · Arphic"),
         Triple("UniFFI", "Rust ↔ Kotlin · Mozilla", "MPL 2.0"),
+        Triple("Cohere Transcribe 2 Nano", "Dictation · Cohere", "Apache 2.0"),
+        Triple("transcribe.cpp · ggml", "Speech recognition", "MIT"),
         Triple("JNA", "Native calls", "Apache 2.0"),
         Triple("Jetpack Compose", "Panels · Google", "Apache 2.0"),
     ).forEach { (name, what, licence) ->

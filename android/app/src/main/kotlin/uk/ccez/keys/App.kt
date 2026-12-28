@@ -37,6 +37,8 @@ class App : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        // The private decoder must never open a second copy of the keyboard's data.
+        if (android.os.Build.VERSION.SDK_INT >= 28 && getProcessName() != packageName) return
         val previous = Thread.getDefaultUncaughtExceptionHandler()
         Thread.setDefaultUncaughtExceptionHandler { t, e ->
             runCatching { log("error", "crash", "thread" to t.name, "error" to e.javaClass.name, "at" to e.stackTrace.take(8).joinToString(" < ")) }

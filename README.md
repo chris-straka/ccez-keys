@@ -30,13 +30,30 @@ to dictate or hold it for Settings. Tap the gear to close Settings.
 When dictation is off or you're entering a password, the gear opens Settings.
 
 [Dictation](docs/layout.html#dictation) follows the language on the space
-bar. Tap the mic and wait for **Listening**. The timer shows elapsed time.
-The bars respond to sound when the recognizer reports levels. Pause between
-phrases, then tap **✓** to insert the draft or **×** to discard it.
-When a new phrase starts with a capital after an unpunctuated word,
-Keys suggests a period in the draft. A lowercase continuation keeps the space.
-Android's on-device recognizer can briefly process a phrase and resume.
-Wait for **Listening** before speaking again. Leaving the field cancels the draft.
+bar. Tap the mic and wait for **Listening**. Pause between phrases,
+then tap **✓** to insert the draft or **×** to discard it. Leaving the
+field cancels the draft.
+
+On Android 9 and later, opening Keys or using the mic in a supported
+language queues a one-time [Cohere Transcribe 2 Nano download](https://huggingface.co/handy-computer/cohere-transcribe-2.0-nano-gguf)
+(528 MB, unmetered connections only). The download resumes if interrupted.
+Keys verifies the model before installing it. Audio stays on the device.
+No transcription account or API key is needed.
+
+Once ready, **Cohere** appears when you start dictating in Arabic,
+Chinese, Dutch, English, French, German, Greek, Italian, Japanese, Korean,
+Polish, Portuguese, Spanish or Vietnamese. It keeps recording during
+pauses, adds each phrase to the draft and uses the model's clean mode to
+reduce fillers, repeated words and false starts. **✓** finishes the last
+phrase. The limit is ten minutes. Check `cohere_ready` in `keys status`.
+To go back to Android speech packs, use `keys set dictation.cohere false`.
+Use `keys set dictation.cohere true` to prefer Cohere again.
+
+While the download is pending, or for other languages, Keys uses
+Android's installed speech pack. This can briefly stop between phrases.
+Wait for **Listening** before speaking again. When a new phrase starts
+with a capital after an unpunctuated word, Keys suggests a period.
+A lowercase continuation keeps the space.
 
 Hold the mic to open [Settings](docs/layout.html#settings) and choose
 **Auto-send dictation**. It starts **Off**. Tap **✓** to insert your
@@ -61,7 +78,7 @@ After inserting the draft, [tap a word](docs/layout.html#dictation-fix) in the f
 Keys puts available speech alternatives ahead of spelling fixes. Select a word
 to type over it or tap the mic and dictate a replacement.
 
-Without an installed Android speech pack, Keys records offline for
+If neither model is available, or Cohere fails to decode a phrase, Keys uses
 [ccez-whisper](https://github.com/chris-straka/ccez-whisper). To choose
 Whisper directly, swipe the suggestions and tap the plain mic. It records
 continuously and transcribes each phrase during pauses. You can edit the
@@ -188,7 +205,11 @@ See the [keyboard layout](docs/layout.html#preview) and [project notes](PLAN.md)
 
 - `core/`: Rust (autocorrect, suggestions, layouts, settings, log), to
   Kotlin through UniFFI. `cargo test -p ccez-keys-core --release`.
-- `android/`: the keyboard (Kotlin; keys on one canvas, panels in Compose).
+- `android/` contains the Kotlin keyboard and the private Cohere decoder
+  process. Gradle uses NDK 28.2.13676358 and CMake 3.22.1 to build the
+  pinned [transcribe.cpp](https://github.com/anomalyco/transcribe.cpp) CPU
+  backend. Its source archive is fetched on the first build. The model
+  stays out of the APK and backups.
 - `data/`: word lists (`keys-words` builds them; `keys-joined` the words
   written with a hyphen or an apostrophe), layouts, faces.
 - `cli/`: `keys` (the keyboard from the Mac, over adb), `keys-words`,

@@ -33,7 +33,7 @@ internal class SpeechLevel {
     }
 }
 
-/** Hand off complete phrases to Whisper without closing or restarting the microphone. */
+/** Hand off complete phrases to the offline decoder without closing or restarting the microphone. */
 internal class SpeechAudio(private val held: Boolean) {
     private val bytes = ByteArrayOutputStream()
     private var meter = SpeechLevel()
@@ -67,5 +67,22 @@ internal class SpeechAudio(private val held: Boolean) {
         bytes.reset()
         meter = SpeechLevel()
         return pcm
+    }
+}
+
+/** A live Android recognizer can't replay a captured phrase. Retry the same PCM
+ * with offline Whisper on failure only. An empty clean transcript is valid. */
+internal class RecordedSpeech(
+    private var cohere: (suspend (ByteArray) -> String?)?,
+    private val fallback: suspend () -> Unit,
+    private val whisper: suspend (ByteArray) -> String?,
+) {
+    suspend fun hear(pcm: ByteArray): String? {
+        cohere?.let { recognize ->
+            recognize(pcm)?.let { return it }
+            cohere = null
+            fallback()
+        }
+        return whisper(pcm)
     }
 }

@@ -1,0 +1,7 @@
+Cohere Transcribe 2 Nano, by Cohere Labs, Apache License 2.0.
+https://huggingface.co/CohereLabs/cohere-transcribe-2.0-nano
+The optional model download is the GGUF Q8_0 conversion by handy-computer.
+https://huggingface.co/handy-computer/cohere-transcribe-2.0-nano-gguf
+
+The local decoder uses transcribe.cpp and ggml under the MIT license.
+Keys restricts the architecture registry to Cohere v2 and uses an in-process backtrace on Android.
