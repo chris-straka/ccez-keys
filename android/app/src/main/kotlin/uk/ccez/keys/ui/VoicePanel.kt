@@ -27,7 +27,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLinkStyles
 import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import uk.ccez.keys.learn.speechTokens
 import androidx.compose.runtime.remember
@@ -127,16 +129,18 @@ internal fun VoicePanel(ui: UiState, typist: Typist) {
                     buildAnnotatedString {
                         append(v.heard)
                         if (finishing || v.problem != null) return@buildAnnotatedString
+                        // Material's default link colors are hard to read on the keyboard.
+                        val normal = TextLinkStyles(SpanStyle(color = Colors.fg, textDecoration = TextDecoration.None))
+                        val active = TextLinkStyles(SpanStyle(color = Colors.accent, background = Colors.faceOn,
+                            textDecoration = TextDecoration.None))
                         for (token in speechTokens(v.heard)) {
                             val start = token.range.first
                             val end = token.range.last + 1
                             val word = token.value
-                            addLink(LinkAnnotation.Clickable("word-$start") {
+                            val style = if (selected?.start == start) active else normal
+                            addLink(LinkAnnotation.Clickable("word-$start", styles = style) {
                                 voice.selectWord(start, word)
                             }, start, end)
-                            if (selected?.start == start) {
-                                addStyle(SpanStyle(color = Colors.accent, background = Colors.faceOn), start, end)
-                            }
                         }
                     }
                 }
