@@ -39,6 +39,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
@@ -103,7 +104,7 @@ internal fun VoicePanel(ui: UiState, typist: Typist) {
             if (v.problem == null) VoiceTimer(v, Modifier.align(Alignment.CenterEnd))
         }
         if (selected != null) {
-            Row(Modifier.fillMaxWidth().height(42.dp), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+            Row(Modifier.fillMaxWidth().height(42.dp), horizontalArrangement = Arrangement.spacedBy(5.dp, Alignment.End)) {
                 for (option in selected.alternatives) {
                     Box(Modifier.weight(1f).height(42.dp).clip(RoundedCornerShape(12.dp)).background(Colors.key)
                         .clickable(role = Role.Button) { voice.replaceWord(selected, option) },
@@ -112,9 +113,9 @@ internal fun VoicePanel(ui: UiState, typist: Typist) {
                             overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
                     }
                 }
-                Box(Modifier.weight(1f).height(42.dp).clip(RoundedCornerShape(12.dp)).background(Colors.faceOn)
+                Box(Modifier.size(48.dp, 42.dp).clip(RoundedCornerShape(12.dp)).background(Colors.faceOn)
                     .clickable(role = Role.Button) { typing = true }, contentAlignment = Alignment.Center) {
-                    Text("Type", fontSize = 15.sp, fontWeight = FontWeight.Medium, color = Colors.accent)
+                    Icon(Icons.keyboard, "Type replacement", tint = Colors.accent)
                 }
             }
         } else if (v.problem == null && !finishing) Levels(voice, listening)
@@ -150,32 +151,29 @@ internal fun VoicePanel(ui: UiState, typist: Typist) {
                 Text("Whisper", fontSize = 14.sp, color = Colors.muted)
             }
         }
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            VoiceAction("Cancel", Modifier.weight(1f), primary = false) { voice.close() }
+        Row(horizontalArrangement = Arrangement.spacedBy(72.dp)) {
+            VoiceAction(Icons.cancel, "Cancel", primary = false) { voice.close() }
             when {
                 finishing || held -> Unit
-                v.problem == "mic" && v.heard.isEmpty() -> VoiceAction("Open Keys", Modifier.weight(1.45f)) {
+                v.problem == "mic" && v.heard.isEmpty() -> VoiceAction(Icons.gear, "Open Keys") {
                     voice.close()
                     ctx.startActivity(Intent(ctx, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                 }
-                v.problem != null && v.heard.isEmpty() -> VoiceAction("Try again", Modifier.weight(1.45f)) { voice.start(v.lang) }
-                else -> VoiceAction("Done", Modifier.weight(1.45f), check = true) { voice.stopListening() }
+                v.problem != null && v.heard.isEmpty() -> VoiceAction(Icons.hard, "Try again") { voice.start(v.lang) }
+                else -> VoiceAction(Icons.check, "Done") { voice.stopListening() }
             }
         }
     }
 }
 
 @Composable
-private fun VoiceAction(label: String, modifier: Modifier, primary: Boolean = true, check: Boolean = false, action: () -> Unit) {
-    val ink = if (primary) Colors.bg else Colors.fg
-    Row(
-        modifier.height(48.dp).clip(CircleShape).background(if (primary) Colors.accent else Colors.key)
+private fun VoiceAction(icon: ImageVector, label: String, primary: Boolean = true, action: () -> Unit) {
+    Box(
+        Modifier.size(52.dp).clip(CircleShape).background(if (primary) Colors.accent else Colors.key)
             .clickable(role = Role.Button, onClick = action),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(7.dp, Alignment.CenterHorizontally),
+        contentAlignment = Alignment.Center,
     ) {
-        if (check) Icon(Icons.check, null, tint = ink, modifier = Modifier.size(20.dp))
-        Text(label, color = ink, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+        Icon(icon, label, tint = if (primary) Colors.bg else Colors.fg, modifier = Modifier.size(26.dp))
     }
 }
 

@@ -88,16 +88,21 @@ svg.i.dictation { width: 24px; height: 24px; }
 .voice .levels { height: 42px; justify-content: center; gap: 4px; }
 .voice .levels i { width: 4px; border-radius: 4px; background: var(--k-acc); }
 .voice .phrase { margin: auto 0; text-align: center; font-size: 18px; line-height: 1.35; }
-.voice footer { gap: 12px; }
-.voice button { flex: 1; height: 48px; border: none; border-radius: 24px; background: var(--k-key); color: var(--k-fg); font: 600 16px system-ui; cursor: pointer; }
-.voice .done { flex: 1.45; justify-content: center; gap: 7px; color: var(--k-bg); background: var(--k-acc); }
+.voice footer { gap: 72px; justify-content: center; }
+.voice button { display: grid; place-items: center; padding: 0; flex: 1; height: 48px; border: none; border-radius: 24px; background: var(--k-key); color: var(--k-fg); font: 600 16px system-ui; cursor: pointer; }
+.voice footer button { flex: none; width: 52px; height: 52px; border-radius: 50%; }
+.voice footer svg.i { width: 26px; height: 26px; }
+.voice .done { justify-content: center; color: var(--k-bg); background: var(--k-acc); }
 .voice .fixes { display: flex; gap: 5px; align-items: center; height: 42px; }
-.voice .fixes button { height: 40px; font-size: 15px; font-weight: 500; border-radius: 12px; }
+.voice .fixes button { height: 42px; font-size: 15px; font-weight: 500; border-radius: 12px; }
+.voice .fixes .type { flex: none; width: 48px; }
+.voice .fixes svg.i, .voice.editor svg.i { width: 24px; height: 24px; }
 .voice .fixes button:last-child, .voice .selected { color: var(--k-acc); background: #3a2a2a; }
 .voice .selected { border-radius: 4px; cursor: pointer; }
 .voice.editor { gap: 4px; padding-bottom: 6px; min-height: 0; }
-.voice.editor button { flex: none; width: 56px; background: none; height: 34px; font-size: 15px; padding: 0; }
+.voice.editor button { flex: none; width: 48px; background: none; height: 48px; }
 .voice.editor button:last-child { color: var(--k-acc); }
+.voice.editor button:disabled { color: var(--k-dim); cursor: default; }
 .voice.editor .phrase small { color: var(--k-mut); margin-right: 10px; }
 .voice.editor input { background: transparent; font: inherit; color: var(--k-fg); width: 110px; outline: 0; border: 0; caret-color: var(--k-acc); }
 /* keys */
@@ -304,6 +309,9 @@ svg.i.dictation { width: 24px; height: 24px; }
 
 <svg width="0" height="0" style="position:absolute" aria-hidden="true">
   <defs>
+    <symbol id="voice-accept" viewBox="0 0 24 24"><path d="M4 12l5 5L20 6"/></symbol>
+    <symbol id="voice-cancel" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol>
+    <symbol id="voice-type" viewBox="0 0 24 24"><path d="M4 5h16a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2z M6 9h.1M10 9h.1M14 9h.1M18 9h.1M6 12h.1M10 12h.1M14 12h.1M18 12h.1M8 15h8"/></symbol>
     <symbol id="prev" viewBox="0 0 24 24"><path d="M20 12H4l7-7M4 12l7 7"/></symbol>
     <symbol id="look" viewBox="0 0 24 24"><circle cx="10" cy="10" r="6.5"/><path d="M15 15l6 6"/></symbol>
     <symbol id="dup" viewBox="0 0 24 24"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15H4V4H15V5"/></symbol>
@@ -693,14 +701,17 @@ svg.i.dictation { width: 24px; height: 24px; }
           <header><span>🇫🇷</span><strong>Listening</strong><time>0:12</time></header>
           <div class="levels" aria-hidden="true"></div>
           <div class="phrase">Je peux te retrouver devant le cinéma à sept heures</div>
-          <footer><button>Cancel</button><button class="done"><svg class="i" viewBox="0 0 24 24"><path d="M4 12l5 5L20 6"/></svg>Done</button></footer>
+          <footer>
+            <button aria-label="Cancel"><svg class="i" aria-hidden="true"><use href="#voice-cancel"/></svg></button>
+            <button class="done" aria-label="Done"><svg class="i" aria-hidden="true"><use href="#voice-accept"/></svg></button>
+          </footer>
         </div>
         <div class="kb" hidden>
           <div class="sugg"><div>Tu</div><div class="mid">Je</div><div>On</div></div>
           <div class="keys" data-space="Français"></div>
         </div>
       </div>
-      <figcaption><b>Dictation</b>Pause between phrases. Done inserts the words. Cancel discards them. Tap the mic to try the preview again. Try a <a href="#dictation-live">live correction</a>.</figcaption>
+      <figcaption><b>Dictation</b>Pause between phrases. Tap ✓ to insert the words or × to discard them. Tap the mic to try the preview again. Try a <a href="#dictation-live">live correction</a>.</figcaption>
     </figure>
     <figure id="dictation-live">
       <div class="ph">
@@ -711,20 +722,27 @@ svg.i.dictation { width: 24px; height: 24px; }
         </div>
         <div class="kb voice">
           <header><span>🇫🇷</span><strong>Listening</strong><time>0:12</time></header>
-          <div class="fixes"><button>sept</button><button>ses</button><button>ces</button><button>Type</button></div>
+          <div class="fixes"><button>sept</button><button>ses</button><button>ces</button><button class="type" aria-label="Type replacement"><svg class="i" aria-hidden="true"><use href="#voice-type"/></svg></button></div>
           <div class="levels" hidden></div>
           <div class="phrase">On se retrouve à <span class="selected">cette</span> heures devant le cinéma.</div>
-          <footer><button>Cancel</button><button class="done"><svg class="i" viewBox="0 0 24 24"><path d="M4 12l5 5L20 6"/></svg>Done</button></footer>
+          <footer>
+            <button aria-label="Cancel"><svg class="i" aria-hidden="true"><use href="#voice-cancel"/></svg></button>
+            <button class="done" aria-label="Done"><svg class="i" aria-hidden="true"><use href="#voice-accept"/></svg></button>
+          </footer>
         </div>
         <div class="kb" hidden>
           <div id="dictation-type" class="voice editor">
-            <header><button>Back</button><strong>Listening</strong><button>Apply</button></header>
+            <header>
+              <button aria-label="Back"><svg class="i" aria-hidden="true"><use href="#prev"/></svg></button>
+              <strong>Listening</strong>
+              <button aria-label="Apply"><svg class="i" aria-hidden="true"><use href="#voice-accept"/></svg></button>
+            </header>
             <div class="phrase"><small>cette →</small><input value="sept" aria-label="Replacement"></div>
           </div>
           <div class="keys" data-space="Français"></div>
         </div>
       </div>
-      <figcaption><b>Dictation · While listening</b>Tap <bdi>cette</bdi> to show or hide alternatives. Pick <bdi>sept</bdi> or choose Type to enter your own word. Done inserts the corrected message.</figcaption>
+      <figcaption><b>Dictation · While listening</b>Tap <bdi>cette</bdi> to show or hide alternatives. Pick <bdi>sept</bdi> or tap the keyboard icon to type a word. Tap ✓ to apply the edit, then ✓ below the draft to insert it.</figcaption>
     </figure>
     <figure id="dictation-fix">
       <div class="ph">
@@ -1142,6 +1160,8 @@ for (const height of [4,4,6,12,22,14,6,4,9,17,36,24,14,28,18,10,6,4,4,6,9,19,30,
 const live = document.querySelector('#dictation-live .voice');
 const editor = live.nextElementSibling;
 const replacement = editor.querySelector('input');
+const applyReplacement = editor.querySelector('button:last-child');
+replacement.oninput = () => { applyReplacement.disabled = !replacement.value.trim(); };
 const tapped = live.querySelector('.selected');
 live.querySelector('.levels').innerHTML = voice.querySelector('.levels').innerHTML;
 function liveChoices(open) {
@@ -1157,15 +1177,20 @@ function changeLive(word) {
   liveChoices(false);
 }
 for (const button of live.querySelectorAll('.fixes button')) button.onclick = () => {
-  if (button.textContent !== 'Type') return changeLive(button.textContent);
+  if (!button.classList.contains('type')) return changeLive(button.textContent);
   live.hidden = true;
   editor.hidden = false;
   editor.querySelector('small').textContent = tapped.textContent + ' →';
-  replacement.value = tapped.textContent;
-  replacement.select();
+  replacement.value = '';
+  replacement.oninput();
+  replacement.focus();
 };
-editor.querySelector('button').onclick = () => changeLive('');
-editor.querySelector('button:last-child').onclick = () => changeLive(replacement.value);
+editor.querySelector('button').onclick = () => {
+  editor.hidden = true;
+  live.hidden = false;
+  liveChoices(true);
+};
+applyReplacement.onclick = () => changeLive(replacement.value);
 live.querySelector('footer button').onclick = () => {
   tapped.textContent = 'cette';
   document.querySelector('#live-result').textContent = '';

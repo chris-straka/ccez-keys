@@ -1454,6 +1454,11 @@ internal object Icons {
     )
     val face = stroke("M21 12a9 9 0 1 1 -18 0a9 9 0 1 1 18 0z", "M8.5 14.5a4.5 4.5 0 0 0 7 0", "M9 9.5h.01M15 9.5h.01")
     val check = stroke("M4 12l5 5L20 6")
+    val cancel = stroke("M6 6l12 12M18 6L6 18")
+    val keyboard = stroke(
+        "M4 5h16a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2z",
+        "M6 9h.1M10 9h.1M14 9h.1M18 9h.1M6 12h.1M10 12h.1M14 12h.1M18 12h.1M8 15h8",
+    )
     // The review line's answers (owner, 2026-11-15: not smiley faces): two ticks, one tick, again.
     val easy = stroke("M2.5 12.5l4 4L15 8", "M10.5 15.5l1 1L21.5 7")
     val medium = stroke("M5 12.5l4.5 4.5L19 7.5")

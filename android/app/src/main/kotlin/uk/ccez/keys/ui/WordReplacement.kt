@@ -1,12 +1,13 @@
 package uk.ccez.keys.ui
 
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -15,8 +16,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -44,13 +43,15 @@ internal fun WordReplacement(
         if (replacement.isNotBlank()) typist.voice.replaceWord(target, replacement)
     }
     Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
-        Row(Modifier.fillMaxWidth().height(46.dp).padding(horizontal = 10.dp),
+        Row(Modifier.fillMaxWidth().height(48.dp).padding(horizontal = 10.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-            Text("Back", color = Colors.fg, fontWeight = FontWeight.Medium,
-                modifier = Modifier.clickable(role = Role.Button, onClick = onBack).padding(10.dp))
+            IconButton(onClick = onBack) {
+                Icon(Icons.back, "Back", tint = Colors.fg)
+            }
             Text(if (listening) "●  $status" else status, fontSize = 14.sp, color = if (listening) Colors.accent else Colors.muted)
-            Text("Apply", color = if (replacement.isBlank()) Colors.dim else Colors.accent, fontWeight = FontWeight.SemiBold,
-                modifier = Modifier.clickable(enabled = replacement.isNotBlank(), role = Role.Button) { apply() }.padding(10.dp))
+            IconButton(onClick = { apply() }, enabled = replacement.isNotBlank()) {
+                Icon(Icons.check, "Apply", tint = if (replacement.isBlank()) Colors.dim else Colors.accent)
+            }
         }
         Row(Modifier.fillMaxWidth().height(36.dp).padding(horizontal = 16.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {

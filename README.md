@@ -32,16 +32,17 @@ When dictation is off or you're entering a password, the gear opens Settings.
 [Dictation](docs/layout.html#dictation) follows the language on the space
 bar. Tap the mic and wait for **Listening**. The timer shows elapsed time.
 The bars respond to sound when the recognizer reports levels. Pause between
-phrases, then tap **Done** to insert the draft or **Cancel** to discard it.
+phrases, then tap **✓** to insert the draft or **×** to discard it.
 Android's on-device recognizer can briefly process a phrase and resume.
 Wait for **Listening** before speaking again. Leaving the field cancels the draft.
 
-[Tap a word in the draft](docs/layout.html#dictation-live) before Done.
-Pick a suggestion, or choose **Type** and **Apply** to enter your own
-replacement. The mic keeps listening while you edit. Tap the highlighted
-word again to dismiss its choices.
+[Tap a word in the draft](docs/layout.html#dictation-live) while dictating.
+Pick a suggestion or tap the keyboard icon to type a replacement.
+The top **✓** applies the edit. The back arrow returns to the choices.
+The mic keeps listening while you edit. Tap the highlighted word again
+to dismiss its choices.
 
-After Done, [tap a word](docs/layout.html#dictation-fix) in the field for suggestions.
+After inserting the draft, [tap a word](docs/layout.html#dictation-fix) in the field for suggestions.
 Keys puts available speech alternatives ahead of spelling fixes. Select a word
 to type over it or tap the mic and dictate a replacement.
 
@@ -49,7 +50,7 @@ Without an installed Android speech pack, Keys records offline for
 [ccez-whisper](https://github.com/chris-straka/ccez-whisper). To choose
 Whisper directly, swipe the suggestions and tap the plain mic. It records
 continuously and transcribes each phrase during pauses. You can edit the
-words as they arrive. Done finishes the last phrase. Whisper stops after
+words as they arrive. Tap **✓** to finish the last phrase. Whisper stops after
 ten minutes. Hold the plain mic to make a single recording until you
 let go. Open Whisper once to download its multilingual model.
 
