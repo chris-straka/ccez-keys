@@ -79,6 +79,55 @@ class VoiceTest {
         assertEquals(List(800) { "बार" }.joinToString(" "), draft.text)
     }
 
+    @Test fun capitalizedRestartAfterSilenceGetsOnePeriod() {
+        val d = SpeechDraft("fr")
+        d.endPhrase("Je suis au parc")
+        d.endPhrase()
+        d.preview("Tu")
+        assertEquals("Je suis au parc. Tu", d.text)
+        d.preview("Tu arrives")
+        d.endPhrase("Tu arrives bientôt ?")
+        d.endPhrase("À demain")
+        assertEquals("Je suis au parc. Tu arrives bientôt ? À demain", d.text)
+    }
+
+    @Test fun revisedSpeechAndExplicitPunctuationTakePrecedence() {
+        val d = SpeechDraft("fr")
+        d.endPhrase("Je rentre")
+        d.preview("Demain")
+        d.preview("demain matin")
+        assertEquals("Je rentre demain matin", d.text)
+        d.endPhrase(", demain matin.")
+        d.endPhrase("Tu viens,")
+        d.endPhrase("Léa ?")
+        assertEquals("Je rentre, demain matin. Tu viens, Léa ?", d.text)
+    }
+
+    @Test fun aPeriodDoesNotMoveCorrectionsOrDuplicateWhenEditingLive() {
+        val d = SpeechDraft("fr")
+        d.endPhrase("On y va")
+        d.preview("Elle vient en mai")
+        assertTrue(d.replace(d.select(d.text.indexOf("Elle"), "Elle")!!, "Léa"))
+        val phrase = "Elle vient en mai"
+        d.endPhrase(phrase, listOf(SpokenChoice(phrase.indexOf("mai"), "mai", listOf("juin"))))
+        assertEquals("On y va. Léa vient en mai", d.text)
+        val choice = d.select(d.text.indexOf("mai"), "mai")!!
+        assertEquals(listOf("juin"), choice.alternatives)
+        assertTrue(d.replace(choice, "juin"))
+        assertEquals("On y va. Léa vient en juin", d.text)
+    }
+
+    @Test fun noBreakInsideOneResultOrBetweenUnspacedPhrases() {
+        val d = SpeechDraft("de")
+        d.preview("Wir treffen")
+        d.endPhrase("Wir treffen Anna im Park")
+        assertEquals("Wir treffen Anna im Park", d.text)
+        val ja = SpeechDraft("ja")
+        ja.endPhrase("明日は")
+        ja.endPhrase("JRで行く")
+        assertEquals("明日はJRで行く", ja.text)
+    }
+
     @Test fun keepPunctuationAndJoinWithoutSpacesWhereAppropriate() {
         val draft = SpeechDraft("ja")
         draft.endPhrase("明日は")

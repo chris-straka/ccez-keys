@@ -17,6 +17,11 @@ class FacesTest {
         assertEquals("🍕", Emoji.forWord("بيتزا"))
         assertEquals("🎉", Emoji.forWord("FÊTE"))
         assertEquals("☕", Emoji.forWord("café"))
+        assertEquals("👍", Emoji.forWord("pouce"))
+        assertEquals("👍", Emoji.forWord("Pouces"))
+        assertEquals("🏞️", Emoji.forWord("Park"))
+        assertEquals("🏞️", Emoji.forWord("parc"))
+        assertNull(Emoji.forWord("Parkplatz"))
         assertNull(Emoji.forWord("pizz"))
         assertNull(Emoji.forWord("pizzeria"))
     }

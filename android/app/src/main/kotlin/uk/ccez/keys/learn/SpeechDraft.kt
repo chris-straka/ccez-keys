@@ -1,7 +1,7 @@
 package uk.ccez.keys.learn
 
 /** One tap can span many recognition requests. Only Done delivers the draft to the field. */
-internal class SpeechDraft(lang: String) {
+internal class SpeechDraft(private val lang: String) {
     private val joined = lang == "zh" || lang == "ja" || lang == "th"
     val choices = mutableListOf<SpokenChoice>()
     // A tap can happen in a phrase Android is still rewriting. Keep the draft
@@ -21,8 +21,25 @@ internal class SpeechDraft(lang: String) {
             else -> speechTokens(raw).elementAtOrNull(consumed - 1)?.range?.last?.plus(1) ?: return
         }
         rawPrefix = raw.take(from)
-        val gap = if (from > 0 || joined || stable.isEmpty() || raw.first() in ",.!?…。，！？、") "" else " "
-        text = stable + gap + raw.substring(from)
+        val subject = if (lang == "en") questionSubject(raw) else null
+        // Infer a sentence break only between results. Recompute it as the partial
+        // changes so a revised first word or a spoken mark can replace the guess.
+        val gap = when {
+            from > 0 || joined || stable.isEmpty() || raw.first() in ",.!?…。，！？、:;،؛؟।" -> ""
+            subject == 0 -> " "
+            stable.last().isLetterOrDigit() && raw.first().isUpperCase() -> ". "
+            else -> " "
+        }
+        val phrase = if (subject != null && subject >= from)
+            raw.replaceRange(subject, subject + 1, raw[subject].lowercase()) else raw
+        text = stable + gap + phrase.substring(from)
+    }
+
+    // A question can restart between the auxiliary and its pronoun, or
+    // arrive with both capitalized. Leave names and acronyms as spoken.
+    private fun questionSubject(raw: String): Int? {
+        if (subjectPronoun.containsMatchIn(raw) && questionLead.containsMatchIn(stable)) return 0
+        return questionOpening.find(raw)?.groups?.get(1)?.range?.first
     }
 
     fun select(start: Int, word: String): SpokenChoice? {
@@ -62,8 +79,8 @@ internal class SpeechDraft(lang: String) {
         val offset = text.length - words.trimEnd().length
         for (choice in alternatives) {
             val start = choice.start + offset
-            if (start >= stable.length && text.startsWith(choice.word, start)) {
-                choices.add(choice.copy(start = start))
+            if (start >= stable.length && text.startsWith(choice.word, start, ignoreCase = true)) {
+                choices.add(choice.copy(start = start, word = text.substring(start, start + choice.word.length)))
             }
         }
         stable = text
@@ -71,6 +88,12 @@ internal class SpeechDraft(lang: String) {
         rawPrefix = ""
     }
 }
+
+private const val AUXILIARY = "(?:Am|Are|Is|Was|Were|Can|Could|Will|Would|Should|Do|Does|Did|Have|Has|Had|May|Might)"
+private const val SUBJECT = "(?:It|He|She|We|You|They)\\b"
+private val questionLead = Regex("(?:^|[.!?] )$AUXILIARY$")
+private val subjectPronoun = Regex("^$SUBJECT")
+private val questionOpening = Regex("^$AUXILIARY ($SUBJECT)")
 
 /** Character offsets are relative to the transcript until insertion into an editor. */
 data class SpokenChoice(val start: Int, val word: String, val alternatives: List<String>)

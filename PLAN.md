@@ -18,6 +18,8 @@
 
 - Use icons for actions throughout dictation and word editing. Give
   each icon an accessible name. Keep the mic state and suggestions readable.
+- Separate a capitalized restart from an unfinished phrase with a period.
+  Respect existing punctuation, lowercase continuations and live edits.
 - Tap the mic for the space bar's language. Use the installed Android
   speech pack first. Fall back to ccez-whisper for missing packs or
   when no on-device recogniser is available. Keep speech offline.

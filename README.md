@@ -33,6 +33,8 @@ When dictation is off or you're entering a password, the gear opens Settings.
 bar. Tap the mic and wait for **Listening**. The timer shows elapsed time.
 The bars respond to sound when the recognizer reports levels. Pause between
 phrases, then tap **✓** to insert the draft or **×** to discard it.
+When a new phrase starts with a capital after an unpunctuated word,
+Keys suggests a period in the draft. A lowercase continuation keeps the space.
 Android's on-device recognizer can briefly process a phrase and resume.
 Wait for **Listening** before speaking again. Leaving the field cancels the draft.
 
