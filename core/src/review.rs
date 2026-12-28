@@ -53,6 +53,7 @@ pub struct HomeGrade {
     word: String,
     before: Snapshot,
     after: Snapshot,
+    come_back: u64,
 }
 
 #[derive(Default)]
@@ -188,7 +189,7 @@ impl Review {
     /// word's first Good stays at 10 min (Anki's `1m 10m`), and graduating
     /// and every later interval are FSRS's, unchanged.
     pub fn grade_with_come_back(&mut self, lang: &str, word: &str, g: Grade, now: u64, come_back: u64) -> std::io::Result<()> {
-        self.answer(lang, word, g, now, Some(come_back.clamp(60, 300)))
+        self.answer(lang, word, g, now, Some(come_back))
     }
 
     fn answer(&mut self, lang: &str, word: &str, g: Grade, now: u64, come_back: Option<u64>) -> std::io::Result<()> {
@@ -198,25 +199,46 @@ impl Review {
         // undo in the same second. Keep FSRS's actual answer time in last.
         let at = next.get(&k).map_or(now, |c| now.max(c.at.saturating_add(1)));
         let card = next.entry(k).or_default();
-        card.answer(g.into(), now);
+        Self::apply_grade(card, g, now, come_back);
         card.at = at;
+        self.commit(next)
+    }
+
+    fn apply_grade(card: &mut Card, g: Grade, now: u64, come_back: Option<u64>) {
+        card.answer(g.into(), now);
         if let Some(secs) = come_back
             && g == Grade::Again
         {
-            card.due = now + secs;
+            card.due = now + secs.clamp(60, 300);
         }
-        self.commit(next)
     }
 
     pub(crate) fn grade_home(&mut self, lang: String, word: String, grade: Grade, now: u64, come_back: u64) -> std::io::Result<HomeGrade> {
         let before = self.snapshot(&lang, &word);
         self.grade_with_come_back(&lang, &word, grade, now, come_back)?;
         let after = self.snapshot(&lang, &word);
-        Ok(HomeGrade { lang, word, before, after })
+        Ok(HomeGrade { lang, word, before, after, come_back })
+    }
+
+    /// Replay one answer from its original schedule and time. Only the
+    /// sync timestamp advances. A failed write leaves the answer intact.
+    pub(crate) fn correct_home(&mut self, original: &HomeGrade, grade: Grade) -> std::io::Result<Option<HomeGrade>> {
+        let HomeGrade { lang, word, before, after, come_back } = original;
+        let Some(answer) = after.0 else { return Ok(None) };
+        if self.snapshot(lang, word) != *after {
+            return Ok(None);
+        }
+        let mut card = before.0.unwrap_or_default();
+        Self::apply_grade(&mut card, grade, answer.last, Some(*come_back));
+        self.restore(lang, word, Snapshot(Some(card)), answer.at.saturating_add(1))?;
+        Ok(Some(HomeGrade {
+            lang: lang.clone(), word: word.clone(), before: *before,
+            after: self.snapshot(lang, word), come_back: *come_back,
+        }))
     }
 
     pub(crate) fn undo_home(&mut self, grade: &HomeGrade) -> std::io::Result<bool> {
-        let HomeGrade { lang, word, before, after } = grade;
+        let HomeGrade { lang, word, before, after, .. } = grade;
         let Some(answer) = after.0 else { return Ok(false) };
         if self.snapshot(lang, word) != *after {
             return Ok(false);
@@ -433,6 +455,47 @@ mod tests {
         assert_eq!(r.next(&words, &[w("zh", "过去")], 1, now, 0)[0].0, "fr");
         // Only Chinese left to show: Chinese.
         assert_eq!(r.next(&words[..3], &[w("fr", "balayer")], 1, now, 0)[0].0, "zh");
+    }
+
+    #[test]
+    fn home_correction_replaces_one_answer_even_after_sync() {
+        let mut home = Review::default();
+        let mut peer = Review::default();
+        let first = home.grade_home("fr".into(), "lune".into(), Grade::Easy, 100, 180).unwrap();
+        home.grade("fr", "chat", Grade::Good, 102).unwrap();
+        let other = home.snapshot("fr", "chat");
+        peer.merge(&home.export()).unwrap();
+        let correction = home.correct_home(&first, Grade::Again).unwrap().unwrap();
+        let card = correction.after.0.unwrap();
+        assert_eq!((card.reps, card.last, card.due, card.at), (1, 100, 280, 101));
+        assert_eq!(peer.merge(&home.export()).unwrap(), 1);
+        assert_eq!(peer.snapshot("fr", "lune"), correction.after);
+        assert!(home.correct_home(&first, Grade::Good).unwrap().is_none());
+        let again = home.correct_home(&correction, Grade::Good).unwrap().unwrap();
+        let card = again.after.0.unwrap();
+        assert_eq!((card.reps, card.last, card.due, card.at), (1, 100, 700, 102));
+        assert_eq!(home.snapshot("fr", "chat"), other);
+    }
+
+    #[test]
+    fn home_correction_preserves_the_previous_schedule_and_protects_newer_answers() {
+        let mut home = Review::default();
+        let mut peer = Review::default();
+        home.grade("fr", "lune", Grade::Good, 1000).unwrap();
+        peer.merge(&home.export()).unwrap();
+        let mistake = home.grade_home("fr".into(), "lune".into(), Grade::Again, 1600, 120).unwrap();
+        home.unreadable = true;
+        assert!(home.correct_home(&mistake, Grade::Easy).is_err());
+        assert_eq!(home.snapshot("fr", "lune"), mistake.after);
+        home.unreadable = false;
+        let fix = home.correct_home(&mistake, Grade::Easy).unwrap().unwrap();
+        peer.grade("fr", "lune", Grade::Easy, 1600).unwrap();
+        assert_eq!(fix.after.0, Some(Card { at: 1601, ..peer.snapshot("fr", "lune").0.unwrap() }));
+        peer.grade("fr", "lune", Grade::Good, 1700).unwrap();
+        home.merge(&peer.export()).unwrap();
+        let latest = home.export();
+        assert!(home.correct_home(&fix, Grade::Again).unwrap().is_none());
+        assert_eq!(home.export(), latest);
     }
 
     #[test]

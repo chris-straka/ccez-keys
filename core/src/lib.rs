@@ -726,6 +726,18 @@ impl Engine {
         }
     }
 
+    /// Replace one Home grade in place. A newer review or a failed save
+    /// leaves the current card untouched.
+    pub fn correct_home_grade(&self, original: Arc<HomeGrade>, grade: Grade) -> Option<Arc<HomeGrade>> {
+        match self.with_review(|r| r.correct_home(&original, grade)) {
+            Ok(answer) => answer.map(Arc::new),
+            Err(e) => {
+                self.log.write("error", "review-correction", &serde_json::json!({"kind": format!("{:?}", e.kind())}).to_string());
+                None
+            }
+        }
+    }
+
     /// False if another answer has superseded this one or saving failed.
     pub fn undo_home_grade(&self, grade: Arc<HomeGrade>) -> bool {
         self.with_review(|r| r.undo_home(&grade)).unwrap_or_else(|e| {
