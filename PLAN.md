@@ -26,8 +26,9 @@
   in Tools records until release. Holding the shared mic opens Settings.
 - Tap a draft word to correct it before Done. Keep listening, protect
   edits from recognition revisions, and keep typed replacements out of
-  the editor until Done. Request segmented Android recognition where
-  supported. A tap on the Tools mic uses Whisper, transcribing at pauses
+  the editor until Done. Keep the original Android partial-result
+  request and use available alternatives without requesting extra guesses.
+  A tap on the Tools mic uses Whisper, transcribing at pauses
   without interrupting recording.
 - On a cursor tap in the inserted phrase, prefer speech alternatives
   for that word when available. Dictating over a selection replaces it

@@ -159,18 +159,6 @@ class Voice(private val ctx: Context, private val onState: (VoiceState?) -> Unit
                 nextPhrase(words, alternatives(b, words))
             }
 
-            override fun onSegmentResults(segmentResults: Bundle) {
-                if (recognizer !== r) return
-                val words = result(segmentResults)
-                draft.endPhrase(words, alternatives(segmentResults, words))
-                state?.let {
-                    val phase = if (it.phase == VoicePhase.FINISHING) it.phase else VoicePhase.LISTENING
-                    set(it.copy(heard = draft.text, phase = phase))
-                }
-            }
-
-            override fun onEndOfSegmentedSession() = nextPhrase("")
-
             private fun nextPhrase(words: String, alternatives: List<SpokenChoice> = emptyList()) {
                 if (recognizer !== r) return
                 val current = state ?: return
@@ -183,11 +171,17 @@ class Voice(private val ctx: Context, private val onState: (VoiceState?) -> Unit
                 set(current.copy(heard = draft.text, phase = VoicePhase.STARTING))
                 if (fastFailures >= 3) return problem("error")
                 speechStarted = false
-                pending = app.scope.launch(Dispatchers.Main) {
-                    if (fastFailures > 0) delay(200)
-                    if (recognizer !== r || state?.phase != VoicePhase.STARTING) return@launch
+                // A late level callback can change the displayed status. It must
+                // never prevent the next start or leave an idle mic marked live.
+                fun resumeListening() {
+                    if (recognizer !== r || state?.phase == VoicePhase.FINISHING) return
                     began = SystemClock.elapsedRealtime()
                     try { r.startListening(request) } catch (_: RuntimeException) { problem("error") }
+                }
+                if (fastFailures == 0) resumeListening()
+                else pending = app.scope.launch(Dispatchers.Main) {
+                    delay(200)
+                    resumeListening()
                 }
             }
 
@@ -217,7 +211,6 @@ class Voice(private val ctx: Context, private val onState: (VoiceState?) -> Unit
             }
             override fun onRmsChanged(rms: Float) {
                 if (recognizer !== r) return
-                listening()
                 this@Voice.rms = (rms / 10f).coerceIn(0f, 1f)
                 lastRms = SystemClock.elapsedRealtime()
             }
@@ -270,16 +263,7 @@ class Voice(private val ctx: Context, private val onState: (VoiceState?) -> Unit
         .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
         .putExtra(RecognizerIntent.EXTRA_LANGUAGE, REGION[lang] ?: Locale.forLanguageTag(lang).toLanguageTag())
         .putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
-        .putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 4)
         .putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
-        .apply {
-            // Supporting providers keep one audio stream across phrase boundaries.
-            // Other providers still use onResults and the normal restart path.
-            if (Build.VERSION.SDK_INT >= 33) {
-                putExtra(RecognizerIntent.EXTRA_SEGMENTED_SESSION, RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS)
-                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 2500L)
-            }
-        }
 
     /** A tap waits for Done. Only the Tools long press submits on release. */
     fun record(lang: String, held: Boolean = true) {
