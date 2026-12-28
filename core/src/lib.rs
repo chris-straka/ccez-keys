@@ -7,6 +7,7 @@
 pub mod ai;
 pub mod convert;
 pub mod gloss;
+mod home;
 pub mod layout;
 pub mod learn;
 pub mod log;
