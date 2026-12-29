@@ -30,11 +30,12 @@ to dictate or hold it for Settings. Tap the gear to close Settings.
 When dictation is off or you're entering a password, the gear opens Settings.
 
 [Dictation](docs/layout.html#dictation) follows the language on the space
-bar. Tap the mic and wait for **Listening**. The screen stays awake
-while you dictate, including during pauses and edits. Words appear as you speak
-when Android's on-device speech pack provides live results. The bars
-respond to sound when the recognizer reports levels. Tap **✓** to insert
-the draft or **×** to discard it.
+bar. Tap the mic to open the full-screen draft and wait for **Listening**.
+The screen stays awake through pauses and edits. Words appear as you speak
+when Android's on-device speech pack provides live results. The waveform
+moves up as the draft grows. Scroll back to read earlier words, then scroll
+to the end to follow along again. Tap **✓** to insert the draft or **×** to
+discard it. Both buttons stay at the bottom.
 When a new phrase starts with a capital after an unpunctuated word,
 Keys suggests a period in the draft. A lowercase continuation keeps the space.
 Android's on-device recognizer can briefly process a phrase and resume.

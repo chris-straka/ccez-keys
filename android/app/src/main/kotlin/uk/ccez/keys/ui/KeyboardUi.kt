@@ -5,7 +5,9 @@ import uk.ccez.keys.learn.DictationSend
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.ui.semantics.Role
 import android.content.Context
+import android.os.Build
 import android.view.ViewGroup
+import android.view.WindowManager
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -79,6 +81,7 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.addPathNodes
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -141,7 +144,19 @@ fun KeyboardUi(ui: UiState, typist: Typist) {
     // The system draws its buttons (close keyboard) in the tappable strip,
     // which on Samsung is taller than the navigation bar it reports.
     val bottom = with(d) { maxOf(nav, tap).toDp() }
-    Column(Modifier.fillMaxWidth().background(Colors.bg).padding(bottom = bottom)) {
+    // Android first measures the IME against the display, then fits it below the
+    // status bar. The larger pass would clamp the transcript scroll on each tick.
+    val bounds = if (ui.panel == Panel.VOICE && Build.VERSION.SDK_INT >= 30) {
+        val ctx = LocalContext.current
+        remember(ctx, LocalConfiguration.current, d) {
+            val window = ctx.getSystemService(WindowManager::class.java).currentWindowMetrics
+            val top = window.windowInsets.getInsets(
+                android.view.WindowInsets.Type.statusBars() or android.view.WindowInsets.Type.displayCutout()
+            ).top
+            Modifier.heightIn(max = with(d) { (window.bounds.height() - top).toDp() })
+        }
+    } else Modifier
+    Column(bounds.fillMaxWidth().background(Colors.bg).padding(bottom = bottom)) {
         val ask = ui.ask
         if (ask != null) {
             AskPanel(ask, typist)

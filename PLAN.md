@@ -31,6 +31,11 @@
 
 - Use icons for actions throughout dictation and word editing. Give
   each icon an accessible name. Keep the mic state and suggestions readable.
+- Tapping the mic uses the full available screen. Center the listening
+  indicator and waveform, then move them up as the draft grows. Keep
+  Cancel and Done at the bottom. Follow the latest words unless the
+  reader scrolls back or selects a word. Keep the Tools mic in place
+  during a long press so releasing it still ends the recording.
 - Separate a capitalized restart from an unfinished phrase with a period.
   Respect existing punctuation, lowercase continuations and live edits.
 - Auto-send is opt-in for empty, non-private text fields with an explicit

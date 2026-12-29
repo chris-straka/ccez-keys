@@ -2,13 +2,17 @@ package uk.ccez.keys.ui
 
 import android.content.Intent
 import android.os.SystemClock
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -27,6 +31,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextLinkStyles
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.style.TextDecoration
@@ -38,6 +43,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.keepScreenOn
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -55,6 +61,7 @@ import uk.ccez.keys.Colors
 import uk.ccez.keys.MainActivity
 import uk.ccez.keys.Typist
 import uk.ccez.keys.UiState
+import uk.ccez.keys.learn.SpokenChoice
 import uk.ccez.keys.learn.Voice
 import uk.ccez.keys.learn.VoicePhase
 import uk.ccez.keys.learn.VoiceState
@@ -92,75 +99,42 @@ private fun VoiceContent(ui: UiState, typist: Typist, v: VoiceState) {
     val selected = v.selected
     var typing by remember(selected) { mutableStateOf(false) }
     val scroll = rememberScrollState()
+    // Zero is the live end. Preserve the distance from the top while reading
+    // earlier words or editing, including trips to the replacement keyboard.
+    var oldMax by remember { mutableIntStateOf(0) }
+    LaunchedEffect(scroll.maxValue) {
+        val end = scroll.maxValue
+        if (end == Int.MAX_VALUE) return@LaunchedEffect
+        if (!scroll.isScrollInProgress && (scroll.value > 0 || selected != null)) {
+            scroll.scrollTo(scroll.value + end - oldMax)
+        }
+        oldMax = end
+    }
     if (selected != null && typing) {
         WordReplacement(typist, v.lang, selected, status, listening, onBack = { typing = false })
         return
     }
+    // The Tools bar owns the long press. Keep its hit target under the finger.
+    val size = if (v.held) Modifier.height(ui.keysHeightDp.dp) else Modifier.fillMaxHeight()
     Column(
-        Modifier.fillMaxWidth().height(ui.keysHeightDp.dp + if (v.held) 0.dp else 46.dp)
-            .padding(horizontal = 20.dp, vertical = 14.dp),
+        size.fillMaxWidth().padding(horizontal = 22.dp, vertical = if (v.held) 12.dp else 22.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(10.dp),
+        verticalArrangement = Arrangement.spacedBy(if (v.held) 10.dp else 24.dp),
     ) {
-        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-            Text(Langs.of(ctx, v.lang)?.flag ?: v.lang, fontSize = 19.sp, modifier = Modifier.align(Alignment.CenterStart))
-            Row(
-                Modifier.semantics { liveRegion = LiveRegionMode.Polite },
-                horizontalArrangement = Arrangement.spacedBy(7.dp),
-                verticalAlignment = Alignment.CenterVertically,
+        // Only the reading area grows. Keep both actions in thumb reach as lines wrap.
+        Box(Modifier.weight(1f).widthIn(max = 560.dp), contentAlignment = Alignment.Center) {
+            Column(
+                Modifier.fillMaxWidth().animateContentSize(tween(160)),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(if (v.held) 10.dp else 18.dp),
             ) {
-                if (listening) Box(Modifier.size(8.dp).background(Colors.accent, CircleShape))
-                Text(status, color = if (listening) Colors.accent else Colors.fg, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
-            }
-            if (v.sendIn > 0) {
-                Text("Sending in ${v.sendIn}…", color = Colors.accent, fontSize = 14.sp,
-                    modifier = Modifier.align(Alignment.CenterEnd).semantics { liveRegion = LiveRegionMode.Polite })
-            } else if (v.problem == null) VoiceTimer(v, Modifier.align(Alignment.CenterEnd))
-        }
-        if (selected != null) {
-            Row(Modifier.fillMaxWidth().height(42.dp), horizontalArrangement = Arrangement.spacedBy(5.dp, Alignment.End)) {
-                for (option in selected.alternatives) {
-                    Box(Modifier.weight(1f).height(42.dp).clip(RoundedCornerShape(12.dp)).background(Colors.key)
-                        .clickable(role = Role.Button) { voice.replaceWord(selected, option) },
-                        contentAlignment = Alignment.Center) {
-                        Text(option, fontSize = 15.sp, color = Colors.fg, maxLines = 2,
-                            overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
-                    }
+                VoiceHeader(v, status, listening)
+                if (selected != null) {
+                    VoiceChoices(selected, voice) { typing = true }
+                } else if (v.problem == null && !finishing) Levels(voice, listening)
+                if (v.heard.isNotEmpty()) {
+                    VoiceDraft(v, voice, scroll, Modifier.weight(1f, fill = false))
                 }
-                Box(Modifier.size(48.dp, 42.dp).clip(RoundedCornerShape(12.dp)).background(Colors.faceOn)
-                    .clickable(role = Role.Button) { typing = true }, contentAlignment = Alignment.Center) {
-                    Icon(Icons.keyboard, "Type replacement", tint = Colors.accent)
-                }
-            }
-        } else if (v.problem == null && !finishing) Levels(voice, listening)
-        Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-            var oldMax by remember { mutableIntStateOf(0) }
-            LaunchedEffect(scroll.maxValue, selected) {
-                if (selected == null && !scroll.isScrollInProgress && scroll.value >= oldMax) scroll.scrollTo(scroll.maxValue)
-                oldMax = scroll.maxValue
-            }
-            if (v.heard.isNotEmpty()) {
-                val message = remember(v.heard, selected, finishing, v.problem) {
-                    buildAnnotatedString {
-                        append(v.heard)
-                        if (finishing || v.problem != null) return@buildAnnotatedString
-                        // Material's default link colors are hard to read on the keyboard.
-                        val normal = TextLinkStyles(SpanStyle(color = Colors.fg, textDecoration = TextDecoration.None))
-                        val active = TextLinkStyles(SpanStyle(color = Colors.accent, background = Colors.faceOn,
-                            textDecoration = TextDecoration.None))
-                        for (token in speechTokens(v.heard)) {
-                            val start = token.range.first
-                            val end = token.range.last + 1
-                            val word = token.value
-                            val style = if (selected?.start == start) active else normal
-                            addLink(LinkAnnotation.Clickable("word-$start", styles = style) {
-                                voice.selectWord(start, word)
-                            }, start, end)
-                        }
-                    }
-                }
-                Text(message, fontSize = 18.sp, lineHeight = 24.sp, color = Colors.fg, textAlign = TextAlign.Center,
-                    modifier = Modifier.verticalScroll(scroll))
             }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(72.dp)) {
@@ -176,6 +150,83 @@ private fun VoiceContent(ui: UiState, typist: Typist, v: VoiceState) {
             }
         }
     }
+}
+
+@Composable
+private fun VoiceHeader(v: VoiceState, status: String, listening: Boolean) {
+    val ctx = LocalContext.current
+    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+        Text(Langs.of(ctx, v.lang)?.flag ?: v.lang, fontSize = 19.sp, modifier = Modifier.align(Alignment.CenterStart))
+        Row(
+            Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+            horizontalArrangement = Arrangement.spacedBy(7.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (listening) Box(Modifier.size(8.dp).background(Colors.accent, CircleShape))
+            Text(status, color = if (listening) Colors.accent else Colors.fg, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
+        }
+        if (v.sendIn > 0) {
+            Text("Sending in ${v.sendIn}…", color = Colors.accent, fontSize = 14.sp,
+                modifier = Modifier.align(Alignment.CenterEnd).semantics { liveRegion = LiveRegionMode.Polite })
+        } else if (v.problem == null) VoiceTimer(v, Modifier.align(Alignment.CenterEnd))
+    }
+}
+
+@Composable
+private fun VoiceChoices(selected: SpokenChoice, voice: Voice, onType: () -> Unit) {
+    Row(Modifier.fillMaxWidth().height(42.dp), horizontalArrangement = Arrangement.spacedBy(5.dp, Alignment.End)) {
+        for (option in selected.alternatives) {
+            Box(Modifier.weight(1f).height(42.dp).clip(RoundedCornerShape(12.dp)).background(Colors.key)
+                .clickable(role = Role.Button) { voice.replaceWord(selected, option) },
+                contentAlignment = Alignment.Center) {
+                Text(option, fontSize = 15.sp, color = Colors.fg, maxLines = 2,
+                    overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
+            }
+        }
+        Box(Modifier.size(48.dp, 42.dp).clip(RoundedCornerShape(12.dp)).background(Colors.faceOn)
+            .clickable(role = Role.Button, onClick = onType), contentAlignment = Alignment.Center) {
+            Icon(Icons.keyboard, "Type replacement", tint = Colors.accent)
+        }
+    }
+}
+
+@Composable
+private fun VoiceDraft(v: VoiceState, voice: Voice, scroll: ScrollState, modifier: Modifier) {
+    val selected = v.selected
+    val finishing = v.phase == VoicePhase.FINISHING
+    val message = remember(v.heard, selected, finishing, v.problem) {
+        buildAnnotatedString {
+            append(v.heard)
+            if (finishing || v.problem != null) return@buildAnnotatedString
+            // Material's default link colors are hard to read on the keyboard.
+            val normal = TextLinkStyles(SpanStyle(color = Colors.fg, textDecoration = TextDecoration.None))
+            val active = TextLinkStyles(SpanStyle(color = Colors.accent, background = Colors.faceOn,
+                textDecoration = TextDecoration.None))
+            for (token in speechTokens(v.heard)) {
+                val start = token.range.first
+                val end = token.range.last + 1
+                val word = token.value
+                val style = if (selected?.start == start) active else normal
+                addLink(LinkAnnotation.Clickable("word-$start", styles = style) {
+                    voice.selectWord(start, word)
+                }, start, end)
+            }
+        }
+    }
+    var layout by remember { mutableStateOf<TextLayoutResult?>(null) }
+    Text(message, fontSize = 21.sp, lineHeight = 30.sp, color = Colors.fg, textAlign = TextAlign.Start,
+        onTextLayout = { layout = it },
+        modifier = modifier.fillMaxWidth().verticalScroll(scroll, reverseScrolling = true).drawWithContent {
+            drawContent()
+            if (!finishing && v.problem == null && selected == null) {
+                // Draw at the actual text end, including right-to-left runs. Never insert a caret.
+                val result = layout ?: return@drawWithContent
+                val caret = result.getCursorRect(result.layoutInput.text.length)
+                val inset = 4.dp.toPx()
+                drawLine(Colors.accent, Offset(caret.left, caret.top + inset),
+                    Offset(caret.left, caret.bottom - inset), strokeWidth = 2.dp.toPx())
+            }
+        })
 }
 
 @Composable
@@ -220,7 +271,7 @@ private fun Levels(voice: Voice, listening: Boolean) {
             delay(80)
         }
     }
-    Canvas(Modifier.widthIn(max = 280.dp).fillMaxWidth().height(42.dp)) {
+    Canvas(Modifier.fillMaxWidth().height(42.dp)) {
         val step = size.width / bars.size
         val width = step * 0.5f
         for (i in bars.indices) {
