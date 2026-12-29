@@ -39,15 +39,10 @@
   Cancel it on new speech, a word tap, a field change, an error or a
   manual action. A checkmark always inserts without sending. Never fall
   back to an Enter keystroke.
-- Tap the mic for the space bar's language. Prefer Cohere Transcribe 2
-  Nano in clean mode for its 14 languages. Queue verified weights on an
-  unmetered connection. Keep recording through pauses and apply each
-  completed phrase to the editable draft. Keep the model in a private
-  process and release it when the draft closes.
-- Until ready, when disabled or for unsupported languages, use the
-  installed Android speech pack. Fall back to ccez-whisper for missing
-  packs and for captured audio if Cohere fails. Keep speech offline.
-  The Tools mic still selects Whisper directly.
+- Tap the mic for the space bar's language. Use the installed Android
+  speech pack first. Show partial results as they arrive and keep
+  model names out of the draft. Fall back to ccez-whisper for missing packs or
+  when no on-device recogniser is available. Keep speech offline.
 - Tap for a draft. Keep listening through pauses until Done, with
   a visible mic state, elapsed time, input levels and Cancel. Keep
   the last nonempty phrase when recognition times out or finds no match.

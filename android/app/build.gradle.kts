@@ -52,11 +52,6 @@ val generateUniffiBindings by tasks.registering(Exec::class) {
 android {
     namespace = "uk.ccez.keys"
     compileSdk = 37
-    ndkVersion = "28.2.13676358"
-    externalNativeBuild.cmake {
-        path = file("src/main/cpp/CMakeLists.txt")
-        version = "3.22.1"
-    }
 
     defaultConfig {
         applicationId = "uk.ccez.keys"
@@ -65,10 +60,6 @@ android {
         versionCode = (System.getenv("CCEZ_KEYS_VERSION_CODE") ?: "1").toInt()
         versionName = System.getenv("CCEZ_KEYS_VERSION_NAME") ?: "0.1.0-dev"
         ndk { abiFilters += abis }
-        externalNativeBuild.cmake {
-            arguments += "-DANDROID_STL=c++_static"
-            targets += "keys_cohere"
-        }
         // A Play Store build (CCEZ_KEYS_STORE=1) shows Donate (CCEZ_KEYS_DONATE_URL); the owner's own build doesn't.
         buildConfigField("boolean", "STORE", (System.getenv("CCEZ_KEYS_STORE") == "1").toString())
         buildConfigField("String", "DONATE_URL", "\"${System.getenv("CCEZ_KEYS_DONATE_URL") ?: ""}\"")
@@ -131,7 +122,6 @@ dependencies {
     implementation(libs.compose.foundation)
     implementation(libs.compose.material3)
     implementation(libs.kotlinx.coroutines.android)
-    implementation("androidx.work:work-runtime:2.10.3")
     implementation("${libs.jna.get()}@aar")
     // The learning strip's translation, on the phone (a model per language).
     implementation(libs.mlkit.translate)

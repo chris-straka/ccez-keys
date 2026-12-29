@@ -215,7 +215,6 @@ class Control : ContentProvider() {
         return o
             .put("typing", JSONArray(e.typingLanguages()))
             .put("current", e.currentLanguage())
-            .put("cohere_ready", uk.ccez.keys.learn.CohereModel.ready(app))
             .put("ai_key", uk.ccez.keys.learn.Secrets.get(app) != null)
             // The key names held (never the keys): `keys key ls`.
             .put("keys", JSONArray(uk.ccez.keys.learn.Secrets.names(app)))

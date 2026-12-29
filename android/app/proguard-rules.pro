@@ -12,6 +12,3 @@
 # ML Kit digital ink reads its own classes by reflection.
 -keep class com.google.mlkit.vision.digitalink.** { *; }
 -keep class com.google.android.gms.internal.mlkit_vision_digital_ink** { *; }
-# JNI entry points and the worker reconstructed by WorkManager after a restart.
--keep class uk.ccez.keys.learn.CohereNative { *; }
--keep class uk.ccez.keys.learn.CohereDownload { public <init>(...); }

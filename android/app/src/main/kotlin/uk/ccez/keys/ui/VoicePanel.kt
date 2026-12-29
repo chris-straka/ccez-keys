@@ -150,8 +150,6 @@ internal fun VoicePanel(ui: UiState, typist: Typist) {
                 }
                 Text(message, fontSize = 18.sp, lineHeight = 24.sp, color = Colors.fg, textAlign = TextAlign.Center,
                     modifier = Modifier.verticalScroll(scroll))
-            } else if (v.decoder != null && v.problem == null) {
-                Text(v.decoder, fontSize = 14.sp, color = Colors.muted)
             }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(72.dp)) {

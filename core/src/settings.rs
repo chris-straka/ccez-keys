@@ -45,7 +45,6 @@ pub const DEFS: &[Def] = &[
     Def { key: "buttons.face", kind: Kind::Bool, default: || json!(true), about: "The face key (emoji and kaomoji)." },
     Def { key: "buttons.camera", kind: Kind::Bool, default: || json!(true), about: "Camera text: read a sign, a menu or a screenshot." },
     Def { key: "buttons.mic", kind: Kind::Bool, default: || json!(true), about: "Tap the mic to dictate. Hold for Settings. Swipe the suggestions and hold the plain mic for Whisper." },
-    Def { key: "dictation.cohere", kind: Kind::Bool, default: || json!(true), about: "Prefer offline Cohere Transcribe 2 Nano. Download once on an unmetered connection." },
     Def { key: "dictation.auto_send", kind: Kind::Int { min: 0, max: 2 }, default: || json!(0), about: "Send dictation in empty message fields with a Send action. 0 inserts only, 1 waits three seconds after a pause, 2 sends on a pause." },
     Def { key: "typing.autocorrect", kind: Kind::Bool, default: || json!(true), about: "Correct the word on space." },
     Def { key: "typing.capitals", kind: Kind::Bool, default: || json!(true), about: "Capital at the start of a sentence." },

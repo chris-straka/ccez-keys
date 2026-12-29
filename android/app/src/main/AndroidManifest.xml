@@ -94,8 +94,6 @@
             android:excludeFromRecents="true"
             android:taskAffinity="uk.ccez.keys.camera" />
 
-        <service android:name=".learn.CohereService" android:exported="false" android:process=":cohere" />
-
         <service
             android:name=".KeysService"
             android:exported="true"

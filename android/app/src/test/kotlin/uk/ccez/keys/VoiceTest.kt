@@ -78,7 +78,11 @@ class VoiceTest {
     @Test fun partialsAreRevisedAndNoMatchPreservesTheDraft() {
         val draft = SpeechDraft("fr")
         draft.preview("On")
+        assertEquals("On", draft.text)
         draft.preview("On peut")
+        assertEquals("On peut", draft.text)
+        draft.preview("On veut")
+        assertEquals("On veut", draft.text)
         draft.endPhrase("On peut se voir")
         draft.endPhrase()
         draft.preview("demain")
