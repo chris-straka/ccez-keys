@@ -84,6 +84,9 @@ struct Deck {
     // already on screen during import, it wins over an untouched set.
     #[serde(default)]
     generated: HashSet<String>,
+    // Old automatically prepared sets need one refresh. Manual saves opt out.
+    #[serde(default)]
+    usage_checked: HashSet<String>,
     // An explicit restore is a lasting choice, even after another sync.
     #[serde(default)]
     restored: HashSet<String>,
@@ -145,6 +148,10 @@ struct Prepared {
     lang: String,
     word: String,
     cards: Vec<HomeSense>,
+    #[serde(default, rename = "usageVersion")]
+    usage_version: u32,
+    #[serde(default)]
+    previous: Vec<HomeSense>,
 }
 
 impl Senses {
@@ -182,35 +189,94 @@ impl Deck {
         !self.words.contains_key(key) && !self.restored.contains(key)
     }
 
+    fn refresh(&self, key: &str) -> bool {
+        !self.usage_checked.contains(key) && self.words.get(key).is_some_and(|rows|
+            self.generated.contains(key) || rows.iter().any(|row| row.known))
+    }
+
     fn ready(&self, id: u64, day_start: u64, now: u64) -> bool {
         self.waiting.get(&id).is_none_or(|&at| at < day_start || at.saturating_add(86_400) <= now)
     }
 
-    fn prepare(&mut self, key: String, mut rows: Vec<HomeSense>) -> bool {
-        if !self.missing(&key) || !(1..=4).contains(&rows.len()) { return false; }
+    fn prepare(&mut self, key: String, item: Prepared) -> bool {
+        let modern = item.usage_version == 1;
+        let refresh = modern && self.refresh(&key);
+        let mut rows = item.cards;
+        if !(self.missing(&key) || refresh) || !(1..=4).contains(&rows.len()) { return false; }
         let mut labels = HashSet::new();
         let mut lines = HashSet::new();
         for row in &rows {
             let terms = sense_terms(row.meaning.clone());
+            let mut used = HashSet::new();
             if row.id != 0 || row.known || !(1..=3).contains(&terms.len()) ||
-                !(2..=4).contains(&row.examples.len()) || terms.join(", ") != row.meaning ||
-                terms.iter().any(|t| !labels.insert(t.to_lowercase()) ||
-                    !row.examples.iter().any(|e| e.focus == *t)) ||
+                !(1..=4).contains(&row.examples.len()) || terms.join(", ") != row.meaning ||
+                terms.iter().any(|t| !labels.insert(t.to_lowercase())) ||
                 row.examples.iter().any(|e| e.form.trim().is_empty() || !e.line.contains(&e.form) ||
-                    e.translation.trim().is_empty() || !terms.contains(&e.focus) || !lines.insert(e.line.to_lowercase())) {
+                    e.translation.trim().is_empty() || !terms.contains(&e.focus) ||
+                    (modern && !used.insert(&e.focus)) || !lines.insert(e.line.to_lowercase())) {
                 return false;
             }
         }
-        if self.last_id.checked_add(rows.len() as u64 - 1).is_none() { return false; }
-        for row in rows.iter_mut().skip(1) {
+        if refresh {
+            let old = &self.words[&key];
+            // Retiring a meaning used to clear the automatic flag. In that
+            // case only update an exact copy of the old server content.
+            if !self.generated.contains(&key) && !matches_original(old, &item.previous) {
+                self.usage_checked.insert(key);
+                return true;
+            }
+            if !inherit(old, &mut rows) { return false; }
+        }
+        let extra = rows.iter().skip(1).filter(|row| row.id == 0).count();
+        if self.last_id.checked_add(extra as u64).is_none() { return false; }
+        for row in rows.iter_mut().skip(1).filter(|row| row.id == 0) {
             self.last_id += 1;
             row.id = self.last_id;
-            self.waiting.insert(row.id, u64::MAX);
+            if !row.known { self.waiting.insert(row.id, u64::MAX); }
         }
-        self.generated.insert(key.clone());
+        if !refresh { self.generated.insert(key.clone()); }
+        if modern { self.usage_checked.insert(key.clone()); }
         self.words.insert(key, rows);
         true
     }
+}
+
+// The old server could prepend an illustrated example at download time.
+fn matches_original(local: &[HomeSense], source: &[HomeSense]) -> bool {
+    local.len() == source.len() && local.iter().zip(source).all(|(a, b)| {
+        a.meaning == b.meaning && a.examples.iter()
+            .filter(|e| e.picture.is_none() || b.examples.iter().any(|x| x.line == e.line))
+            .map(|e| (&e.line, &e.form, &e.focus, &e.translation))
+            .eq(b.examples.iter().map(|e| (&e.line, &e.form, &e.focus, &e.translation)))
+    })
+}
+
+// The usage pass only selects existing examples and splits groups in
+// place. Keep each old id on its first surviving use. Refuse a missing,
+// merged or reordered meaning rather than attach its grades to another.
+fn inherit(old: &[HomeSense], rows: &mut [HomeSense]) -> bool {
+    if old.is_empty() || old[0].id != 0 { return false; }
+    let mut next = 0;
+    for row in rows {
+        let source = old.iter().position(|source| {
+            row.examples.iter().all(|e| source.examples.iter().any(|s| s.line == e.line || s.focus == e.focus))
+        });
+        // A later illustration can introduce a new usage absent from an
+        // older download. With one original card its parent is unambiguous.
+        let index = match source {
+            Some(index) => index,
+            None if old.len() == 1 && next == 1 && row.examples.iter().all(|e| e.picture.is_some()) => 0,
+            None => return false,
+        };
+        if index == next {
+            row.id = old[index].id;
+            next += 1;
+        } else if index + 1 != next {
+            return false;
+        }
+        row.known = old[index].known;
+    }
+    next == old.len()
 }
 
 #[uniffi::export]
@@ -223,7 +289,10 @@ impl Engine {
         let words = self.learning_words();
         let local = self.senses();
         if local.unreadable { return vec![]; }
-        words.into_iter().filter(|w| local.deck.missing(&head(&w.lang, &w.word))).collect()
+        words.into_iter().filter(|w| {
+            let key = head(&w.lang, &w.word);
+            local.deck.missing(&key) || local.deck.refresh(&key)
+        }).collect()
     }
 
     /// Re-check the learning list and local edits after the network trip.
@@ -236,7 +305,7 @@ impl Engine {
         let mut count = 0;
         for item in batch {
             let key = head(&item.lang, &item.word);
-            if learning.contains(&key) && next.prepare(key, item.cards) { count += 1; }
+            if learning.contains(&key) && next.prepare(key, item) { count += 1; }
         }
         if count > 0 && local.commit(next) { count } else { 0 }
     }
@@ -283,6 +352,7 @@ impl Engine {
         let mut next = local.deck.clone();
         let key = head(&lang, &word);
         next.generated.remove(&key);
+        next.usage_checked.insert(key.clone());
         let old = next.words.remove(&key).unwrap_or_default();
         let mut ids: HashSet<_> = old.iter().map(|s| s.id).collect();
         if !rows.is_empty() && rows.iter().all(|s| s.known) { return false; }
@@ -501,6 +571,72 @@ mod tests {
     }
 
     #[test]
+    fn refresh_keeps_grades_and_known_flags_across_a_split_but_leaves_edits_alone() {
+        use serde_json::json;
+        let key = head("fr", "couverture");
+        let ex = |focus: &str, line: &str| json!({
+            "line": line, "form": "couverture", "focus": focus, "translation": focus
+        });
+        let blanket = ex("blanket", "Prends une couverture.");
+        let cover = ex("cover", "La couverture du livre est bleue.");
+        let coverage = ex("coverage", "La couverture médicale.");
+        let first = json!({"id":0, "meaning":"blanket, cover", "examples":[
+            blanket, ex("blanket", "Voici une couverture."), cover]});
+        let last = json!({"id":0, "meaning":"coverage", "examples":[coverage]});
+        let original = json!([first, last]);
+        let mut deck = Deck::default();
+        let input = |cards: serde_json::Value, version| serde_json::from_value(json!({
+            "lang":"fr","word":"couverture","cards":cards,"previous":original,"usageVersion":version
+        })).unwrap();
+        assert!(deck.prepare(key.clone(), input(original.clone(), 0)));
+        let new = json!([
+            {"id":0,"meaning":"blanket","examples":[blanket]},
+            {"id":0,"meaning":"cover","examples":[cover]}, last
+        ]);
+        let id = deck.words[&key][1].id;
+        deck.waiting.insert(id, 45);
+        assert!(deck.refresh(&key));
+        assert!(!deck.prepare(key.clone(), input(original.clone(), 1)));
+        assert!(!deck.prepare(key.clone(), input(json!([last]), 1)));
+        let mut retired = deck.clone();
+        assert!(deck.prepare(key.clone(), input(new.clone(), 1)));
+        assert_eq!(deck.words[&key][0].id, 0);
+        assert_eq!(deck.words[&key][2].id, id);
+        assert_eq!(deck.waiting[&id], 45);
+        assert_eq!(deck.waiting[&deck.words[&key][1].id], u64::MAX);
+        assert!(!deck.refresh(&key));
+        assert!(!deck.prepare(key.clone(), input(new.clone(), 1)));
+
+        retired.generated.remove(&key);
+        retired.words.get_mut(&key).unwrap()[0].known = true;
+        let mut edited = retired.clone();
+        edited.words.get_mut(&key).unwrap()[1].examples[0].translation = "my edit".into();
+        let before = edited.words.clone();
+        assert!(edited.prepare(key.clone(), input(new.clone(), 1)));
+        assert_eq!(edited.words, before);
+        assert!(!edited.refresh(&key));
+
+        assert!(retired.prepare(key.clone(), input(new, 1)));
+        assert_eq!(retired.words[&key].iter().map(|s| s.known).collect::<Vec<_>>(), [true,true,false]);
+        assert_eq!(retired.words[&key][2].id, id);
+        assert!(!retired.generated.contains(&key));
+    }
+
+    #[test]
+    fn a_later_illustration_can_add_a_usage_to_an_older_download() {
+        let mut source = sense_drafts("to redesign".into());
+        source[0].examples[0].line = "Elle a refondu le site.".into();
+        let mut next = source.clone();
+        let mut split = sense_drafts("to recast".into()).remove(0);
+        split.examples[0].line = "La cloche a été refondue.".into();
+        split.examples[0].focus = "to recast".into();
+        next.push(split);
+        assert!(!inherit(&source, &mut next));
+        next[1].examples[0].picture = Some(7);
+        assert!(inherit(&source, &mut next));
+    }
+
+    #[test]
     fn prepared_cards_preserve_history_and_space_only_new_meanings() {
         let path = std::env::temp_dir().join(format!("keys-prepared-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&path);
@@ -510,13 +646,11 @@ mod tests {
         let w = || "voler".to_owned();
         e.set_setting("languages.learning".into(), r#"["fr"]"#.into()).unwrap();
         e.set_setting("learning.screen".into(), "1".into()).unwrap();
-        let batch = serde_json::json!([{"lang":"fr","word":"voler","cards":[
+        let batch = serde_json::json!([{"lang":"fr","word":"voler","usageVersion":1,"cards":[
             {"id":0,"meaning":"to fly","examples":[
-                {"form":"vole","focus":"to fly","line":"Un oiseau vole.","translation":"A bird is flying.","picture":5},
-                {"form":"vole","focus":"to fly","line":"Il vole haut.","translation":"He flies high."}]},
+                {"form":"vole","focus":"to fly","line":"Un oiseau vole.","translation":"A bird is flying.","picture":5}]},
             {"id":0,"meaning":"to steal","examples":[
-                {"form":"vole","focus":"to steal","line":"Elle vole une pomme.","translation":"She steals an apple."},
-                {"form":"volé","focus":"to steal","line":"On a volé ma montre.","translation":"My watch was stolen."}]}]}]);
+                {"form":"vole","focus":"to steal","line":"Elle vole une pomme.","translation":"She steals an apple."}]}]}]);
         assert_eq!(e.import_home_senses(batch.to_string()), 0);
         e.set_word_status(l(), w(), WordStatus::Learning);
         let mut bad = batch.clone();
