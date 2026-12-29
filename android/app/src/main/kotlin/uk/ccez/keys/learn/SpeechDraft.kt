@@ -73,6 +73,13 @@ internal class SpeechDraft(private val lang: String) {
         return true
     }
 
+    /** The complete recording supersedes any tentative suffix, even
+     * when the decoder discarded a filler or shortened an edited phrase. */
+    fun endRecording(words: String) {
+        text = stable
+        endPhrase(words)
+    }
+
     /** Some recognizers report no match after already showing a usable partial. */
     fun endPhrase(words: String = "", alternatives: List<SpokenChoice> = emptyList()) {
         preview(words)

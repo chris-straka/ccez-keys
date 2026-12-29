@@ -31,15 +31,35 @@ When dictation is off or you're entering a password, the gear opens Settings.
 
 [Dictation](docs/layout.html#dictation) follows the language on the space
 bar. Tap the mic to open the full-screen draft and wait for **Listening**.
-The screen stays awake through pauses and edits. Words appear as you speak
-when Android's on-device speech pack provides live results. The waveform
+The screen stays awake through pauses and edits. Words appear in the
+draft while you speak and can change as the phrase finishes. The waveform
 moves up as the draft grows. Scroll back to read earlier words, then scroll
 to the end to follow along again. Tap **✓** to insert the draft or **×** to
 discard it. Both buttons stay at the bottom.
 When a new phrase starts with a capital after an unpunctuated word,
 Keys suggests a period in the draft. A lowercase continuation keeps the space.
-Android's on-device recognizer can briefly process a phrase and resume.
-Wait for **Listening** before speaking again. Leaving the field cancels the draft.
+Leaving the field cancels the draft.
+
+The main mic prefers [Cohere Transcribe 2 Nano](https://huggingface.co/CohereLabs/cohere-transcribe-2.0-nano)
+on Android 9 and later. Keys downloads the [528 MB model](https://huggingface.co/handy-computer/cohere-transcribe-2.0-nano-gguf)
+once on an unmetered connection when the keyboard or app starts with
+dictation enabled. Interrupted downloads resume. Keys checks the model's
+SHA-256 before use. Audio stays on the device. Check `cohere_ready` in
+`keys status` and `keys get dictation.cohere` for the preference (default on).
+Use `keys set dictation.cohere false` to prefer Android speech packs.
+
+Cohere supports Arabic, Chinese, Dutch, English, French, German, Greek,
+Italian, Japanese, Korean, Polish, Portuguese, Spanish and Vietnamese.
+Keys periodically previews the current phrase and finalizes it on a pause
+or **✓**. Only completed phrases can trigger auto-send. Cohere's clean mode
+reduces fillers, repetitions and false starts. There is no separate rewrite.
+Keys listens for quiet speech above the background level automatically.
+Whispering can still cause recognition errors. Try speaking close to the mic
+in a quiet room. Both recording paths have a ten-minute limit.
+
+While the model downloads, when disabled, or for other languages, Keys tries
+Android's installed on-device speech pack. Some packs provide partial results
+and briefly pause between phrases. Wait for **Listening** before resuming.
 
 Hold the mic to open [Settings](docs/layout.html#settings) and choose
 **Auto-send dictation**. It starts **Off**. Tap **✓** to insert your
@@ -64,7 +84,7 @@ After inserting the draft, [tap a word](docs/layout.html#dictation-fix) in the f
 Keys puts available speech alternatives ahead of spelling fixes. Select a word
 to type over it or tap the mic and dictate a replacement.
 
-Without an installed Android speech pack, Keys records offline for
+If neither is available, or Cohere fails to decode a recording, Keys uses
 [ccez-whisper](https://github.com/chris-straka/ccez-whisper). To choose
 Whisper directly, swipe the suggestions and tap the plain mic. It records
 continuously and transcribes each phrase during pauses. You can edit the
@@ -203,7 +223,10 @@ See the [keyboard layout](docs/layout.html#preview) and [project notes](PLAN.md)
 
 - `core/`: Rust (autocorrect, suggestions, layouts, settings, log), to
   Kotlin through UniFFI. `cargo test -p ccez-keys-core --release`.
-- `android/`: the keyboard (Kotlin; keys on one canvas, panels in Compose).
+- `android/` contains the Kotlin keyboard and a private process for Cohere.
+  Gradle builds the pinned [transcribe.cpp](https://github.com/anomalyco/transcribe.cpp)
+  CPU backend with NDK 28.2.13676358 and CMake 3.22.1. The first build
+  fetches its source. Model weights stay out of the APK and backups.
 - `data/`: word lists (`keys-words` builds them; `keys-joined` the words
   written with a hyphen or an apostrophe), layouts, faces.
 - `cli/`: `keys` (the keyboard from the Mac, over adb), `keys-words`,

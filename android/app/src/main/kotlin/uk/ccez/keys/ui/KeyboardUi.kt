@@ -1390,6 +1390,8 @@ private fun Licences(back: () -> Unit) {
         Triple("JmdictFurigana", "Doublevil · JMdict (EDRDG)", "CC BY-SA 4.0"),
         Triple("Make Me a Hanzi", "Components and strokes", "LGPL 3+ · Arphic"),
         Triple("UniFFI", "Rust ↔ Kotlin · Mozilla", "MPL 2.0"),
+        Triple("Cohere Transcribe 2 Nano", "Dictation · Cohere", "Apache 2.0"),
+        Triple("transcribe.cpp · ggml", "Speech recognition", "MIT"),
         Triple("JNA", "Native calls", "Apache 2.0"),
         Triple("Jetpack Compose", "Panels · Google", "Apache 2.0"),
     ).forEach { (name, what, licence) ->

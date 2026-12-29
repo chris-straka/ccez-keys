@@ -11,6 +11,11 @@ Read `~/AGENTS.md` and `~/SWE/AGENTS.md` first, then `PLAN.md`.
 - A keyboard sees everything typed: never log typed text, never send it
   anywhere from a password or no-learning field, and say in the commit when
   a change sends typed text to a new place.
+- For Android dictation check the shipped version, `learn/Voice.kt`
+  (`start` and `record`), `CohereModel.kt` and `SpeechLevel.kt`. The main
+  mic prefers offline Cohere when ready. The Tools mic chooses Whisper.
+  A missing label does not identify the decoder. Keep README and PLAN
+  current when changing recognition or fallback order.
 - Wording: pithy, no helper text, icon names only as hold labels.
 - This repo is public: no tailnet hostnames, serials, keys or personal data.
   Server addresses (ccez-words, update mirror) are settings set with `keys`.

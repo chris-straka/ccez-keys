@@ -57,6 +57,41 @@ class VoiceTest {
         assertFalse(p.heard)
     }
 
+    @Test fun quietSpeechAboveRoomNoiseOpensTheMicWithoutAGainChange() {
+        val p = SpeechLevel()
+        p.feed(200, 6)
+        for (v in listOf(31, -54, 27, 40, -72, 44)) p.feed(1, v)
+        assertTrue(p.heard)
+        p.feed(34, 5)
+        p.feed(2, 17)
+        p.feed(43, 5)
+        assertFalse(p.betweenPhrases)
+        p.feed(2, 5)
+        assertTrue(p.betweenPhrases)
+    }
+
+    @Test fun steadyRoomNoiseAndATapArentQuietSpeech() {
+        val p = SpeechLevel()
+        p.feed(20)
+        p.feed(30, 85)
+        p.feed(1, 2300)
+        p.feed(100, 85)
+        assertFalse(p.heard)
+        val held = SpeechAudio(held = true)
+        held.append(ByteArray(32000), 32000)
+        assertEquals(null, held.drain())
+    }
+
+    @Test fun quietSpeechBelowTheOldPeakCutoffReachesTheDecoder() {
+        val audio = SpeechAudio(held = false)
+        val quiet = ByteArray(640)
+        repeat(20) { audio.append(quiet, quiet.size) }
+        val speech = ByteArray(640 * 10) { if (it % 2 == 1) 0 else if (it / 640 % 2 == 0) 38 else 75 }
+        audio.append(speech, speech.size)
+        assertEquals(1, audio.phrasesStarted)
+        assertTrue(audio.drain()!!.takeLast(speech.size).toByteArray().contentEquals(speech))
+    }
+
     @Test fun meterFollowsRealAudioAcrossLongPauses() {
         val p = SpeechLevel()
         assertEquals(0f, p.feed(500))
@@ -236,6 +271,37 @@ class VoiceTest {
         assertEquals(null, audio.drain())
         audio.append(speech, speech.size)
         assertEquals(speech.size, audio.drain()?.size)
+    }
+
+    @Test fun previewsCoalesceAndNeverConsumeOrCrossPhrases() {
+        val audio = SpeechAudio(held = false)
+        val speech = ByteArray(3200) { if (it % 2 == 0) 0 else 10 }
+        repeat(10) { audio.append(speech, speech.size) }
+        assertTrue(audio.requestPreview())
+        repeat(4) { audio.append(speech, speech.size) }
+        assertFalse(audio.requestPreview())
+        assertEquals(14 * speech.size, audio.takePreview(1)?.size)
+        assertFalse(audio.requestPreview())
+        repeat(10) { audio.append(speech, speech.size) }
+        assertTrue(audio.requestPreview())
+        assertEquals(24 * speech.size, audio.drain()?.size)
+        repeat(10) { audio.append(speech, speech.size) }
+        assertEquals(null, audio.takePreview(1))
+        assertTrue(audio.requestPreview())
+        assertEquals(10 * speech.size, audio.takePreview(2)?.size)
+    }
+
+    @Test fun completeRecordingSupersedesOnlyTheUneditedPartial() {
+        val draft = SpeechDraft("fr")
+        draft.endRecording("Bonsoir.")
+        draft.preview("Euh")
+        draft.endRecording("")
+        assertEquals("Bonsoir.", draft.text)
+        draft.preview("On voit la mer")
+        val selected = draft.select(draft.text.indexOf("voit"), "voit")!!
+        draft.replace(selected, "voit bien")
+        draft.endRecording("On voit la lune.")
+        assertEquals("Bonsoir. On voit bien la lune.", draft.text)
     }
 
     @Test fun holdGestureKeepsOneRecording() {

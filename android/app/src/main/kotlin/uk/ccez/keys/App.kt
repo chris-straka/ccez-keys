@@ -37,6 +37,8 @@ class App : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        // The private decoder must never open a second copy of the keyboard's data.
+        if (android.os.Build.VERSION.SDK_INT >= 28 && getProcessName() != packageName) return
         val previous = Thread.getDefaultUncaughtExceptionHandler()
         Thread.setDefaultUncaughtExceptionHandler { t, e ->
             runCatching { log("error", "crash", "thread" to t.name, "error" to e.javaClass.name, "at" to e.stackTrace.take(8).joinToString(" < ")) }
@@ -45,13 +47,9 @@ class App : Application() {
         log("info", "start", "version" to BuildConfig.VERSION_NAME)
         keepMainThreadAlive()
         loadLanguages()
+        scope.launch { uk.ccez.keys.learn.CohereModel.prepare(this@App) }
         scope.launch { uk.ccez.keys.learn.Emoji.prepare() }
         scope.launch { Pronunciations.discardLegacy(cacheDir) }
-        scope.launch {
-            // Reclaim the retired dictation model, including interrupted downloads.
-            noBackupFilesDir.resolve("cohere-nano-2-q8.gguf").delete()
-            noBackupFilesDir.resolve("cohere-nano-2-q8.gguf.part").delete()
-        }
     }
 
     /** Loads the languages most likely typed: the default, the current one, the first learning ones. */

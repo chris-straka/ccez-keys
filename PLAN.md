@@ -44,16 +44,27 @@
   Cancel it on new speech, a word tap, a field change, an error or a
   manual action. A checkmark always inserts without sending. Never fall
   back to an Enter keystroke.
-- Tap the mic for the space bar's language. Use the installed Android
-  speech pack first. Show partial results as they arrive and keep
-  model names out of the draft. Fall back to ccez-whisper for missing packs or
-  when no on-device recogniser is available. Keep speech offline.
+- Use the space bar's language and keep speech offline. The main mic
+  prefers Cohere Transcribe 2 Nano in clean mode when enabled, supported
+  and downloaded. Show provisional words while recording. Decode the
+  full phrase at a pause or Done. Discard unconfirmed previews on an empty
+  final result. Only completed phrases can arm auto-send. Reduce stumbles
+  without a separate rewrite or shortening step. Keep model names off the panel.
+- When Cohere is unavailable at startup, try Android's on-device recognizer,
+  then ccez-whisper. A failed Cohere decode retries the same recording
+  with ccez-whisper. The Tools mic chooses ccez-whisper directly.
+- Detect soft speech relative to ambient sound. Preserve the signal for
+  the decoder. A whisper is a way of speaking and works independently
+  of the Whisper app. Check both quiet speech and actual whispers.
+- Version history matters. 0.1.423 preferred Cohere. 0.1.425 and 0.1.427
+  removed the decoder and deleted cached weights. Restoring it requires
+  a fresh unmetered download on those installations.
 - Tap for a draft. Keep listening through pauses until Done, with
   a visible mic state, elapsed time, input levels and Cancel. Keep
   the screen awake during dictation, including restarts and live edits.
   Restore the usual timeout when the mic stops or the panel closes. Keep
-  the last nonempty phrase when recognition times out or finds no match.
-  Preserve Whisper's ten-minute capture limit. A hold on the plain mic
+  the last nonempty Android partial when recognition times out or finds no match.
+  Limit recording to ten minutes. A hold on the plain mic
   in Tools records until release. Holding the shared mic opens Settings.
 - Tap a draft word to correct it before Done. Keep listening, protect
   edits from recognition revisions, and keep typed replacements out of
@@ -456,9 +467,9 @@ screen being reviewed, e.g. `docs/layout.html#inspect-arabic`.
   parts get ported from Kotlin into it.
 - Kotlin side for Android services: ML Kit Translate (live strip, offline,
   one translator at a time: two starting at once crash, see ccez-tube),
-  TTS, SpeechRecognizer (live dictation), ccez-whisper over AIDL
-  (`uk.ccez.whisper.HEAR`, batch, about half real time: the clean pass
-  after you stop), Gemini Nano through ML Kit GenAI (ccez-llm has it) as
+  TTS, Cohere Transcribe 2 Nano (private process), on-device SpeechRecognizer,
+  ccez-whisper over AIDL (`uk.ccez.whisper.HEAR`), Gemini Nano through
+  ML Kit GenAI (ccez-llm has it) as
   the private on-device AI.
 - Clipboard: ccez-clip's `core/` through UniFFI (its PLAN already lists
   Android), history on the phone only (owner: no sync between machines).
@@ -527,7 +538,7 @@ videos) stays in ccez-tube, so few words are grey yet.
   `keys key add deepseek`.
 - Noticing the language typed (two words), language per app.
 - Kaomoji offered in chat apps by the message's mood; clipboard history.
-- Tap the mic for offline dictation. Swipe the suggestions and hold
+- Tap the mic for offline dictation. Swipe the suggestions and tap or hold
   the plain mic for ccez-whisper. Silence is never sent.
 - Camera text (OCR, latest screenshot), Into message.
 - Layouts: 16 Latin languages, Cyrillic (ru uk bg), Greek, Arabic,

@@ -77,7 +77,7 @@ internal fun installedSpeechTag(lang: String, installed: List<String>): String? 
     return tags.firstOrNull { it.substringBefore('-').equals(wanted.substringBefore('-'), true) }
 }
 
-/** The shared mic starts live Android dictation. The Tools mic selects Whisper directly. */
+/** The shared mic prefers Cohere. The Tools mic always selects Whisper. */
 class Voice(
     private val ctx: Context,
     private val onState: (VoiceState?) -> Unit,
@@ -94,7 +94,9 @@ class Voice(
     private class Capture(val mic: AudioRecord, val held: Boolean) {
         val sound = SpeechAudio(held)
         // Bounded by the session's ten minutes of PCM. One consumer keeps phrases in order.
-        val phrases = Channel<ByteArray>(Channel.UNLIMITED)
+        // A null requests a preview of the current phrase. Only one can be queued.
+        val phrases = Channel<ByteArray?>(Channel.UNLIMITED)
+        @Volatile var previews = false
     }
     @Volatile private var recording: Capture? = null
     private var rms = 0f
@@ -176,6 +178,10 @@ class Voice(
         stop()
         set(VoiceState(lang))
         if (!allowed()) return problem("mic")
+        if (Build.VERSION.SDK_INT >= 28 && app.flag(CohereModel.KEY) && CohereModel.supports(lang)) {
+            if (CohereModel.ready(app)) return record(lang, held = false, cohere = true)
+            app.scope.launch { CohereModel.prepare(app) }
+        }
         val r = runCatching {
             if (Build.VERSION.SDK_INT >= 31 && SpeechRecognizer.isOnDeviceRecognitionAvailable(ctx))
                 SpeechRecognizer.createOnDeviceSpeechRecognizer(ctx) else null
@@ -323,7 +329,9 @@ class Voice(
         .putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
 
     /** A tap waits for Done. Only the Tools long press submits on release. */
-    fun record(lang: String, held: Boolean = true) {
+    fun record(lang: String, held: Boolean = true) = record(lang, held, cohere = false)
+
+    private fun record(lang: String, held: Boolean, cohere: Boolean) {
         stop()
         set(VoiceState(lang, held = held))
         if (!allowed()) return problem("mic")
@@ -344,26 +352,51 @@ class Voice(
         }.getOrDefault(false)
         if (!started) return problem("error")
         listening()
-        app.log("info", "whisper-record", "held" to held, "lang" to lang)
+        app.log("info", if (cohere) "cohere-record" else "whisper-record", "held" to held, "lang" to lang)
         val draft = SpeechDraft(lang).also { live = it }
         pending = app.scope.launch {
-            var transcribed = 0
-            for (pcm in capture.phrases) {
-                val phrase = ++transcribed
-                if (loudest(pcm) < 600) continue
-                val text = whisper(pcm, lang)
-                withContext(Dispatchers.Main) {
-                    if (live !== draft) return@withContext
-                    if (text == null) return@withContext problem("whisper")
-                    if (text.isNotBlank()) {
-                        draft.endPhrase(text)
+            val session = if (cohere) CohereSession(app) else null
+            session.use {
+                // Start loading while the microphone is already capturing the first phrase.
+                capture.previews = session?.prepare() == true
+                val decoder = RecordedSpeech(
+                    cohere = session?.let { local -> { pcm -> local.hear(pcm, lang) } },
+                    fallback = {
+                        capture.previews = false
+                        session?.close()
+                        app.log("warn", "cohere-fallback")
+                    },
+                    whisper = { whisper(it, lang) },
+                )
+                var transcribed = 0
+                for (pcm in capture.phrases) {
+                    if (pcm == null) {
+                        val phrase = transcribed + 1
+                        val snapshot = synchronized(capture) {
+                            if (recording === capture && capture.previews) capture.sound.takePreview(phrase) else null
+                        } ?: continue
+                        val partial = decoder.preview(snapshot) ?: continue
+                        withContext(Dispatchers.Main) {
+                            if (live !== draft || recording !== capture || capture.sound.phrasesStarted != phrase)
+                                return@withContext
+                            draft.preview(partial)
+                            state?.let { set(it.copy(heard = draft.text)) }
+                        }
+                        continue
+                    }
+                    val phrase = ++transcribed
+                    val words = decoder.hear(pcm)
+                    withContext(Dispatchers.Main) {
+                        if (live !== draft) return@withContext
+                        if (words == null) return@withContext problem("whisper")
+                        draft.endRecording(words)
                         state?.let { set(it.copy(heard = draft.text)) }
-                        // A newer phrase may already be recording or queued for Whisper.
-                        offerAutoSend(draft) { capture.sound.phrasesStarted == phrase }
+                        // Never arm auto-send from a preview or from an older phrase.
+                        if (words.isNotBlank()) offerAutoSend(draft) { capture.sound.phrasesStarted == phrase }
                     }
                 }
+                withContext(Dispatchers.Main) { if (live === draft) deliver(draft.text) }
             }
-            withContext(Dispatchers.Main) { if (live === draft) deliver(draft.text) }
         }
         app.scope.launch {
             val buf = ByteArray(1280)
@@ -373,6 +406,7 @@ class Voice(
                 val done = n <= 0 || synchronized(capture) {
                     if (recording !== capture) return@launch
                     capture.sound.append(buf, n)?.let { capture.phrases.trySend(it) }
+                    if (capture.previews && capture.sound.requestPreview()) capture.phrases.trySend(null)
                     capture.sound.full
                 }
                 if (done) {
@@ -408,18 +442,6 @@ class Voice(
             capture.sound.drain()?.let { capture.phrases.trySend(it) }
             capture.phrases.close()
         }
-    }
-
-    /** The loudest 16-bit sample. */
-    private fun loudest(pcm: ByteArray): Int {
-        var max = 0
-        var i = 0
-        while (i + 1 < pcm.size) {
-            val v = kotlin.math.abs(((pcm[i + 1].toInt() shl 8) or (pcm[i].toInt() and 0xff)).toShort().toInt())
-            if (v > max) max = v
-            i += 2
-        }
-        return max
     }
 
     private suspend fun whisper(pcm: ByteArray, lang: String): String? {
