@@ -691,8 +691,12 @@ class Strip(private val ui: UiState) {
     }
 
 
-    fun setStatus(lang: String, word: String, status: WordStatus) {
-        engine.setWordStatus(lang, word, status)
+    fun setStatus(lang: String, word: String, status: WordStatus, card: CardView?) {
+        val line = card?.context
+        if (status == WordStatus.LEARNING && card != null && card.lang == lang && card.headword == word &&
+            !card.review && !line.isNullOrBlank() && ui.strip?.segment(lang)?.text == line) {
+            engine.learnUsage(lang, word, card.word, line)
+        } else engine.setWordStatus(lang, word, status)
         WordSync.soon()
         if (status == WordStatus.KNOWN && ui.strip?.lang == lang) {
             // Worked out again: everything shown now known, the next language leads.

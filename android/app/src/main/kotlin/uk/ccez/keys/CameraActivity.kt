@@ -171,7 +171,11 @@ class CameraActivity : ComponentActivity() {
                                     textDecoration = if (w.word && w.status == WordStatus.LEARNING) TextDecoration.Underline else null,
                                     modifier = if (!w.word) Modifier else Modifier.combinedClickable(
                                         onClick = { meaningOf(r.lang, w) },
-                                        onLongClick = { App.instance.engine.setWordStatus(r.lang, w.lemma.ifEmpty { w.text }, WordStatus.LEARNING); reRead() },
+                                        onLongClick = {
+                                            App.instance.engine.learnUsage(r.lang, w.lemma.ifEmpty { w.text }, w.text,
+                                                line.joinToString("") { it.text })
+                                            reRead()
+                                        },
                                     ),
                                 )
                             }

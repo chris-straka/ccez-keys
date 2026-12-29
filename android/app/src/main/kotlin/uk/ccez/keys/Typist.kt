@@ -1579,7 +1579,7 @@ class Typist(private val service: KeysService, private val ui: UiState) : Keyboa
 
     fun setStatus(lang: String, word: String, status: uk.ccez.keys.core.WordStatus) {
         if (noLearn) return
-        strip.setStatus(lang, word, status)
+        strip.setStatus(lang, word, status, if (aiField) ui.card else null)
         if (status != uk.ccez.keys.core.WordStatus.LEARNING) ui.removeFromReview(lang, word)
     }
 
