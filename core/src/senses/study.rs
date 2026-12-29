@@ -202,7 +202,30 @@ impl Engine {
             }
             let manual =
                 prior.dirty || (!old.is_empty() && prior.rev == 0 && !next.generated.contains(&k));
-            if manual && (prior.rev == 0 || p["cards"] != edits(old, &prior)) {
+            // Older clients cleared the generated flag when a meaning was
+            // retired. Carry that flag forward without deleting newer siblings.
+            let retirement = prior.rev == 0
+                && old.iter().any(|r| r.known)
+                && old.iter().all(|r| {
+                    rows.iter().any(|new| {
+                        new.id == r.id
+                            && new.meaning == r.meaning
+                            && new
+                                .examples
+                                .iter()
+                                .map(|e| &e.line)
+                                .eq(r.examples.iter().map(|e| &e.line))
+                    })
+                });
+            if retirement {
+                for row in &mut rows {
+                    if !row.known && old.iter().any(|r| r.id == row.id && r.known) {
+                        row.known = true;
+                        link.dirty = true;
+                    }
+                }
+            }
+            if manual && !retirement && (prior.rev == 0 || p["cards"] != edits(old, &prior)) {
                 // Bind pre-sync manual rows to their original IDs first.
                 // Send the actual edits on the next round.
                 link.dirty = true;
@@ -236,7 +259,11 @@ impl Engine {
             next.shared.insert(k, link);
             changed = true;
         }
+        // A first download may already contain answers. The schedule is
+        // persisted before the content, which normally creates this folder.
         if !changed
+            || (!grades.is_empty()
+                && std::fs::create_dir_all(self.dir.join("home-senses")).is_err())
             || local
                 .schedule
                 .merge(&Value::Object(grades).to_string())
@@ -252,6 +279,28 @@ impl Engine {
 mod tests {
     use super::*;
     use crate::WordStatus;
+    #[test]
+    fn empty_profile_accepts_an_already_graded_secondary_meaning() {
+        let dir = std::env::temp_dir().join(format!("study-new-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let open = || Engine::new(dir.to_string_lossy().into_owned());
+        let e = open();
+        e.set_setting("languages.learning".into(), r#"["fr"]"#.into())
+            .unwrap();
+        e.set_word_status("fr".into(), "louer".into(), WordStatus::Learning);
+        let group = json!([{"lang":"fr","word":"louer","status":"learning","rev":1,"token":"first","cards":[
+          {"id":0,"sid":4,"primary":true,"meaning":"to rent","examples":[{"line":"Je loue un vélo.","translation":"I rent a bike.","form":"loue","focus":"to rent"}]},
+          {"id":0,"sid":5,"primary":false,"meaning":"to praise","examples":[{"line":"On loue son courage.","translation":"We praise his courage.","form":"loue","focus":"to praise"}],"schedule":{"at":100,"due":200,"step":1}}]}]);
+        assert!(e.merge_home_study(e.home_study_request(), group.to_string()));
+        drop(e);
+        let reopened = open();
+        let id = reopened.home_senses("fr".into(), "louer".into())[1].id;
+        let times: Value = serde_json::from_str(&reopened.senses().schedule.export()).unwrap();
+        assert_eq!(times[head("fr", &slot(id))]["at"], 100);
+        assert!(!reopened.home_study_request().contains("reviews"));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
     #[test]
     fn shared_ids_keep_secondary_grades_and_late_writes() {
         let dir = std::env::temp_dir().join(format!("shared-senses-{}", std::process::id()));
