@@ -372,7 +372,7 @@ private fun BarRow(ui: UiState, typist: Typist, version: Int, picker: FacePicker
                     typist.holdBuzz()
                     ui.panel = Panel.SETTINGS
                 },
-            ) { typist.voice.start(typist.currentLanguage()) }
+            ) { typist.tick(); typist.voice.start(typist.currentLanguage()) }
         } else {
             val settingsOpen = ui.panel == Panel.SETTINGS
             BarButton(Icons.gear, "Settings", settingsOpen) {
@@ -796,11 +796,11 @@ private fun MicButton(typist: Typist) {
         Modifier.padding(end = 4.dp).size(36.dp).clip(RoundedCornerShape(8.dp))
             .pointerInput(Unit) {
                 detectTapGestures(
-                    onTap = { typist.voice.record(typist.currentLanguage(), held = false) },
+                    onTap = { typist.tick(); typist.voice.record(typist.currentLanguage(), held = false) },
                     onLongPress = { typist.voice.record(typist.currentLanguage()) },
                     onPress = {
-                        tryAwaitRelease()
-                        typist.voice.release()
+                        var released = false
+                        try { released = tryAwaitRelease() } finally { typist.voice.release(released) }
                     },
                 )
             },

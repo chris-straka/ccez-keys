@@ -44,7 +44,8 @@
   Send action. Offer immediate sending or a three-second countdown
   after a complete phrase. Default to manual insertion.
   Cancel it on new speech, a word tap, a field change, an error or a
-  manual action. A checkmark always inserts without sending. Never fall
+  manual action. A delayed final for speech already started at edit time
+  must not arm either mode. A checkmark always inserts without sending. Never fall
   back to an Enter keystroke.
 - Use the space bar's language and keep speech offline. The main mic
   prefers Cohere Transcribe 2 Nano in clean mode when enabled, supported
@@ -76,6 +77,13 @@
   Isolate the next utterance for the highlighted word. Preserve surrounding
   punctuation, discard cancelled and stale results, and resume listening.
   Never append or auto-send the correction.
+- Keep word edits anchored if a revised transcript drops a filler or
+  adds words before the edit. Preserve following words and punctuation.
+  Briefly highlight a replacement and tick once when it lands. Use the
+  keyboard vibration preference and keep passive updates silent.
+- Keep Cancel stationary while a progress ring takes the place of Done.
+  Discard interrupted holds. Retry the chosen mic, keeping a held
+  recording manual even on a tap retry.
 - Tap a draft word to correct it before Done. Keep listening, protect
   edits from recognition revisions, and keep typed replacements out of
   the editor until Done. Keep the original Android partial-result

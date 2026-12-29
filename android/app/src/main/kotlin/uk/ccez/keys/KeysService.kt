@@ -128,10 +128,14 @@ class KeysService : InputMethodService(), LifecycleOwner, SavedStateRegistryOwne
         window.window?.let { w ->
             w.addFlags(android.view.WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH)
             val inner = w.callback
-            if (inner != null && inner !is OutsideTaps) w.callback = OutsideTaps(inner) {
-                ui.card = null
-                if (ui.panel == Panel.FACE) typist.showKeys()
-            }
+            if (inner != null && inner !is KeyboardTouches) w.callback = KeyboardTouches(
+                inner,
+                onOutside = {
+                    ui.card = null
+                    if (ui.panel == Panel.FACE) typist.showKeys()
+                },
+                onCancel = { typist.voice.release(released = false) },
+            )
         }
         return ComposeView(this).apply {
             setViewTreeLifecycleOwner(this@KeysService)
@@ -192,10 +196,16 @@ class KeysService : InputMethodService(), LifecycleOwner, SavedStateRegistryOwne
     }
 }
 
-/** Passes everything on; a touch outside the keyboard runs `onOutside` first. */
-private class OutsideTaps(private val inner: android.view.Window.Callback, private val onOutside: () -> Unit) : android.view.Window.Callback by inner {
+private class KeyboardTouches(
+    private val inner: android.view.Window.Callback,
+    private val onOutside: () -> Unit,
+    private val onCancel: () -> Unit,
+) : android.view.Window.Callback by inner {
     override fun dispatchTouchEvent(event: android.view.MotionEvent): Boolean {
         if (event.actionMasked == android.view.MotionEvent.ACTION_OUTSIDE) { onOutside(); return true }
+        // After a long press, Compose can report ACTION_CANCEL as a release.
+        // Discard a held recording before the gesture sees that synthetic up.
+        if (event.actionMasked == android.view.MotionEvent.ACTION_CANCEL) onCancel()
         return inner.dispatchTouchEvent(event)
     }
 }

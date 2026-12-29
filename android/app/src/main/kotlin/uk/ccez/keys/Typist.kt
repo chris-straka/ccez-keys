@@ -357,6 +357,7 @@ class Typist(private val service: KeysService, private val ui: UiState) : Keyboa
 
     /** After a recovered error: the word as typed so far, and a clean slate. */
     fun recover() {
+        voice.close()
         runCatching { ic?.finishComposingText() }
         clearWord()
         fix = null

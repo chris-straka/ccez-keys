@@ -7,20 +7,16 @@ internal class SpeechDraft(private val lang: String) {
     // A tap can happen in a phrase Android is still rewriting. Keep the draft
     // through that word stable and accept subsequent revisions after it.
     private var stable = ""
-    private var consumed = 0
-    private var rawPrefix = ""
+    private var latestRaw = ""
+    private var boundary: EditBoundary? = null
     var text = ""
         private set
 
     fun preview(words: String) {
         if (words.isBlank()) return
         val raw = words.trim()
-        val from = when {
-            consumed == 0 -> 0
-            joined && raw.startsWith(rawPrefix) -> rawPrefix.length
-            else -> speechTokens(raw).elementAtOrNull(consumed - 1)?.range?.last?.plus(1) ?: return
-        }
-        rawPrefix = raw.take(from)
+        val from = boundary?.endIn(raw, joined) ?: 0
+        latestRaw = raw
         val subject = if (lang == "en") questionSubject(raw) else null
         // Infer a sentence break only between results. Recompute it as the partial
         // changes so a revised first word or a spoken mark can replace the guess.
@@ -46,9 +42,10 @@ internal class SpeechDraft(private val lang: String) {
         val end = start + word.length
         if (!text.startsWith(word, start) || word.isEmpty()) return null
         if (end > stable.length) {
-            val newlyStable = text.substring(stable.length, end)
-            rawPrefix += newlyStable
-            consumed = speechTokens(rawPrefix).count()
+            // The untouched suffix still matches the source even after an
+            // earlier edit changed the number of words or characters.
+            val split = latestRaw.length - (text.length - end)
+            boundary = EditBoundary(latestRaw.take(split), latestRaw.drop(split))
             stable = text.take(end)
         }
         return choices.firstOrNull { it.start == start && it.word == word } ?: SpokenChoice(start, word, emptyList())
@@ -79,12 +76,7 @@ internal class SpeechDraft(private val lang: String) {
         val tokens = speechTokens(words).toList()
         if (tokens.isEmpty()) return false
         val raw = words.substring(tokens.first().range.first, tokens.last().range.last + 1)
-        val value = when {
-            target.word.first().isUpperCase() -> raw.replaceFirstChar(Char::uppercase)
-            target.word.first().isLowerCase() && raw.drop(1).none(Char::isUpperCase) ->
-                raw.replaceFirstChar(Char::lowercase)
-            else -> raw
-        }
+        val value = matchCase(target.word, raw)
         return value != target.word && replace(target, value)
     }
 
@@ -106,8 +98,50 @@ internal class SpeechDraft(private val lang: String) {
             }
         }
         stable = text
-        consumed = 0
-        rawPrefix = ""
+        boundary = null
+        latestRaw = ""
+    }
+}
+
+/** A later transcript may drop a filler or add a missed word before an
+ * edit. Locate the end of the original prefix again instead of skipping
+ * a fixed number of words. Always compare to the preview the user tapped. */
+private class EditBoundary(private val prefix: String, tail: String) {
+    private val before = speechTokens(prefix).map { it.value }.toList()
+    private val next = speechTokens(tail).firstOrNull()?.value
+
+    fun endIn(raw: String, joined: Boolean): Int {
+        if (joined && raw.startsWith(prefix)) return prefix.length
+        val n = before.size
+        if (n == 0) return 0
+        val words = speechTokens(raw).take(n + 12).toList()
+        if (words.isEmpty()) return raw.length
+        fun matches(i: Int, j: Int) = before[i].equals(words[j].value, ignoreCase = true)
+        if (words.size >= n && (0 until n).all { matches(it, it) }) return words[n - 1].range.last + 1
+
+        // One row of word edit distances, bounded even for a long monologue.
+        // Repeated words can yield equal costs. Prefer the same word and
+        // its right neighbor, then the closest original position.
+        val start = (n - 24).coerceAtLeast(0)
+        if (words.size <= start) return raw.length
+        val costs = IntArray(words.size - start + 1) { it }
+        for (i in start until n) {
+            var diagonal = costs[0]
+            costs[0]++
+            for (j in 1..costs.lastIndex) {
+                val above = costs[j]
+                costs[j] = if (matches(i, start + j - 1)) diagonal
+                    else 1 + minOf(diagonal, above, costs[j - 1])
+                diagonal = above
+            }
+        }
+        val cut = (1..costs.lastIndex).minWith(
+            compareBy<Int> { costs[it] }
+                .thenByDescending { matches(n - 1, start + it - 1) }
+                .thenByDescending { next != null && next.equals(words.getOrNull(start + it)?.value, true) }
+                .thenBy { kotlin.math.abs(start + it - n) }
+        )
+        return words[start + cut - 1].range.last + 1
     }
 }
 
@@ -152,8 +186,20 @@ internal fun speechChoices(first: String, others: List<String>, spans: List<Spok
 internal fun spokenReplacement(selected: String, replacement: String): String {
     val core = selected.trim()
     if (core.isEmpty()) return replacement.trim()
-    val words = replacement.trim().let {
-        if (core.first().isUpperCase()) it.replaceFirstChar(Char::uppercase) else it
+    val raw = replacement.trim()
+    // Only strip a recognizer's sentence ending. Symbols in names,
+    // amounts and percentages belong to the replacement.
+    val bare = raw.trimEnd { it.isWhitespace() || it in ".!?…。，！？؟।" }
+    val words = when {
+        token.matches(core) && token.matches(bare) -> matchCase(core, bare)
+        core.first().isUpperCase() -> raw.replaceFirstChar(Char::uppercase)
+        else -> raw
     }
     return selected.takeWhile { it.isWhitespace() } + words + selected.takeLastWhile { it.isWhitespace() }
+}
+
+private fun matchCase(original: String, raw: String) = when {
+    original.first().isUpperCase() -> raw.replaceFirstChar(Char::uppercase)
+    original.first().isLowerCase() && raw.drop(1).none(Char::isUpperCase) -> raw.replaceFirstChar(Char::lowercase)
+    else -> raw
 }

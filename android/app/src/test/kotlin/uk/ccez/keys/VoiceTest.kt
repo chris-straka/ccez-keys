@@ -10,6 +10,7 @@ import androidx.compose.ui.unit.dp
 import uk.ccez.keys.ui.dictationHeight
 import uk.ccez.keys.ui.dictationLimit
 import uk.ccez.keys.learn.VoiceState
+import uk.ccez.keys.learn.PhraseSendGate
 import uk.ccez.keys.learn.corrected
 import uk.ccez.keys.learn.SpokenChoice
 import uk.ccez.keys.learn.speechChoices
@@ -37,6 +38,7 @@ class VoiceTest {
         val state = VoiceState("fr", heard = d.text, selected = target, redoing = true)
         val next = state.corrected(d, target, "Plage.")
         assertEquals("Une plage, une gare !", next.heard)
+        assertEquals("plage", next.heard.substring(next.changed!!))
         assertEquals(null, next.selected)
         assertFalse(next.redoing)
         assertEquals(15, d.choices.single { it.word == "gare" }.start)
@@ -82,6 +84,32 @@ class VoiceTest {
             EditorInfo.IME_ACTION_UNSPECIFIED, send or EditorInfo.IME_FLAG_NO_ENTER_ACTION)) {
             assertFalse(dictationSendAllowed(true, false, text, other))
         }
+    }
+
+    @Test fun aDelayedFinalCannotRearmAutoSendAfterEditing() {
+        val gate = PhraseSendGate()
+        assertFalse(gate.allows(0, 0))
+        assertTrue(gate.allows(1, 1))
+        gate.edited(1)
+        assertFalse(gate.allows(1, 1))
+        assertFalse(gate.allows(1, 2))
+        assertTrue(gate.allows(2, 2))
+        // Even if another phrase started while the replacement keyboard was up.
+        gate.edited(3)
+        assertFalse(gate.allows(2, 3))
+        assertFalse(gate.allows(3, 3))
+        assertTrue(gate.allows(4, 4))
+    }
+
+    @Test fun retryKeepsTheChosenMicAndNeverAutoSendsAHeldRecording() {
+        val held = VoiceState("fr", tools = true, held = true, problem = "none").retry()
+        assertTrue(held.tools)
+        assertFalse(held.held)
+        assertTrue(held.retry().manualOnly)
+        assertEquals(null, held.problem)
+        assertTrue(VoiceState("fr", tools = true).retry().tools)
+        assertFalse(VoiceState("fr", tools = true).retry().manualOnly)
+        assertFalse(VoiceState("fr").retry().tools)
     }
 
     @Test fun preferOnlyInstalledPacksForTheRequestedLanguage() {
@@ -315,6 +343,50 @@ class VoiceTest {
         assertEquals("sept", spokenReplacement("cette", " sept "))
         assertEquals("Sept ", spokenReplacement("Cette ", "sept"))
         assertEquals("花火", spokenReplacement("花見", "花火"))
+    }
+
+    @Test fun aSingleWordInTheEditorKeepsItsSurroundingPunctuation() {
+        assertEquals("bus", spokenReplacement("train", "Bus."))
+        assertEquals(" bus ", spokenReplacement(" train ", "Bus !"))
+        assertEquals("Bus", spokenReplacement("Train", "bus."))
+        assertEquals("SNCF", spokenReplacement("train", "SNCF."))
+        assertEquals("20 %", spokenReplacement("vingt", "20 %"))
+        assertEquals("C++", spokenReplacement("langage", "C++"))
+        assertEquals("Le bus.", spokenReplacement("Un train.", "le bus."))
+        assertEquals("bus express", spokenReplacement("train", "bus express"))
+    }
+
+    @Test fun aFillerRemovedBeforeASpokenCorrectionDoesNotEatTheNextWord() {
+        val d = SpeechDraft("fr")
+        d.preview("Euh je prends le train demain")
+        val target = d.select(d.text.indexOf("train"), "train")!!
+        d.endRecording("Je prends le train demain.")
+        assertTrue(d.replaceSpoken(target, "Bus."))
+        assertEquals("Euh je prends le bus demain.", d.text)
+    }
+
+    @Test fun earlierInsertionsAndDeletionsDoNotShiftRepeatedWordsOrLoseLaterEdits() {
+        val d = SpeechDraft("fr")
+        d.preview("Je prends le train puis le train demain")
+        assertTrue(d.replace(d.select(d.text.lastIndexOf("train"), "train")!!, "bus express"))
+        d.preview("Je prends donc le train puis le train demain")
+        assertEquals("Je prends le train puis le bus express demain", d.text)
+        d.preview("Je prends le train puis le train demain matin")
+        assertEquals("Je prends le train puis le bus express demain matin", d.text)
+        assertTrue(d.replace(d.select(d.text.indexOf("demain"), "demain")!!, "lundi"))
+        d.endRecording("Je prends le train, le train demain matin.")
+        assertEquals("Je prends le train puis le bus express lundi matin.", d.text)
+        d.endRecording("À bientôt.")
+        assertTrue(d.text.endsWith("lundi matin. À bientôt."))
+    }
+
+    @Test fun matchingTheTailAlsoWorksWhenTheFinalRevisesTheSelectedWord() {
+        val d = SpeechDraft("fr")
+        d.preview("Je prends le train demain")
+        val target = d.select(d.text.indexOf("train"), "train")!!
+        assertTrue(d.replace(target, "bus"))
+        d.endRecording("Je prends donc le tram demain.")
+        assertEquals("Je prends le bus demain.", d.text)
     }
 
     @Test fun fixAnUnfinishedPhraseAndKeepListening() {

@@ -98,7 +98,7 @@ svg.i.dictation { width: 24px; height: 24px; }
 .voice .speech header { display: grid; grid-template-columns: 1fr auto 1fr; gap: 7px; }
 .voice .speech header span { font-size: 19px; }
 .voice .speech time { text-align: end; white-space: nowrap; }
-.voice .speech time.sending { font-size: 12px; }
+.voice .speech header strong { text-align: center; }
 .voice .speech .phrase { margin: 0; text-align: start; font-size: 21px; line-height: 1.46; overflow: auto; overflow-wrap: anywhere; }
 .voice .speech .phrase:empty { display: none; }
 .voice .speech .phrase:not(:empty):not(:has(.selected))::after { content: ""; display: inline-block; background: var(--k-acc); width: 2px; height: 1em; vertical-align: -.13em; margin-left: 2px; }
@@ -112,6 +112,17 @@ svg.i.dictation { width: 24px; height: 24px; }
 .voice footer button { flex: none; width: 52px; height: 52px; border-radius: 50%; }
 .voice footer svg.i { width: 26px; height: 26px; }
 .voice .done { justify-content: center; color: var(--k-bg); background: var(--k-acc); }
+.voice.finishing strong { color: var(--k-mut); }
+.voice.finishing strong::before, .voice.finishing .done svg, .voice.finishing .speech .phrase::after { display: none !important; }
+.voice.finishing .levels i { height: 5px !important; background: var(--k-dim); }
+.voice.finishing .done { cursor: default; }
+.voice.finishing .done::after { content: ""; width: 19px; height: 19px; border: 3px solid; border-right-color: transparent; border-radius: 50%; }
+@media (prefers-reduced-motion: no-preference) {
+  .voice.finishing .done::after { animation: saving .8s linear infinite; }
+  @keyframes saving { to { transform: rotate(1turn); } }
+  .voice .corrected { animation: corrected .72s ease-out; border-radius: 4px; }
+  @keyframes corrected { 0%, 24% { color: var(--k-acc); background: #3a2a2a; } 100% { color: var(--k-fg); background: transparent; } }
+}
 .voice .fixes { display: flex; gap: 5px; align-items: center; height: 42px; }
 .voice .fixes button { height: 42px; font-size: 15px; font-weight: 500; border-radius: 12px; }
 .voice .fixes :is(.type,.redo,.back) { flex: none; width: 48px; color: var(--k-acc); background: #3a2a2a; }
@@ -262,7 +273,6 @@ svg.i.dictation { width: 24px; height: 24px; }
 #send-modes .title { font-weight:600; font-size:15px; }
 #dictation .reply { background:var(--k-me); justify-self:end; border-radius:14px 14px 4px 14px; }
 
-.voice time.sending { color: var(--k-acc); }
 .tg.off { color: var(--k-dim); }
 .chips { display: flex; flex-wrap: wrap; gap: 6px; }
 .chips span { font-size: 12.5px; background: #232325; border-radius: 14px; padding: 4px 10px; }
@@ -800,7 +810,7 @@ svg.i.dictation { width: 24px; height: 24px; }
           <div class="keys" data-space="Français"></div>
         </div>
       </div>
-      <figcaption><b>Dictation · While listening</b>Tap <bdi>cette</bdi> to show or hide alternatives. Tap the mic to try a spoken correction. The preview simulates saying <bdi>sept</bdi>. Tap the arrow to cancel, or use the keyboard icon to type a replacement.</figcaption>
+      <figcaption><b>Dictation · While listening</b>Tap the mic to simulate saying <bdi>sept</bdi>, or choose a suggestion. Watch the corrected word fade back to white. Tap ✓ to finish or try <a href="#dictation">a longer draft</a>.</figcaption>
     </figure>
     <figure id="dictation-fix">
       <div class="ph">
@@ -1250,7 +1260,7 @@ for (const [i, button] of [...lengthButtons.children].entries()) button.onclick 
   voice.hidden = false;
   document.querySelector('#dictation .reply').hidden = true;
   document.querySelector('#dictated').textContent = '';
-  voice.querySelector('time').classList.remove('sending');
+  resetFinish(voice);
   sample(['', shortReply, longReply, ''][i], [0, 4, 25, 0][i]);
   if (i !== 3) return previewPause();
   const history = [];
@@ -1273,8 +1283,9 @@ for (const [i, button] of [...lengthButtons.children].entries()) button.onclick 
 };
 function previewPause() {
   clearTimeout(demoTimer);
-  const time = voice.querySelector('time');
-  time.classList.remove('sending');
+  if (voice.classList.contains('finishing')) return;
+  const status = voice.querySelector('strong');
+  status.textContent = 'Listening';
   if (!transcript.textContent || location.hash !== '#dictation' || voice.hidden || modeOptions[0].ariaChecked === 'true') return;
   let seconds = modeOptions[1].ariaChecked === 'true' ? 3 : 0;
   function tick() {
@@ -1284,8 +1295,7 @@ function previewPause() {
       finishVoice(false);
       return;
     }
-    time.classList.add('sending');
-    time.textContent = 'Sending in ' + seconds-- + '…';
+    status.textContent = 'Sending in ' + seconds-- + '…';
     demoTimer = setTimeout(tick, 1000);
   }
   demoTimer = setTimeout(tick, 1300);
@@ -1306,6 +1316,7 @@ replacement.oninput = () => { applyReplacement.disabled = !replacement.value.tri
 const tapped = live.querySelector('.selected');
 live.querySelector('.levels').innerHTML = voice.querySelector('.levels').innerHTML;
 function liveChoices(open) {
+  tapped.classList.remove('corrected');
   live.querySelector('.fixes').hidden = !open;
   live.querySelector('.levels').hidden = open;
   tapped.classList.toggle('selected', open);
@@ -1321,19 +1332,28 @@ function endRedo() {
   liveChoices(true);
 }
 redo.querySelector('button').onclick = endRedo;
-tapped.onclick = () => { if (redo.hidden) liveChoices(!tapped.classList.contains('selected')); };
+tapped.onclick = () => { if (redo.hidden && !live.classList.contains('finishing')) liveChoices(!tapped.classList.contains('selected')); };
 function changeLive(word) {
   if (word.trim()) tapped.textContent = word.trim();
   live.hidden = false;
   editor.hidden = true;
   liveChoices(false);
+  tapped.classList.add('corrected');
 }
 for (const button of live.querySelectorAll('.fixes:not(.redoing) button')) button.onclick = () => {
   if (button.classList.contains('redo')) {
     live.querySelector('.fixes').hidden = true;
     redo.hidden = false;
     live.querySelector('strong').textContent = 'Say word';
-    redoTimer = setTimeout(() => { endRedo(); changeLive('sept'); }, 2400);
+    const row = redo.querySelectorAll('i');
+    const levels = [...quietPhrase.slice(0, 19), ...Array(12).fill(5)];
+    let frame = 0;
+    function speak() {
+      row.forEach((bar, i) => { bar.style.height = (levels[frame - row.length + i] ?? 5) + 'px'; });
+      if (++frame < levels.length && !redo.hidden) redoTimer = setTimeout(speak, 80);
+      else if (!redo.hidden) { endRedo(); changeLive('sept'); }
+    }
+    speak();
     return;
   }
   if (!button.classList.contains('type')) return changeLive(button.textContent);
@@ -1352,14 +1372,32 @@ editor.querySelector('button').onclick = () => {
 applyReplacement.onclick = () => changeLive(replacement.value);
 const liveLetters = letters.cloneNode(true);
 editor.after(liveLetters);
+// The real delay lasts only until the decoder returns. Keep Cancel under the same thumb.
+function resetFinish(panel) {
+  clearTimeout(panel.finishTimer);
+  panel.classList.remove('finishing');
+  panel.querySelector('.done').disabled = false;
+  panel.querySelector('strong').textContent = 'Listening';
+}
+function finishing(panel, complete) {
+  panel.classList.add('finishing');
+  panel.querySelector('.done').disabled = true;
+  panel.querySelector('strong').textContent = 'Finishing…';
+  panel.finishTimer = setTimeout(complete, 1250);
+}
 function finishLive(keep) {
+  resetFinish(live);
   if (!redo.hidden) endRedo();
   document.querySelector('#live-result').textContent = keep ? live.querySelector('.phrase').textContent + ' ' : '';
   live.hidden = true;
   liveLetters.hidden = false;
 }
 live.querySelector('footer button').onclick = () => finishLive(false);
-live.querySelector('.done').onclick = () => finishLive(true);
+live.querySelector('.done').onclick = () => {
+  if (!redo.hidden) { endRedo(); tapped.textContent = 'sept'; }
+  liveChoices(false);
+  finishing(live, () => finishLive(true));
+};
 liveLetters.querySelector('.sugg span:last-child').onclick = () => {
   liveLetters.hidden = true;
   live.hidden = false;
@@ -1372,6 +1410,7 @@ if (location.hash === '#dictation-type') {
   editor.hidden = false;
 }
 function finishVoice(keep) {
+  resetFinish(voice);
   clearTimeout(demoTimer);
   clearInterval(replayTimer);
   clearInterval(levelTimer);
@@ -1380,7 +1419,12 @@ function finishVoice(keep) {
   letters.hidden = false;
 }
 voice.querySelector('button').onclick = () => finishVoice(false);
-voice.querySelector('.done').onclick = () => finishVoice(true);
+voice.querySelector('.done').onclick = () => {
+  clearTimeout(demoTimer);
+  clearInterval(replayTimer);
+  clearInterval(levelTimer);
+  finishing(voice, () => finishVoice(true));
+};
 letters.querySelector('.sugg span:last-child').onclick = () => lengthButtons.children[0].click();
 const picker = document.querySelector('select');
 const previews = [...document.querySelectorAll('.wrap > figure, .wrap > section')];

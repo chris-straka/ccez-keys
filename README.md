@@ -37,7 +37,8 @@ The screen stays awake through pauses and edits. Words appear in the
 draft while you speak and can change as the phrase finishes. The waveform
 moves up as the draft grows. Scroll back to read earlier words, then scroll
 to the end to follow along again. Tap **✓** to insert the draft or **×** to
-discard it. Both buttons stay at the bottom.
+discard it. While the last phrase finishes, a progress ring replaces
+**✓** and **×** stays in place. You can still cancel.
 When a new phrase starts with a capital after an unpunctuated word,
 Keys suggests a period in the draft. A lowercase continuation keeps the space.
 Leaving the field cancels the draft.
@@ -77,6 +78,8 @@ words and use the app's own Send button when ready.
 Both options require an empty message field that offers Android's Send
 action. Private fields, existing drafts and hold-to-record stay manual.
 During a countdown, **✓** inserts without sending and **×** discards.
+After you edit, a late result from the same phrase cannot start another
+countdown or send the draft. Only a new spoken phrase can do that.
 
 [Tap a word in the draft](docs/layout.html#dictation-live) while dictating.
 Pick a suggestion, or tap the mic beside the choices. When **Say word**
@@ -85,8 +88,9 @@ word and keeps listening. The back arrow cancels the correction. A spoken
 correction never triggers auto-send.
 To type a replacement, tap the keyboard icon. The top **✓** applies the
 edit. The back arrow returns to the choices.
-The mic keeps listening while you edit. Tap the highlighted word again
-to dismiss its choices.
+The mic keeps listening while you edit. The corrected word briefly
+lights up. Dictation taps and confirmed corrections use the keyboard’s
+Vibrate setting. Tap the highlighted word again to dismiss its choices.
 
 After inserting the draft, [tap a word](docs/layout.html#dictation-fix) in the field for suggestions.
 Keys puts available speech alternatives ahead of spelling fixes. Select a word
@@ -97,7 +101,8 @@ If neither is available, or Cohere fails to decode a recording, Keys uses
 Whisper directly, swipe the suggestions and tap the plain mic. It records
 continuously and transcribes each phrase during pauses. You can edit the
 words as they arrive. Tap **✓** to finish the last phrase. Whisper stops after
-ten minutes. Hold the plain mic to make a single recording until you
+ten minutes. Retry keeps the same mic. Retrying a hold uses a tap and
+keeps auto-send off. Hold the plain mic to make a single recording until you
 let go. Open Whisper once to download its multilingual model.
 
 The middle suggests sentence starters on a new line and after a sentence. Over

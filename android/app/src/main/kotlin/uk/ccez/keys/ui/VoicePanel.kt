@@ -3,6 +3,7 @@ package uk.ccez.keys.ui
 import android.content.Intent
 import android.os.SystemClock
 import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ScrollState
@@ -18,6 +19,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
@@ -43,6 +45,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.keepScreenOn
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.StrokeCap
@@ -50,6 +53,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -85,7 +89,7 @@ private fun VoiceContent(ui: UiState, typist: Typist, v: VoiceState, keyboardHei
     val held = v.held && v.phase == VoicePhase.LISTENING
     val listening = v.phase == VoicePhase.LISTENING
     val finishing = v.phase == VoicePhase.FINISHING
-    val status = when (v.phase) {
+    val status = if (v.sendIn > 0) "Sending in ${v.sendIn}…" else when (v.phase) {
         VoicePhase.STARTING -> if (v.startedAt == 0L) "Starting…" else "Resuming…"
         VoicePhase.LISTENING -> if (v.redoing) "Say word" else "Listening"
         VoicePhase.PROCESSING -> "Processing…"
@@ -138,26 +142,35 @@ private fun VoiceContent(ui: UiState, typist: Typist, v: VoiceState, keyboardHei
                 if (v.redoing && !finishing) {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Box(Modifier.weight(1f)) { Levels(voice, listening) }
-                        CorrectionAction(Icons.back, "Cancel replacement") { voice.cancelRedo() }
+                        CorrectionAction(Icons.back, "Cancel replacement") { typist.tick(); voice.cancelRedo() }
                     }
                 } else if (selected != null && !finishing) {
-                    VoiceChoices(selected, voice) { typing = true }
+                    VoiceChoices(selected, typist) { typing = true }
                 } else if (v.problem == null) Levels(voice, listening)
                 if (v.heard.isNotEmpty()) {
-                    VoiceDraft(v, voice, scroll, Modifier.weight(1f, fill = false))
+                    VoiceDraft(v, typist, scroll, Modifier.weight(1f, fill = false))
                 }
             }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(72.dp)) {
-            VoiceAction(Icons.cancel, "Cancel", primary = false) { voice.close() }
+            VoiceAction(Icons.cancel, "Cancel", primary = false) { voice.close(); typist.tick() }
             when {
-                finishing || held -> Unit
+                held -> Unit
+                // Keep Cancel in place, even for slow final results.
+                finishing && !v.held -> Box(
+                    Modifier.size(ActionSize).background(Colors.accent, CircleShape)
+                        .semantics { contentDescription = "Finishing" },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    CircularProgressIndicator(Modifier.size(25.dp), color = Colors.bg, strokeWidth = 3.dp)
+                }
+                finishing -> Unit
                 v.problem == "mic" && v.heard.isEmpty() -> VoiceAction(Icons.gear, "Open Keys") {
                     voice.close()
                     ctx.startActivity(Intent(ctx, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                 }
-                v.problem != null && v.heard.isEmpty() -> VoiceAction(Icons.hard, "Try again") { voice.start(v.lang) }
-                else -> VoiceAction(Icons.check, "Done") { voice.stopListening() }
+                v.problem != null && v.heard.isEmpty() -> VoiceAction(Icons.hard, "Try again") { typist.tick(); voice.retry() }
+                else -> VoiceAction(Icons.check, "Done") { voice.stopListening(); typist.tick() }
             }
         }
     }
@@ -169,33 +182,31 @@ private fun VoiceHeader(v: VoiceState, status: String, listening: Boolean) {
     Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
         Text(Langs.of(ctx, v.lang)?.flag ?: v.lang, fontSize = 19.sp, modifier = Modifier.align(Alignment.CenterStart))
         Row(
-            Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+            Modifier.padding(horizontal = 48.dp).semantics { liveRegion = LiveRegionMode.Polite },
             horizontalArrangement = Arrangement.spacedBy(7.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             if (listening) Box(Modifier.size(8.dp).background(Colors.accent, CircleShape))
-            Text(status, color = if (listening) Colors.accent else Colors.fg, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
+            Text(status, color = if (listening || v.sendIn > 0) Colors.accent else Colors.muted,
+                fontWeight = FontWeight.SemiBold, fontSize = 15.sp, textAlign = TextAlign.Center)
         }
-        if (v.sendIn > 0) {
-            Text("Sending in ${v.sendIn}…", color = Colors.accent, fontSize = 14.sp,
-                modifier = Modifier.align(Alignment.CenterEnd).semantics { liveRegion = LiveRegionMode.Polite })
-        } else if (v.problem == null) VoiceTimer(v, Modifier.align(Alignment.CenterEnd))
+        if (v.problem == null) VoiceTimer(v, Modifier.align(Alignment.CenterEnd))
     }
 }
 
 @Composable
-private fun VoiceChoices(selected: SpokenChoice, voice: Voice, onType: () -> Unit) {
+private fun VoiceChoices(selected: SpokenChoice, typist: Typist, onType: () -> Unit) {
     Row(Modifier.fillMaxWidth().height(42.dp), horizontalArrangement = Arrangement.spacedBy(5.dp, Alignment.End)) {
         for (option in selected.alternatives) {
             Box(Modifier.weight(1f).height(42.dp).clip(RoundedCornerShape(12.dp)).background(Colors.key)
-                .clickable(role = Role.Button) { voice.replaceWord(selected, option) },
+                .clickable(role = Role.Button) { typist.voice.replaceWord(selected, option) },
                 contentAlignment = Alignment.Center) {
                 Text(option, fontSize = 15.sp, color = Colors.fg, maxLines = 2,
                     overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
             }
         }
-        CorrectionAction(Icons.mic, "Say replacement") { voice.redoWord(selected) }
-        CorrectionAction(Icons.keyboard, "Type replacement", onType)
+        CorrectionAction(Icons.mic, "Say replacement") { typist.tick(); typist.voice.redoWord(selected) }
+        CorrectionAction(Icons.keyboard, "Type replacement") { typist.tick(); onType() }
     }
 }
 
@@ -208,10 +219,17 @@ private fun CorrectionAction(icon: ImageVector, label: String, action: () -> Uni
 }
 
 @Composable
-private fun VoiceDraft(v: VoiceState, voice: Voice, scroll: ScrollState, modifier: Modifier) {
+private fun VoiceDraft(v: VoiceState, typist: Typist, scroll: ScrollState, modifier: Modifier) {
     val selected = v.selected
     val finishing = v.phase == VoicePhase.FINISHING
-    val message = remember(v.heard, selected, finishing, v.problem) {
+    val changed = v.changed
+    val highlight = remember(changed) { Animatable(if (changed == null) 0f else 1f) }
+    LaunchedEffect(changed) {
+        if (changed == null) return@LaunchedEffect
+        typist.tick()
+        highlight.animateTo(0f, tween(540, delayMillis = 160))
+    }
+    val message = remember(v.heard, selected, finishing, v.problem, v.redoing) {
         buildAnnotatedString {
             append(v.heard)
             if (finishing || v.problem != null) return@buildAnnotatedString
@@ -225,7 +243,10 @@ private fun VoiceDraft(v: VoiceState, voice: Voice, scroll: ScrollState, modifie
                 val word = token.value
                 val style = if (selected?.start == start) active else normal
                 addLink(LinkAnnotation.Clickable("word-$start", styles = style) {
-                    voice.selectWord(start, word)
+                    if (!v.redoing) {
+                        typist.tick()
+                        typist.voice.selectWord(start, word)
+                    }
                 }, start, end)
             }
         }
@@ -233,7 +254,16 @@ private fun VoiceDraft(v: VoiceState, voice: Voice, scroll: ScrollState, modifie
     var layout by remember { mutableStateOf<TextLayoutResult?>(null) }
     Text(message, fontSize = 21.sp, lineHeight = 30.sp, color = Colors.fg, textAlign = TextAlign.Start,
         onTextLayout = { layout = it },
-        modifier = modifier.fillMaxWidth().verticalScroll(scroll, reverseScrolling = true).drawWithContent {
+        modifier = modifier.fillMaxWidth().verticalScroll(scroll, reverseScrolling = true).drawWithCache {
+            // Fade just the replacement. Do not rebuild a long annotated draft on each frame.
+            val result = layout
+            val path = if (result != null && changed != null && changed.first >= 0 &&
+                changed.last < result.layoutInput.text.length) result.getPathForRange(changed.first, changed.last + 1)
+                else null
+            onDrawBehind {
+                if (path != null && highlight.value > 0f) drawPath(path, Colors.accent, alpha = 0.32f * highlight.value)
+            }
+        }.drawWithContent {
             drawContent()
             if (!finishing && v.problem == null && selected == null) {
                 // Draw at the actual text end, including right-to-left runs. Never insert a caret.

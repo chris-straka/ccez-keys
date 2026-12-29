@@ -63,14 +63,32 @@ data class VoiceState(
     val selected: SpokenChoice? = null,
     val sendIn: Int = 0,
     val redoing: Boolean = false,
-)
+    val changed: IntRange? = null,
+    val tools: Boolean = false,
+    val manualOnly: Boolean = held,
+) {
+    /** Retry is a tap, even after a hold. Keep the chosen mic and send policy. */
+    internal fun retry() = VoiceState(lang, tools = tools, manualOnly = manualOnly)
+}
+
+/** Editing cancels both the visible countdown and any results still in
+ * flight. Only speech started after the edit can arm another send. */
+internal class PhraseSendGate {
+    private var manualThrough = 0
+    fun edited(latest: Int) { manualThrough = latest }
+    fun allows(phrase: Int, latest: Int) = phrase > manualThrough && phrase == latest
+}
+
+private fun VoiceState.applied(draft: SpeechDraft, target: SpokenChoice): VoiceState {
+    val end = target.start + target.word.length + draft.text.length - heard.length
+    return copy(heard = draft.text, selected = null, redoing = false, changed = target.start until end)
+}
 
 /** A cancelled attempt can finish after a new one at the same offset.
  * Compare the actual request, not just the word or its position. */
 internal fun VoiceState.corrected(draft: SpeechDraft, target: SpokenChoice, words: String): VoiceState {
     if (!redoing || selected !== target) return this
-    val replaced = draft.replaceSpoken(target, words)
-    return copy(heard = draft.text, redoing = false, selected = if (replaced) null else target)
+    return if (draft.replaceSpoken(target, words)) applied(draft, target) else copy(redoing = false)
 }
 
 /** Android may list other regions or use cmn-Hans-CN for the Simplified Chinese keyboard. */
@@ -99,6 +117,9 @@ class Voice(
     private var pending: Job? = null
     private var timeout: Job? = null
     private var countdown: Job? = null
+    private var sendGate = PhraseSendGate()
+    private var androidPhrase = 0
+    private val latestPhrase get() = recording?.sound?.phrasesStarted ?: androidPhrase
     private var state: VoiceState? = null
     private class Phrase(val pcm: ByteArray, val replacement: SpokenChoice?)
     private class Capture(val mic: AudioRecord, val held: Boolean, var replacement: SpokenChoice?) {
@@ -142,9 +163,10 @@ class Voice(
 
     /** Only a newly completed phrase can arm this. Empty retries never extend
      * the countdown. A tap or fresh speech returns the draft to the user. */
-    private fun offerAutoSend(draft: SpeechDraft, quiet: () -> Boolean = { true }) {
+    private fun offerAutoSend(draft: SpeechDraft, phrase: Int) {
+        fun quiet() = sendGate.allows(phrase, latestPhrase)
         val current = state ?: return
-        if (current.held || current.selected != null || current.phase == VoicePhase.FINISHING ||
+        if (current.manualOnly || current.selected != null || current.phase == VoicePhase.FINISHING ||
             draft.text.isBlank() || !quiet() || !canAutoSend()) return
         cancelSend()
         if (DictationSend.current() == DictationSend.IMMEDIATE) {
@@ -169,6 +191,7 @@ class Voice(
 
     fun selectWord(start: Int, word: String) {
         cancelSend()
+        sendGate.edited(latestPhrase)
         val current = state ?: return
         val draft = live ?: return
         if (current.phase == VoicePhase.FINISHING || current.redoing) return
@@ -179,14 +202,15 @@ class Voice(
         val options = (choice.alternatives + fixes).filterNot { it.equals(word, true) }
             .map { if (word.first().isUpperCase()) it.replaceFirstChar(Char::uppercase) else it }
             .distinctBy { it.lowercase() }.take(3)
-        set(current.copy(selected = choice.copy(alternatives = options)))
+        set(current.copy(selected = choice.copy(alternatives = options), changed = null))
     }
 
     fun replaceWord(target: SpokenChoice, value: String) {
         val current = state ?: return
         val draft = live ?: return
         if (current.selected !== target || current.redoing || current.phase == VoicePhase.FINISHING) return
-        if (draft.replace(target, value)) set(current.copy(heard = draft.text, selected = null))
+        sendGate.edited(latestPhrase)
+        if (draft.replace(target, value)) set(current.applied(draft, target))
     }
 
     fun redoWord(target: SpokenChoice) {
@@ -204,6 +228,7 @@ class Voice(
         val draft = live ?: return
         if (next.phase == VoicePhase.FINISHING || next.held) return
         cancelSend()
+        sendGate.edited(latestPhrase)
         val capture = recording
         if (capture != null) {
             synchronized(capture) { capture.boundary(next.selected.takeIf { next.redoing }) }
@@ -224,6 +249,13 @@ class Voice(
     }
 
     fun start(lang: String) = start(VoiceState(lang), SpeechDraft(lang))
+
+    fun retry() {
+        val failed = state?.takeIf { it.phase == VoicePhase.ERROR && it.heard.isEmpty() } ?: return
+        val initial = failed.retry()
+        if (initial.tools) record(initial, SpeechDraft(initial.lang), cohere = false)
+        else start(initial.lang)
+    }
 
     private fun start(initial: VoiceState, draft: SpeechDraft) {
         stop()
@@ -249,10 +281,17 @@ class Voice(
             private fun result(b: Bundle?) =
                 b?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
 
+            // Some recognizers start with partials or a final result alone.
+            private fun speech() {
+                cancelSend()
+                if (!speechStarted) androidPhrase++
+                speechStarted = true
+            }
+
             override fun onPartialResults(b: Bundle?) {
                 if (recognizer !== r) return
                 val words = result(b)
-                if (words.isNotBlank()) cancelSend()
+                if (words.isNotBlank()) speech()
                 if (state?.redoing != true) draft.preview(words)
                 listening()
                 state?.let { set(it.copy(heard = draft.text)) }
@@ -272,13 +311,13 @@ class Voice(
 
             private fun nextPhrase(words: String, alternatives: List<SpokenChoice> = emptyList()) {
                 if (recognizer !== r) return
-                if (words.isNotBlank()) cancelSend()
+                if (words.isNotBlank()) speech()
                 val current = state ?: return
                 val target = current.selected.takeIf { current.redoing }
                 val next = if (target != null) current.corrected(draft, target, words)
                     else current.also { draft.endPhrase(words, alternatives) }
                 if (current.phase == VoicePhase.FINISHING) return deliver(draft.text)
-                if (target == null && words.isNotBlank()) offerAutoSend(draft)
+                if (target == null && words.isNotBlank()) offerAutoSend(draft, androidPhrase)
                 if (recognizer !== r) return
                 // Wait for a terminal callback before starting another request. A broken
                 // service returning immediately must not repeatedly open the microphone.
@@ -322,8 +361,7 @@ class Voice(
             override fun onReadyForSpeech(p: Bundle?) { if (recognizer === r) listening() }
             override fun onBeginningOfSpeech() {
                 if (recognizer !== r) return
-                cancelSend()
-                speechStarted = true
+                speech()
                 listening()
             }
             override fun onRmsChanged(rms: Float) {
@@ -384,7 +422,7 @@ class Voice(
 
     /** A tap waits for Done. Only the Tools long press submits on release. */
     fun record(lang: String, held: Boolean = true) =
-        record(VoiceState(lang, held = held), SpeechDraft(lang), cohere = false)
+        record(VoiceState(lang, held = held, tools = true), SpeechDraft(lang), cohere = false)
 
     private fun record(initial: VoiceState, draft: SpeechDraft, cohere: Boolean) {
         stop()
@@ -454,7 +492,7 @@ class Voice(
                         draft.endRecording(words)
                         state?.let { set(it.copy(heard = draft.text)) }
                         // Never arm auto-send from a preview or from an older phrase.
-                        if (words.isNotBlank()) offerAutoSend(draft) { capture.sound.phrasesStarted == phrase }
+                        if (words.isNotBlank()) offerAutoSend(draft, phrase)
                     }
                 }
                 withContext(Dispatchers.Main) { if (live === draft) deliver(draft.text) }
@@ -484,8 +522,9 @@ class Voice(
     }
 
     /** The tools mic also receives a finger-up event after a tap. */
-    fun release() {
-        recording?.takeIf { it.held }?.let { submit(it) }
+    fun release(released: Boolean) {
+        val held = recording?.takeIf { it.held } ?: return
+        if (released) submit(held) else finish()
     }
 
     private fun stopMic() {
@@ -574,6 +613,8 @@ class Voice(
 
     private fun stop() {
         cancelSend()
+        sendGate = PhraseSendGate()
+        androidPhrase = 0
         pending?.cancel()
         pending = null
         recording?.phrases?.cancel()
