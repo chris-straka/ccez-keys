@@ -14,6 +14,28 @@ pub struct HomeCard {
     pub sense: Option<HomeSense>,
     #[uniffi(default = false)]
     pub other_meanings: bool,
+    /// Index into the selected sense's examples, never a different review id.
+    #[uniffi(default = None)]
+    pub prompt_page: Option<u32>,
+}
+
+/// Reuse the selected meaning after a download or edit. Known siblings still
+/// make a bare word ambiguous, even though they no longer need a grade.
+#[uniffi::export]
+pub fn home_card_with_senses(face: ScreenWord, id: u64, rows: Vec<HomeSense>) -> HomeCard {
+    let active = rows.iter().filter(|s| !s.known);
+    let sense = active.clone().find(|s| s.id == id).or_else(|| active.clone().next()).cloned();
+    let other_meanings = active.count() > 1;
+    let prompt_page = sense.as_ref().filter(|_| rows.len() > 1 && face.lang != "en").and_then(|s| {
+        // Words uses the illustrated example first, then the first sentence.
+        let usable = s.examples.iter().enumerate().filter(|(_, e)| {
+            let form = if e.form.is_empty() { &face.word } else { &e.form };
+            !form.is_empty() && e.line.to_lowercase().contains(&form.to_lowercase())
+        });
+        usable.clone().find(|(_, e)| e.art.is_some() || e.picture.is_some())
+            .or_else(|| usable.into_iter().next()).map(|(i, _)| i as u32)
+    });
+    HomeCard { face, sense, other_meanings, prompt_page }
 }
 
 #[derive(Debug, Clone, PartialEq, uniffi::Record, Serialize, Deserialize)]
@@ -420,7 +442,7 @@ impl Engine {
         if local.deck.words.is_empty() {
             drop(local);
             let skip = skip.map(|c| LearningWord { lang: c.face.lang, word: c.face.word });
-            return self.home_review(turn, skip, day_start).map(|face| HomeCard { face, sense: None, other_meanings: false });
+            return self.home_review(turn, skip, day_start).map(|face| home_card_with_senses(face, 0, vec![]));
         }
         let languages = self.home_languages()?;
         let now = SystemTime::now().duration_since(UNIX_EPOCH).ok()?.as_secs();
@@ -443,15 +465,14 @@ impl Engine {
         }
         let schedule = self.with_review(|r| r.including(&local.schedule));
         let (lang, key) = pick(&schedule, &languages, words, skip.as_ref(), turn, day_start, now)?;
-        let (word, sense) = match parents.remove(&(lang.clone(), key.clone())) {
-            Some((word, row)) => (word, Some(row.clone())),
-            None => (key, None),
+        let (word, id) = match parents.remove(&(lang.clone(), key.clone())) {
+            Some((word, row)) => (word, row.id),
+            None => (key, 0),
         };
-        let other_meanings = local.deck.words.get(&head(&lang, &word))
-            .is_some_and(|rows| rows.iter().filter(|s| !s.known).count() > 1);
+        let rows = local.deck.words.get(&head(&lang, &word)).cloned().unwrap_or_default();
         drop(local);
         let (shown, meaning, tags) = self.word_face(&lang, &word);
-        Some(HomeCard { face: ScreenWord { lang, word, shown, meaning, tags }, sense, other_meanings })
+        Some(home_card_with_senses(ScreenWord { lang, word, shown, meaning, tags }, id, rows))
     }
 
     pub fn grade_home_sense(&self, lang: String, word: String, id: u64, grade: Grade,
@@ -675,6 +696,17 @@ mod tests {
         assert_eq!(e.import_home_senses(batch.to_string()), 0);
         let first = e.home_card(0, None, 0).unwrap();
         assert!(first.other_meanings);
+        assert_eq!(first.prompt_page, Some(0));
+        let mut saved = e.home_senses(l(), w());
+        let illustrated = saved[0].examples[0].clone();
+        saved[0].examples[0].picture = None;
+        saved[0].examples.push(illustrated);
+        let prompt = |rows| home_card_with_senses(first.face.clone(), 0, rows).prompt_page;
+        assert_eq!(prompt(saved.clone()), Some(1));
+        saved[0].examples[1].line.clear();
+        assert_eq!(prompt(saved.clone()), Some(0));
+        saved.pop();
+        assert_eq!(prompt(saved), None);
         let rows = e.home_senses(l(), w());
         let id = rows[1].id;
         assert_ne!(id, 0);
@@ -701,6 +733,7 @@ mod tests {
         let e = open();
         let second = e.home_card(1, None, 0).unwrap();
         assert!(!second.other_meanings);
+        assert_eq!(second.prompt_page, Some(0));
         assert_eq!(second.sense.unwrap().id, id);
         assert!(!e.mark_home_meaning_known(l(), w(), id));
         assert!(e.grade_home_sense(l(), w(), id, Grade::Good, None).is_some());
