@@ -6,6 +6,10 @@ example through the same offline sync.
 
 # Launcher review storage, 2026-12-29
 
+- Each saved example supplies one answer. An older example without a
+  focus uses the first saved label. Multiple senses need a sentence
+  prompt in every source language.
+
 - The shared core maps existing offline sense IDs to Words IDs. Launcher
   exchanges saved cards and newer secondary schedules with Words. The
   keyboard keeps its existing headword review protocol.

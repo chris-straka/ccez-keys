@@ -26,7 +26,7 @@ pub fn home_card_with_senses(face: ScreenWord, id: u64, rows: Vec<HomeSense>) ->
     let active = rows.iter().filter(|s| !s.known);
     let sense = active.clone().find(|s| s.id == id).or_else(|| active.clone().next()).cloned();
     let other_meanings = active.count() > 1;
-    let prompt_page = sense.as_ref().filter(|_| rows.len() > 1 && face.lang != "en").and_then(|s| {
+    let prompt_page = sense.as_ref().filter(|_| rows.len() > 1).and_then(|s| {
         // Words uses the illustrated example first, then the first sentence.
         let usable = s.examples.iter().enumerate().filter(|(_, e)| {
             let form = if e.form.is_empty() { &face.word } else { &e.form };
@@ -126,6 +126,14 @@ impl HomeSense {
 #[uniffi::export]
 pub fn sense_terms(meaning: String) -> Vec<String> {
     meaning.split([',', '，']).map(str::trim).filter(|s| !s.is_empty()).map(str::to_owned).collect()
+}
+
+/// A review asks for the label demonstrated by this example. Keep all
+/// equivalent labels in the deck for editing and for the other examples.
+#[uniffi::export]
+pub fn home_sense_answer(meaning: String, focus: String) -> String {
+    let labels = sense_terms(meaning);
+    labels.iter().find(|s| *s == focus.trim()).or_else(|| labels.first()).cloned().unwrap_or_default()
 }
 
 #[derive(Clone, Default, Serialize, Deserialize)]
@@ -544,6 +552,27 @@ impl Engine {
 mod tests {
     use super::*;
     use crate::WordStatus;
+
+    #[test]
+    fn prompt_and_answer_follow_the_selected_sense_even_in_the_gloss_language() {
+        let face = ScreenWord {
+            lang: "en".into(), word: "bank".into(), shown: "bank".into(), meaning: String::new(), tags: vec![],
+        };
+        let row = |id, line: &str, meaning: &str| HomeSense {
+            id, meaning: meaning.into(), known: false, suggest_picture: false,
+            examples: vec![HomeExample { line: line.into(), ..Default::default() }],
+        };
+        let rows = vec![row(0, "I left the bank.", "financial institution"),
+                        row(7, "They sat on the river bank.", "shore")];
+        let card = home_card_with_senses(face, 7, rows);
+        assert_eq!(card.prompt_page, Some(0));
+        assert_eq!(card.sense.unwrap().id, 7);
+        let answer = |focus: &str| home_sense_answer("to hand in, to submit".into(), focus.into());
+        assert_eq!(answer("to hand in"), "to hand in");
+        assert_eq!(answer("to submit"), "to submit");
+        assert_eq!(answer(""), "to hand in");
+        assert_eq!(answer("unrelated"), "to hand in");
+    }
 
     #[test]
     fn old_cards_keep_their_ids_and_sentence() {
