@@ -92,6 +92,47 @@ pub(crate) fn pick(
     }
 }
 
+#[derive(uniffi::Record)]
+pub struct HomeForm {
+    pub shown: String,
+    pub grammar: Vec<String>,
+}
+
+/// Launcher can replace the dictionary gloss with a picture, a saved edit
+/// or an individual sense. Resolve the heading and its symbols together.
+#[uniffi::export]
+pub fn home_review_form(mut word: ScreenWord, mut card: Option<crate::Card>, meaning: String) -> HomeForm {
+    if let Some(c) = card.as_mut()
+        && c.word.to_lowercase() == word.word.to_lowercase()
+        && c.pos.first().is_some_and(|p| p == "noun")
+        && c.pos.iter().any(|p| p == "verb")
+        && !c.article.is_empty()
+        && word.shown.strip_prefix(&c.article).is_some_and(|s| s.trim_start() == c.word)
+    {
+        // Only remove an article added by the dictionary. A noun gloss
+        // like "a spring" or "book" keeps both its article and gender.
+        let english = meaning.trim().to_ascii_lowercase();
+        if english.split_once(' ').is_some_and(|(subject, rest)| {
+            matches!(subject, "to" | "i" | "you" | "he" | "she" | "it" | "we" | "they" | "he/she" | "he/she/it")
+                && !rest.trim().is_empty()
+        }) {
+            word.shown.clone_from(&c.word);
+            word.tags.clear();
+            c.gender.clear();
+            c.pos.retain(|p| p == "verb");
+            // Mixed entries have no single lemma. Recover it only when
+            // the dictionary describes one unambiguous conjugation.
+            let mut forms = c.meanings.iter().filter_map(|s| crate::text::dictionary_form(s))
+                .filter(|(form, _)| form.split_whitespace().any(|s| matches!(s,
+                    "indicative" | "subjunctive" | "imperative" | "conditional" | "participle" | "gerund")));
+            if let Some((_, lemma)) = forms.next() && forms.next().is_none() {
+                c.lemma = lemma.to_string();
+            }
+        }
+    }
+    HomeForm { shown: word.shown.clone(), grammar: home_grammar(word, card) }
+}
+
 /// Grammar for the displayed review word. A form from another sense (a noun
 /// that can also be a conjugated verb) or from an example doesn't describe it.
 #[uniffi::export]
@@ -150,6 +191,33 @@ pub fn home_grammar(word: ScreenWord, card: Option<crate::Card>) -> Vec<String> 
 mod tests {
     use super::*;
     use crate::Grade;
+
+    #[test]
+    fn illustrated_meaning_selects_the_matching_french_form_without_changing_the_saved_word() {
+        let word = ScreenWord { lang: "fr".into(), word: "ressort".into(), shown: "le ressort".into(),
+            meaning: "spring".into(), tags: vec!["n".into()] };
+        let card = crate::Card {
+            word: word.word.clone(), lemma: String::new(), reading: String::new(), gender: "m".into(), article: "le".into(),
+            pos: vec!["noun".into(), "verb".into()],
+            meanings: vec!["spring".into(), "third-person singular present indicative of ressortir (to come back out)".into()],
+            credit: String::new(), status: crate::WordStatus::Learning,
+        };
+        for gloss in ["it emerges", "To emerge", "she comes out again"] {
+            let form = home_review_form(word.clone(), Some(card.clone()), gloss.into());
+            assert_eq!(form.shown, "ressort");
+            assert_eq!(form.grammar, ["third person", "singular", "present", "indicative"]);
+        }
+        for gloss in ["a spring", "spring", ""] {
+            let form = home_review_form(word.clone(), Some(card.clone()), gloss.into());
+            assert_eq!(form.shown, "le ressort");
+            assert_eq!(form.grammar, ["masculine", "noun"]);
+        }
+        let mut other = card.clone();
+        other.pos.pop();
+        assert_eq!(home_review_form(word.clone(), Some(other), "it emerges".into()).shown, "le ressort");
+        let phrase = ScreenWord { shown: "à ressort".into(), ..word };
+        assert_eq!(home_review_form(phrase, Some(card), "to emerge".into()).shown, "à ressort");
+    }
 
     #[test]
     fn review_grammar_follows_the_displayed_form_and_its_lemma() {
