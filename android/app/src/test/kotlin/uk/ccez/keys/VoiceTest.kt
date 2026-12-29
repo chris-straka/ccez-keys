@@ -14,6 +14,7 @@ import uk.ccez.keys.learn.PhraseSendGate
 import uk.ccez.keys.learn.corrected
 import uk.ccez.keys.learn.SpokenChoice
 import uk.ccez.keys.learn.speechChoices
+import uk.ccez.keys.learn.speechTokens
 import uk.ccez.keys.learn.spokenInsertion
 import uk.ccez.keys.learn.spokenReplacement
 import uk.ccez.keys.learn.SpeechAudio
@@ -394,6 +395,76 @@ class VoiceTest {
             assertEquals("Je choisis $said", d.text)
             assertEquals("20", spokenReplacement("15", said, before.lastOrNull(), after + "."))
         }
+    }
+
+    @Test fun dismissingSuggestionsNeverCommitsAPartial() {
+        for (closeFirst in listOf(false, true)) {
+            val d = SpeechDraft("fr")
+            d.preview("On voit un cha")
+            d.select(d.text.indexOf("cha"), "cha")!!
+            if (closeFirst) d.dismissSelection()
+            d.endRecording("On voit un chat.")
+            d.dismissSelection()
+            assertEquals("On voit un chat.", d.text)
+        }
+    }
+
+    @Test fun closingAnUnchangedSelectionRestoresTheFinalAndLaterPhrases() {
+        val d = SpeechDraft("fr")
+        d.preview("Il part")
+        d.select(0, "Il")!!
+        val choice = SpokenChoice(5, "part", listOf("parle"))
+        d.endPhrase("Elle part.", listOf(choice))
+        d.endRecording("Je reste.")
+        d.dismissSelection()
+        assertEquals("Elle part. Je reste.", d.text)
+        assertEquals(listOf(choice), d.choices)
+    }
+
+    @Test fun anEmptyFinalDropsAnInspectedPreviewButKeepsAnEarlierEdit() {
+        val d = SpeechDraft("fr")
+        d.preview("Elle arrive")
+        assertTrue(d.replace(d.select(0, "Elle")!!, "Léa"))
+        d.preview("Elle arrive demain")
+        d.select(d.text.indexOf("demain"), "demain")!!
+        d.endRecording("")
+        d.dismissSelection()
+        assertEquals("Léa", d.text)
+    }
+
+    @Test fun switchingToALaterWordTracksTheRevisedPrefix() {
+        val d = SpeechDraft("fr")
+        d.preview("Il part demain")
+        d.select(0, "Il")!!
+        d.endRecording("Elle part demain.")
+        val choice = d.select(d.text.indexOf("demain"), "demain")!!
+        assertEquals("Elle part ".length, choice.start)
+        assertTrue(d.replace(choice, "lundi"))
+        d.dismissSelection()
+        assertEquals("Elle part lundi.", d.text)
+    }
+
+    @Test fun aSuccessfulRedoWinsEvenWhenTheOriginalFinalArrivesFirst() {
+        val d = SpeechDraft("fr")
+        d.preview("On voit un cha")
+        val target = d.select(d.text.indexOf("cha"), "cha")!!
+        d.endRecording("On voit un chat.")
+        assertTrue(d.replaceSpoken(target, "Chien."))
+        d.dismissSelection()
+        assertEquals("On voit un chien.", d.text)
+    }
+
+    @Test fun aDecimalIsOneTapTargetWithoutTheFollowingSentenceMark() {
+        for (separator in listOf(",", ".", "٫")) {
+            val d = SpeechDraft("fr")
+            d.endRecording("Le prix est de 15${separator}5 €.")
+            val price = speechTokens(d.text).last()
+            assertEquals("15${separator}5", price.value)
+            val target = d.select(price.range.first, price.value)!!
+            assertTrue(d.replaceSpoken(target, "20${separator}5 €."))
+            assertEquals("Le prix est de 20${separator}5 €.", d.text)
+        }
+        assertEquals(listOf("3", "puis", "5,25"), speechTokens("3,puis 5,25.").map { it.value }.toList())
     }
 
     @Test fun aDeletedOpeningDoesNotConsumeTheFirstSurvivingWord() {

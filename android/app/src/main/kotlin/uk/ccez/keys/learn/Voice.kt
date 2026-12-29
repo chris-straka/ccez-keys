@@ -170,7 +170,7 @@ class Voice(
             draft.text.isBlank() || !quiet() || !canAutoSend()) return
         cancelSend()
         if (DictationSend.current() == DictationSend.IMMEDIATE) {
-            deliver(draft.text, send = true)
+            deliver(send = true)
             return
         }
         countdown = app.scope.launch(Dispatchers.Main) {
@@ -185,7 +185,7 @@ class Voice(
             if (live !== draft || state?.phase != VoicePhase.LISTENING ||
                 DictationSend.current() != DictationSend.COUNTDOWN || !canAutoSend() || !quiet())
                 return@launch cancelSend()
-            deliver(draft.text, send = true)
+            deliver(send = true)
         }
     }
 
@@ -195,14 +195,17 @@ class Voice(
         val current = state ?: return
         val draft = live ?: return
         if (current.phase == VoicePhase.FINISHING || current.redoing) return
-        if (current.selected?.start == start) return set(current.copy(selected = null))
+        if (current.selected?.start == start) {
+            draft.dismissSelection()
+            return set(current.copy(heard = draft.text, selected = null))
+        }
         val choice = draft.select(start, word) ?: return
-        val before = draft.text.take(start + word.length).takeLast(320)
+        val before = draft.text.take(choice.start + word.length).takeLast(320)
         val fixes = if (word.length in 2..39) app.engine.correctionsAt(current.lang, before, word, "") else emptyList()
         val options = (choice.alternatives + fixes).filterNot { it.equals(word, true) }
             .map { if (word.first().isUpperCase()) it.replaceFirstChar(Char::uppercase) else it }
             .distinctBy { it.lowercase() }.take(3)
-        set(current.copy(selected = choice.copy(alternatives = options), changed = null))
+        set(current.copy(heard = draft.text, selected = choice.copy(alternatives = options), changed = null))
     }
 
     fun replaceWord(target: SpokenChoice, value: String) {
@@ -316,7 +319,7 @@ class Voice(
                 val target = current.selected.takeIf { current.redoing }
                 val next = if (target != null) current.corrected(draft, target, words)
                     else current.also { draft.endPhrase(words, alternatives) }
-                if (current.phase == VoicePhase.FINISHING) return deliver(draft.text)
+                if (current.phase == VoicePhase.FINISHING) return deliver()
                 if (target == null && words.isNotBlank()) offerAutoSend(draft, androidPhrase)
                 if (recognizer !== r) return
                 // Wait for a terminal callback before starting another request. A broken
@@ -342,7 +345,7 @@ class Voice(
 
             override fun onError(error: Int) {
                 if (recognizer !== r) return
-                if (state?.phase == VoicePhase.FINISHING) return deliver(draft.text)
+                if (state?.phase == VoicePhase.FINISHING) return deliver()
                 if (error == SpeechRecognizer.ERROR_NO_MATCH || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT) {
                     return nextPhrase("")
                 }
@@ -495,7 +498,7 @@ class Voice(
                         if (words.isNotBlank()) offerAutoSend(draft, phrase)
                     }
                 }
-                withContext(Dispatchers.Main) { if (live === draft) deliver(draft.text) }
+                withContext(Dispatchers.Main) { if (live === draft) deliver() }
             }
         }
         app.scope.launch {
@@ -584,7 +587,11 @@ class Voice(
         cont.invokeOnCancellation { runCatching { ctx.unbindService(conn) } }
     }
 
-    private fun deliver(text: String, send: Boolean = false) {
+    private fun deliver(send: Boolean = false) {
+        // Done can arrive with suggestions still open or a redo in flight.
+        // Only a replacement that actually landed owns the selected text.
+        live?.dismissSelection()
+        val text = live?.text ?: state?.heard.orEmpty()
         if (text.isBlank()) return problem("none")
         val choices = live?.choices.orEmpty()
         finish()
@@ -599,16 +606,16 @@ class Voice(
         val r = recognizer
         // Done between two phrases, during a model check or after a recognizer error.
         if (r == null || pending?.isActive == true) {
-            if (current.heard.isEmpty()) finish() else deliver(current.heard)
+            if (current.heard.isEmpty()) finish() else deliver()
             return
         }
         set(current.copy(phase = VoicePhase.FINISHING, selected = current.selected.takeIf { current.redoing }))
         // A few services never send a terminal callback after stopListening.
         timeout = app.scope.launch(Dispatchers.Main) {
             delay(2500)
-            if (recognizer === r) deliver(state?.heard.orEmpty())
+            if (recognizer === r) deliver()
         }
-        try { r.stopListening() } catch (_: RuntimeException) { deliver(current.heard) }
+        try { r.stopListening() } catch (_: RuntimeException) { deliver() }
     }
 
     private fun stop() {
@@ -629,8 +636,10 @@ class Voice(
     }
 
     private fun problem(reason: String) {
+        live?.dismissSelection()
+        val heard = live?.text ?: state?.heard.orEmpty()
         stop()
-        state?.let { set(it.copy(phase = VoicePhase.ERROR, problem = reason, selected = null, redoing = false)) }
+        state?.let { set(it.copy(phase = VoicePhase.ERROR, heard = heard, problem = reason, selected = null, redoing = false)) }
     }
 
     private fun finish() {

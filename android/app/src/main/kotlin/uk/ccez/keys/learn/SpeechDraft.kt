@@ -12,7 +12,30 @@ internal class SpeechDraft(private val lang: String) {
     var text = ""
         private set
 
+    // A highlighted partial must stay tappable while recognition advances.
+    // Keep the recognition result too, until the user really edits the word.
+    private var unedited: SpeechDraft? = null
+
+    private fun copyFrom(other: SpeechDraft) {
+        stable = other.stable
+        latestRaw = other.latestRaw
+        boundary = other.boundary
+        text = other.text
+        choices.clear()
+        choices.addAll(other.choices)
+    }
+
+    fun dismissSelection() {
+        unedited?.let(::copyFrom)
+        unedited = null
+    }
+
     fun preview(words: String) {
+        unedited?.preview(words)
+        revise(words)
+    }
+
+    private fun revise(words: String) {
         if (words.isBlank()) return
         val trimmed = words.trim()
         val edit = boundary
@@ -44,7 +67,19 @@ internal class SpeechDraft(private val lang: String) {
     fun select(start: Int, word: String): SpokenChoice? {
         val end = start + word.length
         if (!text.startsWith(word, start) || word.isEmpty()) return null
+        // Switching to another word also dismisses the previous suggestion.
+        val revised = unedited
+        if (revised != null) {
+            val shifted = revised.text.length - (text.length - start)
+            val position = if (revised.text.endsWith(text.substring(start))) shifted else start
+            val sameWord = speechTokens(revised.text).firstOrNull { it.range.first >= position }
+            if (sameWord?.range?.first == position && sameWord.value == word) {
+                dismissSelection()
+                return select(position, word)
+            }
+        }
         if (end > stable.length) {
+            if (unedited == null) unedited = SpeechDraft(lang).also { it.copyFrom(this) }
             // The untouched suffix still matches the source even after an
             // earlier edit changed the number of words or characters.
             val split = latestRaw.length - (text.length - end)
@@ -59,6 +94,7 @@ internal class SpeechDraft(private val lang: String) {
         val end = start + target.word.length
         val value = replacement.trim()
         if (value.isEmpty() || !stable.startsWith(target.word, start)) return false
+        unedited = null
         stable = stable.replaceRange(start, end, value)
         text = text.replaceRange(start, end, value)
         choices.removeAll { it.start in start until end }
@@ -88,13 +124,19 @@ internal class SpeechDraft(private val lang: String) {
     /** The complete recording supersedes any tentative suffix, even
      * when the decoder discarded a filler or shortened an edited phrase. */
     fun endRecording(words: String) {
+        unedited?.endRecording(words)
         text = stable
-        endPhrase(words)
+        complete(words, emptyList())
     }
 
     /** Some recognizers report no match after already showing a usable partial. */
     fun endPhrase(words: String = "", alternatives: List<SpokenChoice> = emptyList()) {
-        preview(words)
+        unedited?.endPhrase(words, alternatives)
+        complete(words, alternatives)
+    }
+
+    private fun complete(words: String, alternatives: List<SpokenChoice>) {
+        revise(words)
         val offset = text.length - words.trimEnd().length
         for (choice in alternatives) {
             val start = choice.start + offset
@@ -167,7 +209,8 @@ private val questionOpening = Regex("^$AUXILIARY ($SUBJECT)")
 /** Character offsets are relative to the transcript until insertion into an editor. */
 data class SpokenChoice(val start: Int, val word: String, val alternatives: List<String>)
 
-private val token = Regex("""[\p{L}\p{M}\p{N}]+(?:[-'’][\p{L}\p{M}\p{N}]+)*""")
+// Keep decimal and grouping separators between digits in a single tap target.
+private val token = Regex("""[\p{L}\p{M}\p{N}]+(?:(?:[-'’]|(?<=\p{Nd})[.,٫٬](?=\p{Nd}))[\p{L}\p{M}\p{N}]+)*""")
 
 internal fun speechTokens(text: String) = token.findAll(text)
 

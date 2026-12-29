@@ -82,6 +82,7 @@ After you edit, a late result from the same phrase cannot start another
 countdown or send the draft. Only a new spoken phrase can do that.
 
 [Tap a word in the draft](docs/layout.html#dictation-live) while dictating.
+You can tap either side of a decimal separator to replace the whole number.
 Swipe sideways to see longer suggestions. The mic and keyboard stay
 in place. Pick a suggestion, or tap the mic beside the choices. When **Say word**
 appears, say the replacement and pause. Keys changes just the highlighted
@@ -92,6 +93,8 @@ edit. The back arrow returns to the choices.
 The mic keeps listening while you edit. The corrected word briefly
 lights up. Dictation taps and confirmed corrections use the keyboard’s
 Vibrate setting. Tap the highlighted word again to dismiss its choices.
+If you leave the word unchanged, Keys uses the latest transcription
+even if the choices are still open when you tap **✓**.
 
 **✓** uses the spaces and punctuation at the cursor. A comma typed
 afterwards goes before the space Keys added.

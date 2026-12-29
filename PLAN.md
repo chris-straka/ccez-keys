@@ -89,7 +89,10 @@
   recording manual even on a tap retry.
 - Tap a draft word to correct it before Done. Keep listening, protect
   edits from recognition revisions, and keep typed replacements out of
-  the editor until Done. Keep the original Android partial-result
+  the editor until Done. Selecting a provisional word holds it for editing.
+  Dismissing the choices or finishing without a change restores the latest
+  recognition result. Treat a decimal number as one target.
+  Keep the original Android partial-result
   request and use available alternatives without requesting extra guesses.
   A tap on the Tools mic uses Whisper, transcribing at pauses
   without interrupting recording.
