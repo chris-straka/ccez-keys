@@ -32,7 +32,7 @@
 			<key>NSSendTypes</key>
 			<array><string>public.utf8-plain-text</string><string>NSStringPboardType</string></array>
 			<key>NSRequiredContext</key>
-			<dict><key>NSWordLimit</key><integer>1</integer></dict>
+			<dict><key>NSWordLimit</key><integer>6</integer></dict>
 		</dict>
 	</array>
 	<key>LSUIElement</key>

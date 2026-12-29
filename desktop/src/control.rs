@@ -183,7 +183,7 @@ fn parse_add(args: &[&str]) -> Option<Add> {
 /// have the app save it. `--dry-run` stops before the save.
 fn add(dir: &Path, bin: &Path, add: Add) -> Result<Value, String> {
     let engine = ccez_keys_core::Engine::new(dir.to_string_lossy().into_owned());
-    let found = engine.selected_word(add.word).ok_or("Select one word")?;
+    let found = engine.selected_phrase(&add.word).ok_or("Select a word or short phrase")?;
     let lang = add.lang.or_else(|| crate::app::only_language(&found).map(str::to_string));
     let was = lang.as_ref().map(|l| format!("{:?}", engine.word_status(l.clone(), found.word.clone())).to_lowercase());
     let mut out = json!({ "word": found.word, "matches": found.matches, "unchecked": found.unchecked, "lang": lang, "was": was, "saved": false });

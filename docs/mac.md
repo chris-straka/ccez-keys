@@ -221,16 +221,26 @@ want. Pause is not the right word for it." So:
   `keys mac set login false` turns off Open at login.
 - **Agent commands**: `keys mac status` reports what the running app says of
   itself (version, Accessibility, translating) with the last update check and
-  word sync. `keys mac add <word>` takes the menu's steps, and `--dry-run`
-  stops before the save. `log`, `update` and `restart` do what they say, and
+  word sync. `keys mac add "régimes de retraite"` takes the menu's steps.
+  Add `--dry-run` to stop before the save. `log`, `update` and `restart`
   never take focus. A command leaves one request file in the app's folder,
   which the settings timer takes within half a second
   (`desktop/src/control.rs`). An unanswered request is dropped.
 
 ## Add Word to Learning
 
-Choose **Add Word to Learning…** in the [keyboard menu](layout.html#mac-menu).
-Type or paste one word in the [field](layout.html#mac-add-word). **Auto**
+Select a word or short phrase, right-click and choose **Services → Add to Learning**.
+If Services is missing, copy the selection and choose **Add Copied Word to
+Learning** in the [keyboard menu](layout.html#mac-menu). Both save at once
+for one clear language match. Otherwise, choose a language. The menu bar
+shows the selection and its flag for two seconds.
+
+Keys keeps a phrase of up to six words and 64 characters on one line as a
+single review entry. For example, *régimes de retraite* saves as *régime de
+retraite*. The individual words keep their own statuses.
+
+To enter text directly, choose **Add Word to Learning…** in the keyboard menu.
+Type or paste a word or phrase in the [field](layout.html#mac-add-word). **Auto**
 shows the suggested language. Choose a language in the picker to override
 it. Your choice holds through edits. Choose **Automatic** or clear the
 field to resume detection.
@@ -244,11 +254,6 @@ Press Return or click **Save**. A quick Return waits for detection.
 Escape or clicking outside discards the draft. Only a successful save
 starts word sync. Inflected forms share an entry, so French *étouffé*
 appears under *étouffer*. Saving it again keeps its review schedule.
-
-**Add Copied Word to Learning**, and **Add to Learning** under Services,
-save at once when only one language is possible (owner, 2026-12-27). The
-menu bar shows the word and its flag for two seconds. With several
-possible languages a menu asks which.
 
 ## Translate as I type
 

@@ -1700,9 +1700,9 @@ mod app {
         let languages = word_languages(&engine);
         assert_eq!(languages, [serde_json::json!({"id":"de","title":"🇩🇪 German"}), serde_json::json!({"id":"fr","title":"🇫🇷 French"})]);
         let lang = languages[1]["id"].as_str().unwrap();
-        assert!(!engine.learn_selection(lang.into(), "deux mots".into()));
-        assert!(engine.learn_selection(lang.into(), "e\u{301}touffe\u{301}".into()));
-        assert!(engine.learn_selection(lang.into(), "étouffé".into()));
+        assert!(!engine.learn_phrase(lang.into(), "deux\nmots"));
+        assert!(engine.learn_phrase(lang.into(), "e\u{301}touffe\u{301}"));
+        assert!(engine.learn_phrase(lang.into(), "étouffé"));
         let words = engine.learning_words();
         assert_eq!(words.len(), 1);
         assert_eq!(words[0].lang, "fr");
@@ -1713,13 +1713,17 @@ mod app {
 
     /// The language of a word with one possible: nothing to ask.
     pub(crate) fn only_language(selected: &ccez_keys_core::SelectedWord) -> Option<&str> {
+        // A phrase inferred from its first word alone needs confirmation.
+        if selected.word.contains(' ') && selected.matches.is_empty() {
+            return None;
+        }
         let mut langs = selected.matches.iter().chain(&selected.unchecked);
         let lang = langs.next()?;
         langs.next().is_none().then_some(lang)
     }
 
     fn learn_selected(engine: &ccez_keys_core::Engine, text: String) {
-        let selected = engine.selected_word(text);
+        let selected = engine.selected_phrase(&text);
         match selected.as_ref().and_then(|s| Some(format!("{}\n{}", only_language(s)?, s.word))) {
             // Saving belongs to the main thread. Swift calls menu_action there.
             Some(arg) => unsafe { keys_learn_word(arg.as_ptr(), arg.len()) },
@@ -1736,6 +1740,14 @@ mod app {
         };
         assert_eq!(only_language(&word(&["fr"], &[])), Some("fr"));
         assert_eq!(only_language(&word(&[], &["it"])), Some("it"));
+        let mut phrase = word(&["fr"], &[]);
+        phrase.word = "régimes de retraite".into();
+        assert_eq!(only_language(&phrase), Some("fr"));
+        std::mem::swap(&mut phrase.matches, &mut phrase.unchecked);
+        assert_eq!(only_language(&phrase), None);
+        assert!(selection_menu(Some(phrase)).iter().any(|node| matches!(
+            node, crate::menu::Node::Action { arg: Some(arg), .. } if arg == "fr\nrégimes de retraite"
+        )));
         for (matches, unchecked) in [(&["fr", "es"][..], &[][..]), (&["fr"], &["it"]), (&[], &["it", "ro"]), (&[], &[])] {
             assert_eq!(only_language(&word(matches, unchecked)), None);
         }
@@ -1744,7 +1756,7 @@ mod app {
     fn selection_menu(selected: Option<ccez_keys_core::SelectedWord>) -> Vec<crate::menu::Node> {
         use crate::menu::Node;
         let Some(selected) = selected else {
-            return vec![Node::Info { title: "Select one word".into() }];
+            return vec![Node::Info { title: "Select a word or short phrase".into() }];
         };
         let names: serde_json::Value = serde_json::from_str(include_str!("../../data/languages.json")).unwrap_or_default();
         let mut items = vec![Node::Info { title: selected.word.clone() }];
@@ -1765,7 +1777,7 @@ mod app {
     }
 
     fn save_word(app: &App, lang: &str, word: &str) -> bool {
-        if !app.engine.learn_selection(lang.into(), word.into()) {
+        if !app.engine.learn_phrase(lang.into(), word) {
             return false;
         }
         app.preview.borrow_mut().redo();
@@ -1812,7 +1824,7 @@ mod app {
         let text = word.to_owned();
         let engine = app.engine.clone();
         std::thread::spawn(move || {
-            let candidates = engine.selected_word(text).map(|s| serde_json::json!({"word": s.word, "matches": s.matches, "unchecked": s.unchecked}));
+            let candidates = engine.selected_phrase(&text).map(|s| serde_json::json!({"word": s.word, "matches": s.matches, "unchecked": s.unchecked}));
             let data = serde_json::to_vec(&candidates).unwrap_or_default();
             unsafe { keys_word_matches(request, data.as_ptr(), data.len()) };
         });

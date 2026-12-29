@@ -171,7 +171,7 @@ const MAC_HELP: &str = "Check and control Keys Translate (the Mac app).
 Usage: keys mac <command> [arguments]
   status                    Version, permission, last update check and word sync
   add <word> [--lang fr] [--dry-run]
-                            Save a word to Learning, as the menu does.
+                            Save a word or short phrase to Learning.
                             --dry-run only shows its languages
   log [-n N]                Events and errors, newest last (never typed text)
   update                    Install a newer release now and restart into it

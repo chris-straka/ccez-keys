@@ -335,7 +335,7 @@ final class KeyboardMenu: NSObject, NSMenuDelegate, NSPopoverDelegate {
         error: AutoreleasingUnsafeMutablePointer<NSString?>
     ) {
         guard let word = pasteboard.string(forType: .string), canPassWord(word) else {
-            error.pointee = "Select one word"
+            error.pointee = "Select a word or short phrase"
             return
         }
         action("selected_word", word)

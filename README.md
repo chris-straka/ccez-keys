@@ -189,17 +189,20 @@ the new version. Android may ask you to allow installs from Keys. The
 keyboard checks the package, version, checksum and signing key before
 installing with the keyboard closed. Store builds use their store for updates.
 
-On Mac, choose [**Add Word to Learning…**](docs/layout.html#mac-add-word)
-from the Keys Translate menu bar. Type or paste a word. Keys detects the
-language on your Mac. Choose another language in the picker to override
-the suggestion, then press Return to save.
-The list uses dictionary forms, so look for *étouffé* under *étouffer*.
+On Mac, select a word or short phrase, right-click and choose **Services →
+Add to Learning**. Keys saves up to six words as one entry. Look for
+*régimes de retraite* under *régime de retraite*. If the language is
+unclear, pick one from the menu. If the app hides Services, copy the
+selection and choose **Add Copied Word to Learning** in Keys Translate.
 
-You can also select a word in another app and choose **Add to Learning**. On Android
-look in the selection menu or Share. On Mac look under Services. If an
-app has a custom menu, copy the word and choose **Add Copied Word to
-Learning** in the Keys Translate menu bar. If only one language fits, it
-saves straight away. Otherwise pick one, with matching dictionaries first. Only confirmed words enter word sync.
+To type or paste a word or phrase, choose
+[**Add Word to Learning…**](docs/layout.html#mac-add-word) in the Keys
+Translate menu bar. Keys detects the language on your Mac. Choose another
+language to override the suggestion, then press Return to save.
+
+On Android, select one word and choose **Add to Learning** in the selection
+menu or Share. Pick a language to save it. On both platforms, only saved
+entries enter word sync.
 
 See the [keyboard layout](docs/layout.html#preview) and [project notes](PLAN.md).
 

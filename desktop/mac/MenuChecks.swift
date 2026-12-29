@@ -59,6 +59,21 @@ struct MenuChecks {
         precondition(menu.items.prefix(size).allSatisfy { $0.isSeparatorItem || $0.image != nil })
         controller.learnWord("fr\nenvergure")
         precondition(actions.count == 6 && actions[5].0 == "learn_word" && actions[5].1 == "fr\nenvergure")
+        // AppKit filters Services before it hands the selection to Keys.
+        let plist = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .deletingLastPathComponent().appendingPathComponent("Info.plist")
+        let info = try! PropertyListSerialization.propertyList(from: Data(contentsOf: plist), format: nil) as! [String: Any]
+        let services = info["NSServices"] as! [[String: Any]]
+        let service = services.first { $0["NSMessage"] as? String == "learnWord" }
+        let context = service?["NSRequiredContext"] as? [String: Any]
+        precondition(context?["NSWordLimit"] as? Int == 6)
+        let phrase = "régimes de retraite"
+        selection.clearContents()
+        selection.setString(phrase, forType: .string)
+        controller.learnWord(selection, userData: nil, error: &error)
+        precondition(error == nil && actions.count == 7)
+        precondition(actions.last?.0 == "selected_word" && actions.last?.1 == phrase)
+        precondition(selection.string(forType: .string) == phrase)
         checkWordEntry()
         print("PASS · input sources, badge, menu refresh, shortcuts, word entry and callbacks")
     }

@@ -154,7 +154,9 @@ impl Engine {
                 w = whole;
             }
         }
-        if meanings(&w).is_empty()
+        // A meaning for the whole phrase takes precedence over its first word.
+        let chosen = gloss::chosen(base, &w);
+        if chosen.is_none() && meanings(&w).is_empty()
             && let Some((head, _)) = w.split_once(' ')
             && !meanings(head).is_empty()
         {
@@ -174,7 +176,7 @@ impl Engine {
         let tags = gloss::with_pos(tags, pos.clone(), &meaning);
         // The owner's own wording first (data/meanings.tsv), else a noun
         // after a verb gets its article.
-        let meaning = gloss::chosen(base, &w).map(str::to_string).unwrap_or_else(|| gloss::noun_after_verb(&meaning, &pos));
+        let meaning = chosen.map(str::to_string).unwrap_or_else(|| gloss::noun_after_verb(&meaning, &pos));
         if let Some(shown) = gloss::chosen_shown(base, &w) {
             return (shown.to_string(), meaning, tags);
         }
