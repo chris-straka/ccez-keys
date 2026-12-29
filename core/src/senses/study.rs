@@ -17,6 +17,8 @@ fn edits(rows: &[HomeSense], link: &Link) -> Value {
         rows.iter()
             .map(|row| {
                 let mut v = json!(row);
+                // Suggestions are server-derived metadata, never a card edit.
+                v.as_object_mut().unwrap().remove("suggest_picture");
                 v["sid"] = json!(link.ids.get(&row.id).copied().unwrap_or(0));
                 v
             })
@@ -290,11 +292,14 @@ mod tests {
         e.set_word_status("fr".into(), "louer".into(), WordStatus::Learning);
         let group = json!([{"lang":"fr","word":"louer","status":"learning","rev":1,"token":"first","cards":[
           {"id":0,"sid":4,"primary":true,"meaning":"to rent","examples":[{"line":"Je loue un vélo.","translation":"I rent a bike.","form":"loue","focus":"to rent"}]},
-          {"id":0,"sid":5,"primary":false,"meaning":"to praise","examples":[{"line":"On loue son courage.","translation":"We praise his courage.","form":"loue","focus":"to praise"}],"schedule":{"at":100,"due":200,"step":1}}]}]);
+          {"id":0,"sid":5,"primary":false,"meaning":"to praise","suggest_picture":true,"examples":[{"line":"On loue son courage.","translation":"We praise his courage.","form":"loue","focus":"to praise"}],"schedule":{"at":100,"due":200,"step":1}}]}]);
         assert!(e.merge_home_study(e.home_study_request(), group.to_string()));
         drop(e);
         let reopened = open();
-        let id = reopened.home_senses("fr".into(), "louer".into())[1].id;
+        let rows = reopened.home_senses("fr".into(), "louer".into());
+        assert!(!rows[0].suggest_picture && rows[1].suggest_picture);
+        assert!(!edits(&rows, &Link::default()).to_string().contains("suggest_picture"));
+        let id = rows[1].id;
         let times: Value = serde_json::from_str(&reopened.senses().schedule.export()).unwrap();
         assert_eq!(times[head("fr", &slot(id))]["at"], 100);
         assert!(!reopened.home_study_request().contains("reviews"));

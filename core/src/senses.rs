@@ -47,6 +47,9 @@ pub struct HomeSense {
     pub examples: Vec<HomeExample>,
     #[uniffi(default = false)]
     pub known: bool,
+    /// Cached from Words, scoped to this meaning's forward history.
+    #[uniffi(default = false)]
+    pub suggest_picture: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, uniffi::Record, Serialize, Deserialize)]
@@ -67,6 +70,8 @@ pub struct HomeExample {
 struct SavedSense {
     #[serde(default)]
     known: bool,
+    #[serde(default)]
+    suggest_picture: bool,
     id: u64,
     meaning: String,
     #[serde(flatten)]
@@ -87,7 +92,7 @@ impl From<SavedSense> for HomeSense {
             SavedExamples::Legacy { line, translation } =>
                 vec![HomeExample { line, translation, ..Default::default() }],
         };
-        Self { id: row.id, meaning: row.meaning, examples, known: row.known }
+        Self { id: row.id, meaning: row.meaning, examples, known: row.known, suggest_picture: row.suggest_picture }
     }
 }
 
@@ -163,10 +168,10 @@ impl Engine {
 #[uniffi::export]
 pub fn sense_drafts(meaning: String) -> Vec<HomeSense> {
     let mut rows: Vec<_> = meaning.split([';', '；']).map(str::trim).filter(|s| !s.is_empty())
-        .map(|s| HomeSense { id: 0, known: false, meaning: s.to_owned(), examples: vec![HomeExample::default()] })
+        .map(|s| HomeSense { id: 0, known: false, suggest_picture: false, meaning: s.to_owned(), examples: vec![HomeExample::default()] })
         .collect();
     if rows.is_empty() {
-        rows.push(HomeSense { id: 0, known: false, meaning: String::new(), examples: vec![HomeExample::default()] });
+        rows.push(HomeSense { id: 0, known: false, suggest_picture: false, meaning: String::new(), examples: vec![HomeExample::default()] });
     }
     rows
 }
