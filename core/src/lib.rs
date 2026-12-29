@@ -8,6 +8,7 @@ pub mod ai;
 pub mod convert;
 pub mod gloss;
 mod home;
+mod senses;
 pub mod layout;
 pub mod learn;
 pub mod log;
@@ -34,6 +35,7 @@ pub use convert::Conversion;
 pub use layout::{Key, KeyKind, Layout, Page, Row};
 pub use learn::{Card, Ruby, StripWord, WordStatus};
 pub use review::{Grade, HomeGrade};
+pub use senses::{HomeCard, HomeSense};
 pub use ruby::ruby_split;
 pub use selection::SelectedWord;
 pub use typing::Suggestions;
@@ -88,6 +90,7 @@ pub struct Engine {
     learn: learn::Learn,
     /// When each screen word comes back (screen-words.json in `dir`).
     review: Mutex<review::Review>,
+    senses: std::sync::OnceLock<Mutex<senses::Senses>>,
     /// Where the next screen words carry on from in the list.
     screen_seed: std::sync::atomic::AtomicU64,
     converters: Mutex<HashMap<String, convert::Index>>,
@@ -253,6 +256,7 @@ impl Engine {
             log: log::Log::new(&dir),
             learn: learn::Learn::new(&dir),
             review: Mutex::new(review::Review::load(&dir)),
+            senses: std::sync::OnceLock::new(),
             screen_seed: std::sync::atomic::AtomicU64::new(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() % 997).unwrap_or(0)),
             converters: Mutex::new(HashMap::new()),
             loading: Mutex::new(std::collections::HashSet::new()),

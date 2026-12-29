@@ -6,6 +6,17 @@ use crate::{Engine, LearningWord, ScreenWord, review::Review};
 impl Engine {
     /// The caller counts turns on home, not background refreshes or empty polls.
     pub fn home_review(&self, turn: u64, skip: Option<LearningWord>, day_start: u64) -> Option<ScreenWord> {
+        let languages = self.home_languages()?;
+        let words = self.learning_words();
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).ok()?.as_secs();
+        let (lang, word) = self.with_review(|r| pick(r, &languages, words, skip.as_ref(), turn, day_start, now))?;
+        let (shown, meaning, tags) = self.word_face(&lang, &word);
+        Some(ScreenWord { lang, word, shown, meaning, tags })
+    }
+}
+
+impl Engine {
+    pub(crate) fn home_languages(&self) -> Option<Vec<String>> {
         let mut languages = {
             let s = self.lock();
             if s.settings.get("learning.screen")?.as_u64()? == 0 {
@@ -19,15 +30,11 @@ impl Engine {
             langs
         };
         languages.dedup();
-        let words = self.learning_words();
-        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).ok()?.as_secs();
-        let (lang, word) = self.with_review(|r| pick(r, &languages, words, skip.as_ref(), turn, day_start, now))?;
-        let (shown, meaning, tags) = self.word_face(&lang, &word);
-        Some(ScreenWord { lang, word, shown, meaning, tags })
+        Some(languages)
     }
 }
 
-fn pick(
+pub(crate) fn pick(
     review: &Review,
     languages: &[String],
     words: Vec<LearningWord>,

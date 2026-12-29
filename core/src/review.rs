@@ -75,7 +75,21 @@ fn json_of(cards: &HashMap<String, Card>) -> serde_json::Value {
     serde_json::Value::Object(cards.iter().map(|(k, c)| (k.clone(), c.to_json())).collect())
 }
 
+impl HomeGrade {
+    pub(crate) fn matches(&self, lang: &str, word: &str) -> bool {
+        self.lang == lang && self.word == word
+    }
+}
+
 impl Review {
+    /// Temporary view for picking Home cards. Local sense grades must never
+    /// be written into the shared word schedule or its sync payload.
+    pub(crate) fn including(&self, local: &Self) -> Self {
+        let mut cards = self.cards.clone();
+        cards.extend(local.cards.iter().map(|(k, v)| (k.clone(), *v)));
+        Self { cards, ..Self::default() }
+    }
+
     pub fn load(dir: &Path) -> Review {
         let path = dir.join("screen-words.json");
         let loaded = Self::read(&path);
