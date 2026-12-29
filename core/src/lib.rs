@@ -11,6 +11,8 @@ mod home;
 pub mod layout;
 pub mod learn;
 pub mod log;
+#[cfg(target_os = "macos")]
+mod phrase;
 pub mod review;
 pub mod ruby;
 mod selection;

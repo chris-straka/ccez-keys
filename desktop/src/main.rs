@@ -1321,7 +1321,7 @@ mod app {
             card: RefCell::default(),
             keyboard_language: RefCell::new("en".into()),
             meanings: crate::meaning::Meanings::new(&dirs(), engine.clone(), wake.clone(), log),
-            phrases: crate::phrases::Phrases::new(),
+            phrases: crate::phrases::Phrases::new(engine.clone(), dirs()),
             langs,
             flags: flags(),
             summoned: Cell::new(false),
@@ -1854,6 +1854,11 @@ mod app {
             return;
         }
         if id == "selected_word" {
+            // A Service provides a selection separately from the preview.
+            // Apply secure input protection before it can become a saved phrase.
+            if ax::secure_input() || app.ax_signal.0.lock().unwrap_or_else(|e| e.into_inner()).field.as_ref().is_some_and(|f| f.secure) {
+                return;
+            }
             let engine = app.engine.clone();
             let text = arg.unwrap_or_default().to_owned();
             std::thread::spawn(move || learn_selected(&engine, text));

@@ -191,9 +191,11 @@ installing with the keyboard closed. Store builds use their store for updates.
 
 On Mac, select a word or short phrase, right-click and choose **Services →
 Add to Learning**. Keys saves up to six words as one entry. Look for
-*régimes de retraite* under *régime de retraite*. If a phrase has no
-custom or dictionary meaning, Keys translates the whole phrase on your
-Mac for review. If the language is unclear, pick one from the menu.
+*régimes de retraite* under *régime de retraite*. When a saved phrase
+has no custom, dictionary or cached meaning, Keys asks DeepSeek Flash
+through Command Code via the configured words server. Apple translates
+locally if that fails. Keys [keeps the result](docs/mac.md#add-word-to-learning)
+for future reviews. If the language is unclear, pick one from the menu.
 If the app hides Services, copy the selection and choose **Add Copied
 Word to Learning** in Keys Translate.
 

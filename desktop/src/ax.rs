@@ -51,6 +51,10 @@ unsafe extern "C" {
     fn IsSecureEventInputEnabled() -> bool;
 }
 
+pub fn secure_input() -> bool {
+    unsafe { IsSecureEventInputEnabled() }
+}
+
 /// Electron counts both switches together. Clearing AXEnhancedUserInterface
 /// after setting AXManualAccessibility cancels the request before it takes effect.
 /// ChatGPT's Chromium build lacks the manual switch. Keep the alternative
@@ -444,7 +448,7 @@ impl FocusReader {
     }
 
     pub fn read(&mut self) -> Option<Field> {
-        if unsafe { IsSecureEventInputEnabled() } {
+        if secure_input() {
             return Some(Field { secure: true, ..Default::default() });
         }
         let el = focused_element(0.25)?;

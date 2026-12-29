@@ -1,3 +1,12 @@
+# Mac Learning phrases
+
+- Prefer custom and dictionary meanings for the whole saved phrase.
+  Reuse permanent translations by phrase and language pair. For misses,
+  use DeepSeek Flash through Command Code via ccez-words, with Apple
+  on the Mac as fallback. Keep contextual card meanings in memory only.
+- Send only saved Learning phrases, never a surrounding sentence or
+  unsaved selection. See [Mac Learning](docs/mac.md#add-word-to-learning).
+
 # Android preview line, 2026-12-27
 
 - No furigana or pinyin in the line, review words included. The word is

@@ -239,14 +239,24 @@ Keys keeps a phrase of up to six words and 64 characters on one line as a
 single review entry. For example, *régimes de retraite* saves as *régime de
 retraite*. The individual words keep their own statuses.
 
-Keys uses a custom meaning or a dictionary entry for the whole phrase.
-If neither exists, it translates the phrase into your default language
-on your Mac when you save it. Phrases from other devices get the same
-check at review time. Keys keeps translations in memory until it quits.
+Keys checks custom meanings and dictionary entries for the whole
+phrase first, then looks for a saved translation into your default
+language. This happens when you save a phrase and when a synced
+phrase comes up for review.
 
-If the Apple Translation language pack is missing or unsupported, Keys
-tries Apple's on-device language model. If both fail, Keys skips the
-phrase and tries again later. It never substitutes the first word's meaning.
+For a missing translation, Keys sends the saved phrase and language
+codes to the configured words server (`POST /review/phrase`). The server
+asks DeepSeek Flash through Command Code. This request excludes the
+surrounding sentence, unsaved drafts and typing previews. If the server
+or plan is unavailable, Keys tries Apple Translation on the Mac, then
+Apple's on-device language model for missing or unsupported packs.
+If nothing works, the next review can retry.
+
+Successful translations have no expiry. The words server shares DeepSeek
+answers across Macs. Each Mac keeps its own offline copy, including local
+Apple results, in `~/Library/Application Support/ccez-keys/phrase-meanings/`.
+The saved phrase and both languages identify a translation. Changing a
+word's review status leaves its translation intact.
 
 To enter text directly, choose **Add Word to Learning…** in the keyboard menu.
 Type or paste a word or phrase in the [field](layout.html#mac-add-word). **Auto**

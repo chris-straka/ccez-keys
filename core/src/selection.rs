@@ -76,6 +76,14 @@ impl Engine {
         self.resolve_selection(text, PHRASE_WORDS)
     }
 
+    /// Recheck queued and synced entries against the same rules as a new save.
+    /// A matching form alone is insufficient. Only send the saved entry.
+    pub fn is_learning_phrase(&self, lang: &str, phrase: &str) -> bool {
+        phrase.contains(' ')
+            && clean(phrase, PHRASE_WORDS).as_deref() == Some(phrase)
+            && self.learn.statuses.status(lang, phrase) == ccez_lang_core::status::Status::Learning
+    }
+
     /// Return the saved form so an early translation matches the later review.
     pub fn learn_phrase(&self, lang: String, text: &str) -> Option<String> {
         self.save_selection(lang, text, PHRASE_WORDS)
