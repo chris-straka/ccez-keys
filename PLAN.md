@@ -1,3 +1,9 @@
+# Launcher review storage, 2026-12-29
+
+- The shared core maps existing offline sense IDs to Words IDs. Launcher
+  exchanges saved cards and newer secondary schedules with Words. The
+  keyboard keeps its existing headword review protocol.
+
 # Mac Learning phrases
 
 - Prefer custom and dictionary meanings for the whole saved phrase.

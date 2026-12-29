@@ -1,5 +1,6 @@
 //! Launcher cards. One Learning headword can have several contexts.
-//! Their content and FSRS steps live together on this device, outside word sync.
+//! Keep review available offline and exchange saved meanings with Words.
+mod study;
 use crate::{Engine, Grade, HomeGrade, LearningWord, ScreenWord, home::pick, review::Review};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
@@ -35,6 +36,9 @@ pub struct HomeExample {
     #[serde(default)]
     #[uniffi(default = None)]
     pub picture: Option<u64>,
+    #[serde(default)]
+    #[uniffi(default = None)]
+    pub art: Option<u64>,
 }
 
 #[derive(Deserialize)]
@@ -79,6 +83,8 @@ pub fn sense_terms(meaning: String) -> Vec<String> {
 #[derive(Clone, Default, Serialize, Deserialize)]
 struct Deck {
     last_id: u64,
+    #[serde(default)]
+    shared: HashMap<String, study::Link>,
     words: HashMap<String, Vec<HomeSense>>,
     // If a short correction is saved from an original card that was
     // already on screen during import, it wins over an untouched set.
@@ -333,6 +339,7 @@ impl Engine {
         if !rows.iter().any(|s| !s.known && s.id != id) { return false; }
         let Some(i) = rows.iter().position(|s| !s.known && s.id == id) else { return false };
         rows[i].known = true;
+        next.shared.entry(key.clone()).or_default().dirty = true;
         if let Some(sibling) = rows[i + 1..].iter().find(|s| !s.known) {
             next.waiting.remove(&sibling.id);
         }
@@ -398,8 +405,11 @@ impl Engine {
             }
         }
         if !rows.is_empty() {
+            next.restored.remove(&key);
+            next.shared.entry(key.clone()).or_default().dirty = true;
             next.words.insert(key, rows);
         } else {
+            next.shared.remove(&key);
             next.restored.insert(key);
         }
         local.commit(next)
@@ -498,9 +508,9 @@ mod tests {
         let mut rows = sense_drafts("to obstruct, to hinder".into());
         assert_eq!(rows.len(), 1);
         rows[0].examples = vec![
-            HomeExample { picture: None, line: "Un arbre entrave la circulation.".into(), form: "entrave".into(),
+            HomeExample { art: None, picture: None, line: "Un arbre entrave la circulation.".into(), form: "entrave".into(),
                 focus: "to obstruct".into(), translation: "A tree is obstructing traffic.".into() },
-            HomeExample { picture: None, line: "La neige entrave les recherches.".into(), form: "entrave".into(),
+            HomeExample { art: None, picture: None, line: "La neige entrave les recherches.".into(), form: "entrave".into(),
                 focus: "to hinder".into(), translation: "Snow is hindering the search.".into() },
         ];
         assert!(e.save_home_senses(l(), w(), rows.clone()));

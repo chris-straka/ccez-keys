@@ -1,0 +1,290 @@
+//! Words IDs are stable across devices. The local IDs still index the
+//! offline scheduler, so an import never renumbers a reviewed meaning.
+use super::*;
+use serde_json::{Value, json};
+
+#[derive(Clone, Default, Serialize, Deserialize)]
+pub(super) struct Link {
+    rev: u64,
+    token: String,
+    ids: HashMap<u64, u64>,
+    answered: HashMap<u64, u64>,
+    pub(super) dirty: bool,
+}
+
+fn edits(rows: &[HomeSense], link: &Link) -> Value {
+    Value::Array(
+        rows.iter()
+            .map(|row| {
+                let mut v = json!(row);
+                v["sid"] = json!(link.ids.get(&row.id).copied().unwrap_or(0));
+                v
+            })
+            .collect(),
+    )
+}
+
+#[uniffi::export]
+impl Engine {
+    /// Only saved cards and newer secondary schedules go to the word server.
+    /// Primary grades continue to use /review, including the keyboard and video.
+    pub fn home_study_request(&self) -> String {
+        let words = self.learning_words();
+        let local = self.senses();
+        if local.unreadable {
+            return "[]".into();
+        }
+        let times: Value = serde_json::from_str(&local.schedule.export()).unwrap_or_default();
+        let mut out = vec![];
+        for w in words {
+            let k = head(&w.lang, &w.word);
+            if local.deck.restored.contains(&k) {
+                continue;
+            }
+            let rows = local
+                .deck
+                .words
+                .get(&k)
+                .map(Vec::as_slice)
+                .unwrap_or_default();
+            let mut p = json!({"lang":w.lang,"word":w.word});
+            if let Some(link) = local.deck.shared.get(&k).filter(|l| l.rev > 0) {
+                p["rev"] = link.rev.into();
+                if link.dirty {
+                    p["cards"] = edits(rows, link);
+                } else {
+                    p["token"] = json!(link.token);
+                }
+                let mut reviews = vec![];
+                for row in rows.iter().filter(|r| r.id != 0) {
+                    let Some(sid) = link.ids.get(&row.id) else {
+                        continue;
+                    };
+                    let time = &times[head(&w.lang, &slot(row.id))];
+                    if time["at"].as_u64().unwrap_or(0)
+                        > link.answered.get(sid).copied().unwrap_or(0)
+                    {
+                        reviews.push(json!({"sid":sid,"schedule":time}));
+                    }
+                }
+                if !reviews.is_empty() {
+                    p["reviews"] = Value::Array(reviews);
+                }
+            }
+            out.push(p);
+        }
+        json!(out).to_string()
+    }
+
+    /// Compare the request with the latest copy under the same lock as Save.
+    /// A local edit made during the round trip is never acknowledged by it.
+    pub fn merge_home_study(&self, request: String, response: String) -> bool {
+        let Ok(sent) = serde_json::from_str::<Vec<Value>>(&request) else {
+            return false;
+        };
+        let Ok(groups) = serde_json::from_str::<Vec<Value>>(&response) else {
+            return false;
+        };
+        if groups.is_empty() {
+            return false;
+        }
+        let learning: HashSet<_> = self
+            .learning_words()
+            .iter()
+            .map(|w| head(&w.lang, &w.word))
+            .collect();
+        let mut local = self.senses();
+        if local.unreadable {
+            return false;
+        }
+        let mut next = local.deck.clone();
+        let mut grades = serde_json::Map::new();
+        let mut changed = false;
+        for g in groups {
+            let (Some(lang), Some(word), Some(rev), Some(token), Some(cards)) = (
+                g["lang"].as_str(),
+                g["word"].as_str(),
+                g["rev"].as_u64(),
+                g["token"].as_str(),
+                g["cards"].as_array(),
+            ) else {
+                continue;
+            };
+            let Some(p) = sent.iter().find(|p| {
+                p["lang"] == lang
+                    && p["word"]
+                        .as_str()
+                        .is_some_and(|w| w.to_lowercase() == word.to_lowercase())
+            }) else {
+                continue;
+            };
+            let Some(word) = p["word"].as_str() else {
+                continue;
+            };
+            let k = head(lang, word);
+            if !learning.contains(&k) || g["status"] != "learning" || cards.is_empty() {
+                continue;
+            }
+            if next.restored.contains(&k) {
+                continue;
+            }
+            let old = next.words.get(&k).map(Vec::as_slice).unwrap_or_default();
+            let prior = next.shared.get(&k).cloned().unwrap_or_default();
+            if prior.rev != p["rev"].as_u64().unwrap_or(0) {
+                continue;
+            }
+            let mut link = Link {
+                rev,
+                token: token.into(),
+                ..Default::default()
+            };
+            let mut rows = vec![];
+            let mut used = HashSet::new();
+            let mut batch = vec![];
+            let mut last = next.last_id;
+            let mut waiting = next.waiting.clone();
+            let mut unlock = None;
+            for (i, c) in cards.iter().enumerate() {
+                let Some(sid) = c["sid"].as_u64().filter(|id| *id != 0) else {
+                    break;
+                };
+                let Ok(mut row) = serde_json::from_value::<HomeSense>(c.clone()) else {
+                    break;
+                };
+                if row.examples.is_empty() || row.meaning.trim().is_empty() {
+                    break;
+                }
+                let former = if prior.rev == 0 {
+                    old.iter().find(|r| r.id != 0 && r.meaning == row.meaning)
+                } else {
+                    old.iter()
+                        .find(|r| prior.ids.get(&r.id) == Some(&sid))
+                        .or_else(|| {
+                            old.get(i)
+                                .filter(|r| p["cards"][i]["sid"] == 0 && r.meaning == row.meaning)
+                        })
+                };
+                row.id = if c["primary"] == true {
+                    0
+                } else if let Some(r) = former {
+                    r.id
+                } else {
+                    let Some(id) = last.checked_add(1) else { break };
+                    last = id;
+                    waiting.insert(id, u64::MAX);
+                    id
+                };
+                if !used.insert(row.id) || link.answered.contains_key(&sid) {
+                    break;
+                }
+                link.ids.insert(row.id, sid);
+                let at = c["schedule"]["at"].as_u64().unwrap_or(0);
+                link.answered.insert(sid, at);
+                if row.id != 0 {
+                    if at > 0 {
+                        batch.push((head(lang, &slot(row.id)), c["schedule"].clone()));
+                        waiting.remove(&row.id);
+                    } else if let Some(t) = unlock {
+                        if waiting.get(&row.id) == Some(&u64::MAX) {
+                            waiting.insert(row.id, t);
+                        }
+                    }
+                }
+                unlock = if row.known {
+                    Some(0)
+                } else {
+                    (at > 0).then_some(at)
+                };
+                rows.push(row);
+            }
+            if rows.len() != cards.len() || !used.contains(&0) {
+                continue;
+            }
+            let manual =
+                prior.dirty || (!old.is_empty() && prior.rev == 0 && !next.generated.contains(&k));
+            if manual && (prior.rev == 0 || p["cards"] != edits(old, &prior)) {
+                // Bind pre-sync manual rows to their original IDs first.
+                // Send the actual edits on the next round.
+                link.dirty = true;
+                if prior.rev == 0 {
+                    for (i, r) in old.iter().enumerate() {
+                        if !link.ids.contains_key(&r.id)
+                            && let Some(sid) = cards.get(i).and_then(|c| c["sid"].as_u64())
+                            && !link.ids.values().any(|id| *id == sid)
+                        {
+                            link.ids.insert(r.id, sid);
+                        }
+                    }
+                } else {
+                    link.ids = prior.ids;
+                }
+            } else {
+                for r in old {
+                    if !used.contains(&r.id) {
+                        waiting.remove(&r.id);
+                    }
+                }
+                next.last_id = last;
+                next.waiting = waiting;
+                if old.is_empty() {
+                    next.generated.insert(k.clone());
+                }
+                next.usage_checked.insert(k.clone());
+                next.words.insert(k.clone(), rows);
+                grades.extend(batch);
+            }
+            next.shared.insert(k, link);
+            changed = true;
+        }
+        if !changed
+            || local
+                .schedule
+                .merge(&Value::Object(grades).to_string())
+                .is_err()
+        {
+            return false;
+        }
+        local.commit(next)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::WordStatus;
+    #[test]
+    fn shared_ids_keep_secondary_grades_and_late_writes() {
+        let dir = std::env::temp_dir().join(format!("shared-senses-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let e = Engine::new(dir.to_string_lossy().into_owned());
+        let l = || "fr".to_owned();
+        let w = || "voler".to_owned();
+        e.set_setting("languages.learning".into(), r#"["fr"]"#.into())
+            .unwrap();
+        e.set_word_status(l(), w(), WordStatus::Learning);
+        let mut set = json!([{"lang":"fr","word":"voler","rev":1,"status":"learning","token":"a","usageVersion":1,"cards":[
+          {"id":0,"sid":10,"meaning":"to fly","primary":true,"examples":[{"line":"Il vole.","focus":"to fly","form":"vole","translation":"He flies."}]},
+          {"id":0,"sid":11,"meaning":"to steal","primary":false,"examples":[{"line":"Il vole un sac.","focus":"to steal","form":"vole","translation":"He steals a bag.","art":3}]}]}]);
+        assert_eq!(e.import_home_senses(set.to_string()), 1);
+        let id = e.home_senses(l(), w())[1].id;
+        assert!(e.merge_home_study(e.home_study_request(), set.to_string()));
+        e.grade_home_sense(l(), w(), id, Grade::Good, None).unwrap();
+        let q = e.home_study_request();
+        let p: Value = serde_json::from_str(&q).unwrap();
+        assert_eq!(p[0]["reviews"][0]["sid"], 11);
+        set[0]["cards"][1]["schedule"] = p[0]["reviews"][0]["schedule"].clone();
+        assert!(e.mark_home_meaning_known(l(), w(), id));
+        e.merge_home_study(q, set.to_string());
+        assert!(e.home_senses(l(), w())[1].known);
+        let q = e.home_study_request();
+        let p: Value = serde_json::from_str(&q).unwrap();
+        assert_eq!(p[0]["cards"][1]["known"], true);
+        set[0]["cards"][1]["known"] = true.into();
+        set[0]["rev"] = 2.into();
+        e.merge_home_study(q, set.to_string());
+        assert!(!e.home_study_request().contains("reviews"));
+        assert_eq!(e.home_senses(l(), w())[1].id, id);
+        assert_eq!(e.home_senses(l(), w())[1].examples[0].art, Some(3));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}
