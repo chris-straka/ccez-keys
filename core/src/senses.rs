@@ -80,6 +80,10 @@ pub fn sense_terms(meaning: String) -> Vec<String> {
 struct Deck {
     last_id: u64,
     words: HashMap<String, Vec<HomeSense>>,
+    // If a short correction is saved from an original card that was
+    // already on screen during import, it wins over an untouched set.
+    #[serde(default)]
+    generated: HashSet<String>,
     // An explicit restore is a lasting choice, even after another sync.
     #[serde(default)]
     restored: HashSet<String>,
@@ -203,6 +207,7 @@ impl Deck {
             row.id = self.last_id;
             self.waiting.insert(row.id, u64::MAX);
         }
+        self.generated.insert(key.clone());
         self.words.insert(key, rows);
         true
     }
@@ -236,11 +241,26 @@ impl Engine {
         if count > 0 && local.commit(next) { count } else { 0 }
     }
 
+    /// Never discard a saved set or a retired meaning for a late correction.
+    pub fn prefer_home_correction(&self, lang: String, word: String) -> bool {
+        let mut local = self.senses();
+        let key = head(&lang, &word);
+        if !local.deck.generated.contains(&key) { return true; }
+        let mut next = local.deck.clone();
+        next.generated.remove(&key);
+        for row in next.words.remove(&key).unwrap_or_default() {
+            next.waiting.remove(&row.id);
+        }
+        local.commit(next)
+    }
+
     /// Retire one card locally. The last active meaning uses Mark word known.
     pub fn mark_home_meaning_known(&self, lang: String, word: String, id: u64) -> bool {
         let mut local = self.senses();
         let mut next = local.deck.clone();
-        let Some(rows) = next.words.get_mut(&head(&lang, &word)) else { return false };
+        let key = head(&lang, &word);
+        next.generated.remove(&key);
+        let Some(rows) = next.words.get_mut(&key) else { return false };
         if !rows.iter().any(|s| !s.known && s.id != id) { return false; }
         let Some(i) = rows.iter().position(|s| !s.known && s.id == id) else { return false };
         rows[i].known = true;
@@ -262,6 +282,7 @@ impl Engine {
         }
         let mut next = local.deck.clone();
         let key = head(&lang, &word);
+        next.generated.remove(&key);
         let old = next.words.remove(&key).unwrap_or_default();
         let mut ids: HashSet<_> = old.iter().map(|s| s.id).collect();
         if !rows.is_empty() && rows.iter().all(|s| s.known) { return false; }
@@ -503,6 +524,9 @@ mod tests {
         assert_eq!(e.import_home_senses(bad.to_string()), 0);
         assert_eq!(e.missing_home_senses().len(), 1);
         assert_eq!(e.import_home_senses(batch.to_string()), 1);
+        assert!(e.prefer_home_correction(l(), w()));
+        assert!(e.home_senses(l(), w()).is_empty());
+        assert_eq!(e.import_home_senses(batch.to_string()), 1);
         assert!(e.missing_home_senses().is_empty());
         assert_eq!(e.import_home_senses(batch.to_string()), 0);
         let first = e.home_card(0, None, 0).unwrap();
@@ -525,6 +549,7 @@ mod tests {
         edit[0].examples[0].translation = "A bird flies.".into();
         assert!(e.save_home_senses(l(), w(), edit.clone()));
         assert_eq!(e.import_home_senses(batch.to_string()), 0);
+        assert!(e.prefer_home_correction(l(), w()));
         assert_eq!(e.home_senses(l(), w()), edit);
         assert!(e.home_card(1, None, 0).is_none());
         assert!(e.mark_home_meaning_known(l(), w(), 0));
