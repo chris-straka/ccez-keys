@@ -2,6 +2,7 @@ package uk.ccez.keys
 
 import uk.ccez.keys.learn.SpokenChoice
 import uk.ccez.keys.learn.DictationSend
+import uk.ccez.keys.learn.spokenInsertion
 import uk.ccez.keys.learn.spokenReplacement
 import uk.ccez.keys.learn.ImageDelivery
 import uk.ccez.keys.learn.Emoji
@@ -81,21 +82,26 @@ class Typist(private val service: KeysService, private val ui: UiState) : Keyboa
 
     /** Dictated text, spaced and capitalised like typed text. */
     private fun dictated(text: String, choices: List<SpokenChoice>, send: Boolean) {
-        // Never into a password field (the field may have changed while Whisper worked).
-        if (password) return
+        // A delayed result belongs only to the field that opened the mic.
+        if (password || editor == null || service.currentInputEditorInfo !== editor || !service.isInputViewShown) return
         val ic = ic ?: return
         acted()
         endWord(correct = false)
         ui.tools = false
         val selected = ic.getSelectedText(0)?.toString().orEmpty()
-        val before = ic.getTextBeforeCursor(1, 0)?.toString().orEmpty()
-        val prefix = if (selected.isEmpty() && before.isNotBlank() && !noSpaces()) " " else ""
-        val insert = if (selected.isNotEmpty()) spokenReplacement(selected, text) else {
+        val before = ic.getTextBeforeCursor(1, 0)?.lastOrNull()
+        val insert = if (selected.isNotEmpty()) {
+            spokenReplacement(selected, text, before, ic.getTextAfterCursor(4, 0)?.toString().orEmpty())
+        } else {
             val words = if (shift == Shift.OFF) text.trim() else text.trim().replaceFirstChar(Char::uppercase)
-            prefix + words + if (noSpaces()) "" else " "
+            spokenInsertion(words, before, ic.getTextAfterCursor(1, 0)?.firstOrNull(), noSpaces())
         }
+        if (insert.isBlank()) return
         val start = if (choices.isEmpty() || noLearn || noCorrect) null else selectionNow()?.let { minOf(it.first, it.second) }
         val committed = ic.commitText(if (send) insert.trimEnd() else insert, 1)
+        // As with a suggestion, a following comma goes before our space.
+        // Never swap a space belonging to the original selection.
+        autoSpace = committed && !send && selected.isEmpty() && insert.endsWith(' ')
         if (committed && send && service.currentInputEditorInfo === editor) {
             ic.performEditorAction(EditorInfo.IME_ACTION_SEND)
         }

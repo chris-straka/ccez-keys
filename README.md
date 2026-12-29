@@ -82,7 +82,8 @@ After you edit, a late result from the same phrase cannot start another
 countdown or send the draft. Only a new spoken phrase can do that.
 
 [Tap a word in the draft](docs/layout.html#dictation-live) while dictating.
-Pick a suggestion, or tap the mic beside the choices. When **Say word**
+Swipe sideways to see longer suggestions. The mic and keyboard stay
+in place. Pick a suggestion, or tap the mic beside the choices. When **Say word**
 appears, say the replacement and pause. Keys changes just the highlighted
 word and keeps listening. The back arrow cancels the correction. A spoken
 correction never triggers auto-send.
@@ -92,9 +93,12 @@ The mic keeps listening while you edit. The corrected word briefly
 lights up. Dictation taps and confirmed corrections use the keyboard’s
 Vibrate setting. Tap the highlighted word again to dismiss its choices.
 
+**✓** uses the spaces and punctuation at the cursor. A comma typed
+afterwards goes before the space Keys added.
 After inserting the draft, [tap a word](docs/layout.html#dictation-fix) in the field for suggestions.
 Keys puts available speech alternatives ahead of spelling fixes. Select a word
-to type over it or tap the mic and dictate a replacement.
+to type over it or tap the mic and dictate a replacement. When correcting a
+number, you can repeat a percent sign or °C without doubling it.
 
 If neither is available, or Cohere fails to decode a recording, Keys uses
 [ccez-whisper](https://github.com/chris-straka/ccez-whisper). To choose

@@ -14,6 +14,7 @@ import uk.ccez.keys.learn.PhraseSendGate
 import uk.ccez.keys.learn.corrected
 import uk.ccez.keys.learn.SpokenChoice
 import uk.ccez.keys.learn.speechChoices
+import uk.ccez.keys.learn.spokenInsertion
 import uk.ccez.keys.learn.spokenReplacement
 import uk.ccez.keys.learn.SpeechAudio
 import uk.ccez.keys.learn.SpeechLevel
@@ -354,6 +355,65 @@ class VoiceTest {
         assertEquals("C++", spokenReplacement("langage", "C++"))
         assertEquals("Le bus.", spokenReplacement("Un train.", "le bus."))
         assertEquals("bus express", spokenReplacement("train", "bus express"))
+    }
+
+    @Test fun insertAtTheCursorWithoutDoublingSpacesOrPunctuation() {
+        fun insert(before: String, speech: String, after: String) =
+            before + spokenInsertion(speech, before.lastOrNull(), after.firstOrNull(), false) + after
+        assertEquals("On part demain.", insert("On part", "demain", "."))
+        assertEquals("On part demain.", insert("On part ", "demain.", "."))
+        assertEquals("On part demain matin", insert("On part", "demain", " matin"))
+        assertEquals("On part demain matin", insert("On part ", "demain", "matin"))
+        assertEquals("(demain)", insert("(", "demain", ")"))
+        assertEquals("l’avion ", insert("l’", "avion", ""))
+        assertEquals("À demain\n", insert("À", "demain", "\n"))
+        assertEquals("À ,5 km", insert("À", ",5", " km"))
+        assertEquals("明日", spokenInsertion("明日。", 'は', '。', true))
+        assertEquals("la plage", spokenReplacement("la gare", "la plage.", after = "."))
+    }
+
+    @Test fun spokenAmountsAndNamesKeepTheSymbolsThatChangeTheirMeaning() {
+        for (value in listOf("20 %", "−15 °C", "C++", "50 €", "−3,5", "C#", ",5")) {
+            val d = SpeechDraft("fr")
+            d.endRecording("Je choisis ceci.")
+            val picked = d.select(d.text.indexOf("ceci"), "ceci")!!
+            assertTrue(d.replaceSpoken(picked, "$value."))
+            assertEquals("Je choisis $value.", d.text)
+            assertEquals(value, spokenReplacement("ceci", "$value."))
+        }
+    }
+
+    @Test fun repeatingTheUnitWhileCorrectingTheNumberDoesNotDoubleIt() {
+        assertEquals("20", spokenReplacement("15", "-20 °C.", '−', " °C."))
+        for ((before, after) in listOf("" to " %", "−" to " °C", "€" to "", "" to "€")) {
+            val d = SpeechDraft("fr")
+            d.endRecording("Je choisis ${before}15$after.")
+            val picked = d.select(d.text.indexOf("15"), "15")!!
+            val said = "${before}20$after."
+            assertTrue(d.replaceSpoken(picked, said))
+            assertEquals("Je choisis $said", d.text)
+            assertEquals("20", spokenReplacement("15", said, before.lastOrNull(), after + "."))
+        }
+    }
+
+    @Test fun aDeletedOpeningDoesNotConsumeTheFirstSurvivingWord() {
+        val d = SpeechDraft("fr")
+        d.preview("Euh je pars demain")
+        assertTrue(d.replace(d.select(0, "Euh")!!, "Donc"))
+        d.preview("Je pars demain")
+        assertEquals("Donc je pars demain", d.text)
+        val second = d.select(d.text.indexOf("demain"), "demain")!!
+        assertTrue(d.replaceSpoken(second, "Lundi."))
+        d.endRecording("Je pars demain matin.")
+        assertEquals("Donc je pars lundi matin.", d.text)
+    }
+
+    @Test fun aDifferentFirstWordStillStaysReplaced() {
+        val d = SpeechDraft("fr")
+        d.preview("Marie part demain")
+        assertTrue(d.replace(d.select(0, "Marie")!!, "Léa"))
+        d.endRecording("Marion part demain.")
+        assertEquals("Léa part demain.", d.text)
     }
 
     @Test fun aFillerRemovedBeforeASpokenCorrectionDoesNotEatTheNextWord() {

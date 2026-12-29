@@ -9,8 +9,10 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.heightIn
@@ -28,6 +30,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -37,7 +40,6 @@ import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextLinkStyles
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.style.TextDecoration
-import androidx.compose.ui.text.style.TextOverflow
 import uk.ccez.keys.learn.speechTokens
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -48,9 +50,11 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -59,6 +63,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
@@ -197,12 +202,39 @@ private fun VoiceHeader(v: VoiceState, status: String, listening: Boolean) {
 @Composable
 private fun VoiceChoices(selected: SpokenChoice, typist: Typist, onType: () -> Unit) {
     Row(Modifier.fillMaxWidth().height(42.dp), horizontalArrangement = Arrangement.spacedBy(5.dp, Alignment.End)) {
-        for (option in selected.alternatives) {
-            Box(Modifier.weight(1f).height(42.dp).clip(RoundedCornerShape(12.dp)).background(Colors.key)
-                .clickable(role = Role.Button) { typist.voice.replaceWord(selected, option) },
-                contentAlignment = Alignment.Center) {
-                Text(option, fontSize = 15.sp, color = Colors.fg, maxLines = 2,
-                    overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
+        val options = selected.alternatives
+        // Long alternatives often differ only at the end. Scroll the words
+        // together without moving the mic or replacement keyboard buttons.
+        if (options.isNotEmpty()) key(selected) {
+            BoxWithConstraints(Modifier.weight(1f)) {
+                val scroll = rememberScrollState()
+                val gap = 5.dp
+                // Round down in pixels so short words never scroll by a single pixel.
+                val minimum = with(LocalDensity.current) {
+                    val available = constraints.maxWidth - gap.roundToPx() * (options.size - 1)
+                    (available / options.size).toDp().coerceAtLeast(44.dp)
+                }
+                Row(Modifier.fillMaxWidth().drawWithCache {
+                    val edge = 16.dp.toPx()
+                    val clear = Colors.bg.copy(alpha = 0f)
+                    val left = Brush.horizontalGradient(listOf(Colors.bg, clear), endX = edge)
+                    val right = Brush.horizontalGradient(listOf(clear, Colors.bg), startX = size.width - edge)
+                    val rtl = layoutDirection == LayoutDirection.Rtl
+                    onDrawWithContent {
+                        drawContent()
+                        if (scroll.canScrollBackward) drawRect(if (rtl) right else left)
+                        if (scroll.canScrollForward) drawRect(if (rtl) left else right)
+                    }
+                }.horizontalScroll(scroll), horizontalArrangement = Arrangement.spacedBy(gap)) {
+                    for (option in options) {
+                        Box(Modifier.widthIn(min = minimum).height(42.dp).clip(RoundedCornerShape(12.dp))
+                            .background(Colors.key).clickable(role = Role.Button) {
+                                typist.voice.replaceWord(selected, option)
+                            }.padding(horizontal = 9.dp), contentAlignment = Alignment.Center) {
+                            Text(option, fontSize = 15.sp, color = Colors.fg, softWrap = false, maxLines = 1)
+                        }
+                    }
+                }
             }
         }
         CorrectionAction(Icons.mic, "Say replacement") { typist.tick(); typist.voice.redoWord(selected) }

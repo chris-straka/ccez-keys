@@ -125,10 +125,13 @@ svg.i.dictation { width: 24px; height: 24px; }
 }
 .voice .fixes { display: flex; gap: 5px; align-items: center; height: 42px; }
 .voice .fixes button { height: 42px; font-size: 15px; font-weight: 500; border-radius: 12px; }
+.voice .fixes .choices { flex: 1; min-width: 0; display: flex; gap: 5px; overflow-x: auto; scrollbar-width: none; }
+.voice .fixes .choices { --left: #000; --right: #000; mask-image: linear-gradient(to right, var(--left), #000 16px, #000 calc(100% - 16px), var(--right)); }
+.voice .fixes .choices button { min-width: 44px; flex: 1 0 auto; padding: 0 9px; white-space: nowrap; }
 .voice .fixes :is(.type,.redo,.back) { flex: none; width: 48px; color: var(--k-acc); background: #3a2a2a; }
 .voice .redoing .levels { flex: 1; }
 .voice .fixes svg.i, .voice.editor svg.i { width: 24px; height: 24px; }
-.voice .fixes button:last-child, .voice .selected { color: var(--k-acc); background: #3a2a2a; }
+.voice .selected { color: var(--k-acc); background: #3a2a2a; }
 .voice .selected { border-radius: 4px; cursor: pointer; }
 .voice.editor { gap: 4px; padding-bottom: 6px; min-height: 0; }
 .voice.editor button { flex: none; width: 48px; background: none; height: 48px; }
@@ -779,6 +782,9 @@ svg.i.dictation { width: 24px; height: 24px; }
       <figcaption><b>Dictation</b>Tap Replay to see the waveform respond to a whisper as the draft grows or try a <a href="#dictation-live">live correction</a>. Tap ✓ to insert the draft or × to discard it.</figcaption>
     </figure>
     <figure id="dictation-live">
+      <div class="voice-demo" role="group" aria-label="Word length">
+        <button aria-pressed="true">Short words</button><button aria-pressed="false">Long words</button>
+      </div>
       <div class="ph dictation-phone">
         <div class="app">
           <div class="appbar"><span class="av">L</span>Léa · Messages</div>
@@ -788,7 +794,11 @@ svg.i.dictation { width: 24px; height: 24px; }
         <div class="kb voice">
           <div class="speech">
             <header><span>🇫🇷</span><strong>Listening</strong><time>0:12</time></header>
-            <div class="fixes"><button>sept</button><button>ses</button><button>ces</button><button class="redo" aria-label="Say replacement"><svg class="i" aria-hidden="true"><use href="#mic"/></svg></button><button class="type" aria-label="Type replacement"><svg class="i" aria-hidden="true"><use href="#voice-type"/></svg></button></div>
+            <div class="fixes">
+              <div class="choices"><button>sept</button><button>ses</button><button>ces</button></div>
+              <button class="redo" aria-label="Say replacement"><svg class="i" aria-hidden="true"><use href="#mic"/></svg></button>
+              <button class="type" aria-label="Type replacement"><svg class="i" aria-hidden="true"><use href="#voice-type"/></svg></button>
+            </div>
             <div class="levels" hidden></div>
             <div class="fixes redoing" hidden><div class="levels"></div><button class="back" aria-label="Cancel replacement"><svg class="i" aria-hidden="true"><use href="#prev"/></svg></button></div>
             <div class="phrase">On se retrouve à <span class="selected">cette</span> heures devant le cinéma.</div>
@@ -810,7 +820,7 @@ svg.i.dictation { width: 24px; height: 24px; }
           <div class="keys" data-space="Français"></div>
         </div>
       </div>
-      <figcaption><b>Dictation · While listening</b>Tap the mic to simulate saying <bdi>sept</bdi>, or choose a suggestion. Watch the corrected word fade back to white. Tap ✓ to finish or try <a href="#dictation">a longer draft</a>.</figcaption>
+      <figcaption><b>Dictation · While listening</b>Swipe through long suggestions. The mic and keyboard stay in place. Tap the mic to simulate a spoken correction or pick a word, then tap ✓. Try <a href="#dictation">a longer draft</a>.</figcaption>
     </figure>
     <figure id="dictation-fix">
       <div class="ph">
@@ -1314,6 +1324,16 @@ const replacement = editor.querySelector('input');
 const applyReplacement = editor.querySelector('button:last-child');
 replacement.oninput = () => { applyReplacement.disabled = !replacement.value.trim(); };
 const tapped = live.querySelector('.selected');
+const choiceRow = live.querySelector('.choices');
+function fadeChoices() {
+  choiceRow.style.setProperty('--left', choiceRow.scrollLeft > 1 ? 'transparent' : '#000');
+  const more = choiceRow.scrollWidth - choiceRow.clientWidth - choiceRow.scrollLeft;
+  choiceRow.style.setProperty('--right', more > 1 ? 'transparent' : '#000');
+}
+choiceRow.onscroll = fadeChoices;
+new ResizeObserver(fadeChoices).observe(choiceRow);
+const lengths = document.querySelector('#dictation-live .voice-demo');
+let longWords = false;
 live.querySelector('.levels').innerHTML = voice.querySelector('.levels').innerHTML;
 function liveChoices(open) {
   tapped.classList.remove('corrected');
@@ -1351,7 +1371,7 @@ for (const button of live.querySelectorAll('.fixes:not(.redoing) button')) butto
     function speak() {
       row.forEach((bar, i) => { bar.style.height = (levels[frame - row.length + i] ?? 5) + 'px'; });
       if (++frame < levels.length && !redo.hidden) redoTimer = setTimeout(speak, 80);
-      else if (!redo.hidden) { endRedo(); changeLive('sept'); }
+      else if (!redo.hidden) { endRedo(); changeLive(choiceRow.firstElementChild.textContent); }
     }
     speak();
     return;
@@ -1394,17 +1414,32 @@ function finishLive(keep) {
 }
 live.querySelector('footer button').onclick = () => finishLive(false);
 live.querySelector('.done').onclick = () => {
-  if (!redo.hidden) { endRedo(); tapped.textContent = 'sept'; }
+  if (!redo.hidden) { endRedo(); tapped.textContent = choiceRow.firstElementChild.textContent; }
   liveChoices(false);
   finishing(live, () => finishLive(true));
 };
-liveLetters.querySelector('.sugg span:last-child').onclick = () => {
+function resetLive() {
+  resetFinish(live);
+  endRedo();
   liveLetters.hidden = true;
+  editor.hidden = true;
   live.hidden = false;
-  tapped.textContent = 'cette';
+  const choices = longWords ? ['réservation', 'réservations', 'révision'] : ['sept', 'ses', 'ces'];
+  [...choiceRow.children].forEach((button, i) => button.textContent = choices[i]);
+  choiceRow.scrollLeft = 0;
+  fadeChoices();
+  tapped.previousSibling.textContent = longWords ? 'Je confirme la ' : 'On se retrouve à ';
+  tapped.textContent = longWords ? 'récréation' : 'cette';
+  tapped.nextSibling.textContent = longWords ? ' pour demain soir.' : ' heures devant le cinéma.';
   document.querySelector('#live-result').textContent = '';
   liveChoices(true);
+}
+for (const [i, button] of [...lengths.children].entries()) button.onclick = () => {
+  mark(button);
+  longWords = i === 1;
+  resetLive();
 };
+liveLetters.querySelector('.sugg span:last-child').onclick = resetLive;
 if (location.hash === '#dictation-type') {
   live.hidden = true;
   editor.hidden = false;

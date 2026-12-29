@@ -14,14 +14,17 @@ internal class SpeechDraft(private val lang: String) {
 
     fun preview(words: String) {
         if (words.isBlank()) return
-        val raw = words.trim()
-        val from = boundary?.endIn(raw, joined) ?: 0
+        val trimmed = words.trim()
+        val edit = boundary
+        val from = edit?.endIn(trimmed, joined) ?: 0
+        val raw = if (edit != null && from == 0) edit.restoreContinuation(trimmed) else trimmed
         latestRaw = raw
         val subject = if (lang == "en") questionSubject(raw) else null
         // Infer a sentence break only between results. Recompute it as the partial
         // changes so a revised first word or a spoken mark can replace the guess.
         val gap = when {
             from > 0 || joined || stable.isEmpty() || raw.first() in ",.!?…。，！？、:;،؛؟।" -> ""
+            edit != null -> " "
             subject == 0 -> " "
             stable.last().isLetterOrDigit() && raw.first().isUpperCase() -> ". "
             else -> " "
@@ -73,10 +76,12 @@ internal class SpeechDraft(private val lang: String) {
     /** A recognizer may capitalize and punctuate an isolated word as a
      * sentence. Keep the draft's surrounding marks and the selected case. */
     fun replaceSpoken(target: SpokenChoice, words: String): Boolean {
-        val tokens = speechTokens(words).toList()
-        if (tokens.isEmpty()) return false
-        val raw = words.substring(tokens.first().range.first, tokens.last().range.last + 1)
-        val value = matchCase(target.word, raw)
+        val raw = spokenFragment(words)
+        if (!token.containsMatchIn(raw)) return false
+        val end = target.start + target.word.length
+        if (!text.startsWith(target.word, target.start)) return false
+        val value = fitSymbols(matchCase(target.word, raw), text.getOrNull(target.start - 1),
+            text.substring(end, minOf(text.length, end + 4)))
         return value != target.word && replace(target, value)
     }
 
@@ -110,6 +115,11 @@ private class EditBoundary(private val prefix: String, tail: String) {
     private val before = speechTokens(prefix).map { it.value }.toList()
     private val next = speechTokens(tail).firstOrNull()?.value
 
+    // The recognizer may capitalize the next word when it removes the
+    // entire opening. That word still follows the user's replacement.
+    fun restoreContinuation(raw: String) =
+        if (next != null && raw.startsWith(next, ignoreCase = true)) next + raw.drop(next.length) else raw
+
     fun endIn(raw: String, joined: Boolean): Int {
         if (joined && raw.startsWith(prefix)) return prefix.length
         val n = before.size
@@ -135,13 +145,16 @@ private class EditBoundary(private val prefix: String, tail: String) {
                 diagonal = above
             }
         }
-        val cut = (1..costs.lastIndex).minWith(
+        // A deleted opening has a real zero-length match. Only allow it
+        // when we recognize the word that used to follow the selection.
+        val first = if (start == 0 && next != null && next.equals(words.first().value, true)) 0 else 1
+        val cut = (first..costs.lastIndex).minWith(
             compareBy<Int> { costs[it] }
-                .thenByDescending { matches(n - 1, start + it - 1) }
+                .thenByDescending { it > 0 && matches(n - 1, start + it - 1) }
                 .thenByDescending { next != null && next.equals(words.getOrNull(start + it)?.value, true) }
                 .thenBy { kotlin.math.abs(start + it - n) }
         )
-        return words[start + cut - 1].range.last + 1
+        return if (cut == 0) 0 else words[start + cut - 1].range.last + 1
     }
 }
 
@@ -182,16 +195,61 @@ internal fun speechChoices(first: String, others: List<String>, spans: List<Spok
     }
 }
 
+private const val MARKS = ".,!?…。，！？、:;،؛؟।"
+private const val CLOSING = MARKS + ")]}»”’"
+private const val QUOTES = "\"“”«»"
+private val units = listOf("°C", "°F", "++", "%", "‰", "€", "$", "£", "¥", "#", "°")
+private val amount = Regex("""[−+\-€$£¥]?\s*\d+(?:[.,]\d+)?\s*(?:°[CF]|[%‰€$£¥])?""")
+
+private fun String.startsWithFraction() =
+    length >= 2 && first() in ".," && this[1].isDigit()
+
+// Remove sentence punctuation supplied for an isolated utterance. Keep
+// the decimal separator in a fraction such as ",5".
+private fun spokenFragment(words: String): String {
+    val bare = words.trimStart { it.isWhitespace() || it in QUOTES }
+        .trimEnd { it.isWhitespace() || it in MARKS || it in QUOTES }
+    return if (bare.startsWithFraction()) bare else bare.trimStart { it.isWhitespace() || it in MARKS }
+}
+
+// Only the token was highlighted. A spoken sign or unit may already
+// surround it in the draft or editor, as when correcting the 15 in −15 °C.
+private fun fitSymbols(value: String, before: Char?, after: String): String {
+    val repeatedSign = when (before) {
+        '−', '-' -> value.startsWith('−') || value.startsWith('-')
+        '+', '€', '$', '£', '¥' -> value.firstOrNull() == before
+        else -> false
+    }
+    val body = if (repeatedSign) value.drop(1).trimStart() else value
+    val tail = after.trimStart()
+    val unit = units.firstOrNull { tail.startsWith(it) && body.endsWith(it) } ?: return body
+    return body.dropLast(unit.length).trimEnd()
+}
+
+/** Use punctuation and spaces already present on either side of the cursor. */
+internal fun spokenInsertion(words: String, before: Char?, after: Char?, joined: Boolean): String {
+    val text = withoutDuplicateMark(words, after)
+    if (text.isEmpty() || joined) return text
+    val prefix = if (before != null && !before.isWhitespace() && before !in "([{«“‘'’¿¡" &&
+        (text.first() !in CLOSING || text.startsWithFraction())) " " else ""
+    val suffix = if (after == null || (!after.isWhitespace() && after !in CLOSING)) " " else ""
+    return prefix + text + suffix
+}
+
+private fun withoutDuplicateMark(words: String, after: Char?): String {
+    if (after == null || after !in MARKS) return words
+    return if (words.lastOrNull() == after || words.endsWith('.')) words.dropLast(1).trimEnd() else words
+}
+
 /** A spoken correction replaces the selection exactly. Preserve spaces the editor selected. */
-internal fun spokenReplacement(selected: String, replacement: String): String {
+internal fun spokenReplacement(selected: String, replacement: String, before: Char? = null, after: String = ""): String {
     val core = selected.trim()
     if (core.isEmpty()) return replacement.trim()
-    val raw = replacement.trim()
-    // Only strip a recognizer's sentence ending. Symbols in names,
-    // amounts and percentages belong to the replacement.
-    val bare = raw.trimEnd { it.isWhitespace() || it in ".!?…。，！？؟।" }
+    val raw = withoutDuplicateMark(replacement.trim(), after.firstOrNull())
+    val bare = spokenFragment(raw)
     val words = when {
-        token.matches(core) && token.matches(bare) -> matchCase(core, bare)
+        token.matches(core) && (speechTokens(bare).singleOrNull() != null || amount.matches(bare)) ->
+            fitSymbols(matchCase(core, bare), before, after)
         core.first().isUpperCase() -> raw.replaceFirstChar(Char::uppercase)
         else -> raw
     }
@@ -200,6 +258,7 @@ internal fun spokenReplacement(selected: String, replacement: String): String {
 
 private fun matchCase(original: String, raw: String) = when {
     original.first().isUpperCase() -> raw.replaceFirstChar(Char::uppercase)
-    original.first().isLowerCase() && raw.drop(1).none(Char::isUpperCase) -> raw.replaceFirstChar(Char::lowercase)
+    original.first().isLowerCase() && raw.drop(1).none { it.isUpperCase() || it == '+' || it == '#' } ->
+        raw.replaceFirstChar(Char::lowercase)
     else -> raw
 }

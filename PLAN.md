@@ -74,8 +74,11 @@
   Limit recording to ten minutes. A hold on the plain mic
   in Tools records until release. Holding the shared mic opens Settings.
 - Offer a mic and keyboard beside word suggestions, even with no matches.
+  Scroll long alternatives horizontally on one line. Keep both buttons fixed.
   Isolate the next utterance for the highlighted word. Preserve surrounding
   punctuation, discard cancelled and stale results, and resume listening.
+  Keep signs and units in spoken amounts once, including when only the
+  number was selected. Preserve decimal separators.
   Never append or auto-send the correction.
 - Keep word edits anchored if a revised transcript drops a filler or
   adds words before the edit. Preserve following words and punctuation.
@@ -93,6 +96,8 @@
 - On a cursor tap in the inserted phrase, prefer speech alternatives
   for that word when available. Dictating over a selection replaces it
   in place. Keep recognition alternatives in memory only for this field.
+  Respect adjacent spaces and punctuation on insertion. Move punctuation
+  typed next ahead of a space Keys added.
 - Ignore silence and discard pending speech when the field changes.
 
 # Android review while typing, 2026-12-21
