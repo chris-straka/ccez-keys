@@ -1566,7 +1566,11 @@ mod app {
                 let want = if tag == -2 { ccez_keys_core::WordStatus::Learning } else { ccez_keys_core::WordStatus::Known };
                 let now = app.engine.word_status(lang.clone(), key.clone());
                 let next = if now == want { ccez_keys_core::WordStatus::New } else { want };
-                app.engine.set_word_status(lang.clone(), key.clone(), next);
+                if next == ccez_keys_core::WordStatus::Learning {
+                    app.engine.learn_usage(lang.clone(), key, lookup.word, lookup.sentence);
+                } else {
+                    app.engine.set_word_status(lang.clone(), key, next);
+                }
                 let e = app.engine.clone();
                 std::thread::spawn(move || {
                     let _ = e.sync_words("ccez-keys-mac".into());

@@ -1,3 +1,9 @@
+# Learning in context
+
+A deliberate Learning tap can queue the displayed translation for Words.
+Raw input and private keyboard fields stay out. Launcher passes its reviewed
+example through the same offline sync.
+
 # Launcher review storage, 2026-12-29
 
 - The shared core maps existing offline sense IDs to Words IDs. Launcher

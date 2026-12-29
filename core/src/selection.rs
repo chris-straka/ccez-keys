@@ -67,7 +67,29 @@ impl Engine {
     }
 
     pub fn learn_selection(&self, lang: String, text: String) -> bool {
-        self.save_selection(lang, &text, 1).is_some()
+        self.save_selection(lang, &text, 1, None).is_some()
+    }
+
+    /// A deliberate save from a displayed example. The selected form stays
+    /// separate from the dictionary headword when it goes to Words.
+    pub fn learn_sentence_word(&self, lang: String, text: String, sentence: String) -> bool {
+        self.save_selection(lang, &text, 1, Some(sentence))
+            .is_some()
+    }
+
+    pub fn learn_usage(&self, lang: String, word: String, term: String, sentence: String) {
+        if crate::text::looks_secret(sentence.clone()) {
+            self.set_word_status(lang, word, WordStatus::Learning);
+        } else if let Some(head) = self.learn.words.headword(&lang, &word, None) {
+            if self
+                .learn
+                .statuses
+                .learn_in(&lang, &head, &term, &sentence)
+                .is_err()
+            {
+                self.set_word_status(lang, word, WordStatus::Learning);
+            }
+        }
     }
 }
 
@@ -86,7 +108,7 @@ impl Engine {
 
     /// Return the saved form so an early translation matches the later review.
     pub fn learn_phrase(&self, lang: String, text: &str) -> Option<String> {
-        self.save_selection(lang, text, PHRASE_WORDS)
+        self.save_selection(lang, text, PHRASE_WORDS, None)
     }
 
     fn resolve_selection(&self, text: &str, limit: usize) -> Option<SelectedWord> {
@@ -144,7 +166,13 @@ impl Engine {
     }
 
     /// Saving twice never toggles a word off or resets a review.
-    fn save_selection(&self, lang: String, text: &str, limit: usize) -> Option<String> {
+    fn save_selection(
+        &self,
+        lang: String,
+        text: &str,
+        limit: usize,
+        sentence: Option<String>,
+    ) -> Option<String> {
         let word = clean(text, limit)?;
         if lang == "en"
             || !self
@@ -154,7 +182,11 @@ impl Engine {
             return None;
         }
         if self.word_status(lang.clone(), word.clone()) != WordStatus::Learning {
-            self.set_word_status(lang.clone(), word.clone(), WordStatus::Learning);
+            if let Some(sentence) = sentence {
+                self.learn_usage(lang.clone(), word.clone(), word.clone(), sentence);
+            } else {
+                self.set_word_status(lang.clone(), word.clone(), WordStatus::Learning);
+            }
         }
         if self.word_status(lang.clone(), word.clone()) != WordStatus::Learning {
             return None;
@@ -318,6 +350,11 @@ mod tests {
         assert!(!engine.learn_selection("en".into(), selected.word.clone()));
         assert!(!engine.learn_selection("xxx".into(), selected.word.clone()));
         assert!(!engine.learn_selection("fr".into(), "deux mots".into()));
+        assert!(engine.learn_sentence_word(
+            "fr".into(),
+            selected.word.clone(),
+            "Voici une épingle.".into()
+        ));
         for _ in 0..2 {
             assert!(engine.learn_selection("fr".into(), selected.word.clone()));
         }

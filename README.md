@@ -10,6 +10,11 @@ learning, skips words you already know, and
 lets you mark words Learning or Known in the same list ccez-tube,
 ccez-lang and ccez-llm use (ccez-words).
 
+When you choose Learning on a translated word or camera line, the selected
+form and short displayed line can go to Words and its AI to prioritize
+that meaning with a new example. The keyboard excludes private fields,
+AI-disabled fields and the original text being typed.
+
 The [review line](docs/layout.html#review-typing) shows due words first.
 When you're caught up, it cycles through your other Learning words.
 Extra practice skips words graded since local midnight, including reviews

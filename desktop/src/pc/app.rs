@@ -31,6 +31,7 @@ struct Card {
     lang: String,
     key: String,
     text: String,
+    sentence: String,
     head: String,
     sub: String,
     meaning: String,
@@ -236,7 +237,8 @@ impl App {
             ccez_keys_core::WordStatus::Known => 2,
             _ => 0,
         };
-        self.card = Some(Card { lang: row.lang.clone(), key, text: tok.text.clone(), head, sub, meaning, status });
+        let sentence = row.toks.iter().map(|t| t.text.as_str()).collect();
+        self.card = Some(Card { lang: row.lang.clone(), key, sentence, text: tok.text.clone(), head, sub, meaning, status });
         self.preview.touch(Instant::now());
     }
 
@@ -244,7 +246,11 @@ impl App {
         let Some(c) = self.card.take() else { return };
         let now = self.engine.word_status(c.lang.clone(), c.key.clone());
         let next = if now == want { ccez_keys_core::WordStatus::New } else { want };
-        self.engine.set_word_status(c.lang.clone(), c.key.clone(), next);
+        if next == ccez_keys_core::WordStatus::Learning {
+            self.engine.learn_usage(c.lang, c.key, c.text, c.sentence);
+        } else {
+            self.engine.set_word_status(c.lang, c.key, next);
+        }
         let e = self.engine.clone();
         std::thread::spawn(move || {
             let _ = e.sync_words("ccez-keys-desktop".into());
