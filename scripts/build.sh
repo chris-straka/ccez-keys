@@ -21,9 +21,9 @@ ONCE=()
 (cd android && ./gradlew --console=plain -q ${ONCE[@]+"${ONCE[@]}"} assembleRelease)
 APK=android/app/build/outputs/apk/release/app-release.apk
 # aapt expands and renames .gz assets. Make sure every page still opens
-# at the path HanBook uses and the bytes survived packaging unchanged.
-for page in android/app/src/main/assets/inspect/*.bin; do
-  unzip -p "$APK" "assets/inspect/${page##*/}" | cmp - "$page"
+# at the path the keyboard uses and the bytes survived packaging unchanged.
+for page in android/app/src/main/assets/{furigana.bin,inspect/*.bin}; do
+  unzip -p "$APK" "${page#android/app/src/main/}" | cmp - "$page"
 done
 echo "built $APK ($CCEZ_KEYS_VERSION_NAME)"
 [ "${NO_INSTALL:-}" = 1 ] && exit 0

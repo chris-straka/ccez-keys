@@ -111,6 +111,9 @@ android {
         assets.directories.add(dataDir.asFile.absolutePath)
     }
 
+    // These tables already contain gzip pages. Let AssetManager seek
+    // directly to a word's page without inflating the entire index.
+    androidResources { noCompress += "bin" }
     packaging { resources.excludes += "/META-INF/{AL2.0,LGPL2.1}" }
 }
 
