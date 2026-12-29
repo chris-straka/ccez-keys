@@ -40,6 +40,15 @@ from [Tatoeba](https://tatoeba.org)'s sentences (CC BY 2.0 FR).
   **cjk-decomp** (Gavin Grover, fork by Aaron Madlon-Kay), MIT, and
   **Unihan** (Unicode 17.0.0), © Unicode, Inc., Unicode License V3.
 
+## Japanese word cards
+
+`scripts/card-furigana.py` groups the multi-part readings from
+[JmdictFurigana](https://github.com/Doublevil/JmdictFurigana) by Doublevil
+into pages for offline lookup. The data come from JMdict, copyright
+the Electronic Dictionary Research and Development Group, via Launcher.
+The [packaged notice](android/app/src/main/assets/licences/furigana.txt)
+includes the source revision and CC BY-SA 4.0 licence.
+
 ## Android Inspect
 
 `scripts/inspect-data.py` builds the tables under `android/app/src/main/assets/inspect/`.

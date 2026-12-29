@@ -7,10 +7,14 @@
 - Send only saved Learning phrases, never a surrounding sentence or
   unsaved selection. See [Mac Learning](docs/mac.md#add-word-to-learning).
 
-# Android preview line, 2026-12-27
+# Android preview line and word cards, 2026-12-28
 
 - No furigana or pinyin in the line, review words included. The word is
   plain and centered. Tap it: the card has the reading.
+- Japanese review and preview cards match Launcher's pink and blue
+  furigana to the kanji below. Skip plain kana when alternating colors.
+  Split adjacent kanji only on an exact offline spelling and reading
+  match. Otherwise keep the core's groups.
 
 # Android updates and reviews, 2026-12-22
 

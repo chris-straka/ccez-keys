@@ -93,8 +93,12 @@ data class CardView(
     /** Keep the reading tied to this sentence. Copy and vocabulary always use the original spelling. */
     val context: String? = null,
     val marked: String? = null,
+    val furigana: List<Ruby> = emptyList(),
 ) {
     val pronunciation get() = marked ?: word
+    val headword get() = card?.lemma?.ifEmpty { null } ?: lemma.ifEmpty { word }
+    val headReading get() = card?.reading?.takeIf { it.isNotBlank() && it != headword }
+        ?: reading.takeUnless { lang == "ja" && headword != word }.orEmpty()
 }
 
 /**
@@ -607,6 +611,7 @@ class Strip(private val ui: UiState) {
             val card = engine.wordCard(lang, word, "")
             val reading = card?.reading?.takeIf { it.isNotEmpty() && it != word }.orEmpty()
             val view = CardView(lang, word, card?.lemma.orEmpty(), card, null, reading, article = Review.article(word, card?.article.orEmpty()), review = true)
+                .withFurigana { app.assets.open("furigana.bin") }
             // Only if that word is still the one to review.
             withContext(Dispatchers.Main) {
                 if (cardCurrent(view, null, ui.review)) {
@@ -654,7 +659,6 @@ class Strip(private val ui: UiState) {
         val canAsk = ai && context.isNotBlank() && app.flag("learning.refine")
         app.scope.launch {
             val card = engine.wordCard(lang, w.text, w.lemma)?.let { c -> c.copy(meanings = inContext(c.meanings, said)) }
-            // The reading as a single line for the card.
             val reading = w.reading(lang)
             val aiKey = if (known == null && canAsk && openedIn == field) Secrets.get(app) else null
             // The word before it in the line, for its article.
@@ -664,6 +668,7 @@ class Strip(private val ui: UiState) {
             val article = articleFrom(lang, before, card?.lemma?.ifEmpty { null } ?: w.text)
             val view = CardView(lang, w.text, w.lemma, card, null, reading, cached.here, cached.note,
                 asking = aiKey != null, article = article, context = context, marked = cached.marked)
+                .withFurigana { app.assets.open("furigana.bin") }
             // Only if the word is still on the line (typing may have moved it on meanwhile).
             val shown = withContext(Dispatchers.Main) { (openedIn == field && cardCurrent(view, ui.strip, null)).also { if (it) ui.card = view } }
             if (!shown) return@launch

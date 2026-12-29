@@ -1372,6 +1372,7 @@ private fun Licences(back: () -> Unit) {
         Triple("Wiktionary", "German capitals · via kaikki.org", "CC BY-SA 4.0"),
         Triple("Tatoeba", "Next words, joined words · tatoeba.org", "CC BY 2.0 FR"),
         Triple("Unihan", "Hanzi readings · Unicode", "Unicode v3"),
+        Triple("JmdictFurigana", "Doublevil · JMdict (EDRDG)", "CC BY-SA 4.0"),
         Triple("Make Me a Hanzi", "Components and strokes", "LGPL 3+ · Arphic"),
         Triple("UniFFI", "Rust ↔ Kotlin · Mozilla", "MPL 2.0"),
         Triple("Cohere Transcribe 2 Nano", "Dictation · Cohere", "Apache 2.0"),

@@ -13,6 +13,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import uk.ccez.keys.core.Ruby
 import kotlin.math.roundToInt
@@ -45,6 +46,15 @@ internal fun rubyStarts(baseWidths: List<Float>, rubyWidths: List<Float>, gap: F
     return starts
 }
 
+/** Match Launcher's Japanese cards. Plain kana don't advance the alternation. */
+internal fun furiganaColors(parts: List<Ruby>): List<Color> {
+    var index = 0
+    return parts.map {
+        if (it.rt.isEmpty()) Ink
+        else if (index++ % 2 == 0) Color(0xFFFFAEC1) else Color(0xFF98CFFF)
+    }
+}
+
 /**
  * A word with its readings placed over each kanji run: readings sit in a band
  * over the bases at the positions from [rubyStarts], shifted right so nothing
@@ -60,15 +70,18 @@ fun RubyWord(
     rubyColor: Color,
     rubySize: TextUnit,
     modifier: Modifier = Modifier,
+    paired: Boolean = false,
 ) {
+    val inks = if (paired) furiganaColors(parts) else null
     Layout(
         content = {
-            for (p in parts) {
-                Text(p.text, color = color, fontSize = fontSize, fontWeight = fontWeight, maxLines = 1)
+            for ((i, p) in parts.withIndex()) {
+                Text(p.text, color = inks?.get(i) ?: color, fontSize = fontSize, fontWeight = fontWeight, maxLines = 1)
             }
-            for (p in parts) {
+            for ((i, p) in parts.withIndex()) {
                 if (p.rt.isNotEmpty()) {
-                    Text(p.rt, color = rubyColor, fontSize = rubySize, lineHeight = 11.sp, maxLines = 1)
+                    Text(p.rt, color = inks?.get(i) ?: rubyColor, fontSize = rubySize,
+                        lineHeight = if (paired) 1.25.em else 11.sp, maxLines = 1)
                 }
             }
         },
@@ -84,14 +97,19 @@ fun RubyWord(
                 rubies[i] = measurables[ri++].measure(loose)
             }
         }
-        val baseWidths = bases.map { it.width.toFloat() }
+        // Give wide readings their own space on a card so しょう stays
+        // directly above 相 even when the previous reading is also wide.
+        val widths = bases.mapIndexed { i, base ->
+            val ruby = rubies[i]
+            if (paired && ruby != null) maxOf(base.width, ruby.width + 2.dp.roundToPx()) else base.width
+        }
         val rubyWidths = rubies.map { (it?.width ?: 0).toFloat() }
-        val starts = rubyStarts(baseWidths, rubyWidths, 1.dp.toPx())
+        val starts = rubyStarts(widths.map { it.toFloat() }, rubyWidths, 1.dp.toPx())
 
         val minRubyStart = rubies.indices.filter { rubies[it] != null }.minOfOrNull { starts[it] } ?: 0f
         val shift = -minOf(0f, minRubyStart)
         val shiftPx = shift.roundToInt()
-        val basesTotal = bases.sumOf { it.width }
+        val basesTotal = widths.sum()
         val lastRubyEnd = rubies.indices.filter { rubies[it] != null }
             .maxOfOrNull { (shift + starts[it]).roundToInt() + rubies[it]!!.width } ?: 0
         val width = maxOf(shiftPx + basesTotal, lastRubyEnd)
@@ -117,9 +135,9 @@ fun RubyWord(
                 r.placeRelative((shift + starts[i]).roundToInt(), bandH - r.height)
             }
             var x = shiftPx
-            for (b in bases) {
-                b.placeRelative(x, bandH)
-                x += b.width
+            for ((i, b) in bases.withIndex()) {
+                b.placeRelative(x + (widths[i] - b.width) / 2, bandH)
+                x += widths[i]
             }
         }
     }

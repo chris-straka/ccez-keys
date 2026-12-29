@@ -1,0 +1,15 @@
+Japanese word card readings (furigana.bin)
+
+JMdict copyright the Electronic Dictionary Research and Development Group.
+https://www.edrdg.org/edrdg/licence.html
+
+Furigana alignments by Doublevil, JmdictFurigana 2.3.1+2026-12-25,
+based on JMdict. https://github.com/Doublevil/JmdictFurigana
+
+Keys selects the multi-part readings from Launcher's tab-separated
+export and groups them into compressed pages for offline lookup.
+https://github.com/chris-straka/ccez-launcher/blob/14916f8cd52263066039e9c2550e0f03c0175e77/app/src/main/assets/letter-readings.tsv.gz
+
+These data are distributed under the Creative Commons
+Attribution-ShareAlike 4.0 International licence.
+https://creativecommons.org/licenses/by-sa/4.0/

@@ -126,6 +126,10 @@ svg.i.dictation { width: 24px; height: 24px; }
 #word-arabic .word { margin: 0 0 0 auto; padding-right: 8px; font-weight: 500; }
 .card small, .card .pronunciation { color: #c1bcc4; font-size: 13px; font-weight: 400; }
 .card .pronunciation { color: #ffad93; font-size: 15px; }
+.card .word[lang="ja"] { display: flex; align-items: end; }
+.card .word ruby { display: flex; flex-direction: column-reverse; align-items: center; color: #ffaec1; }
+.card .word ruby:nth-of-type(even) { color: #98cfff; }
+.card .word rt { font-size: 15px; font-weight: 400; padding-inline: 1px; }
 .card .mean { font-size: 17px; line-height: 1.35; height: 84px; overflow-y: auto; }
 #word-arabic .mean { text-align: right; direction: ltr; }
 .card .acts { border-top: 1px solid #39373e; padding-top: 10px; }
@@ -381,6 +385,18 @@ svg.i.dictation { width: 24px; height: 24px; }
         </div>
       </div>
       <figcaption><b>Arabic preview</b>English reads left to right and lines up on the right, as on the word card.</figcaption>
+    </figure>
+    <figure id="word-japanese">
+      <div class="study"><div class="card">
+        <div class="top">
+          <span class="word" lang="ja"><ruby>首<rt>しゅ</rt></ruby><ruby>相<rt>しょう</rt></ruby></span>
+          <span class="action play"><svg class="i"><use href="#spk"/></svg></span>
+          <span class="action"><svg class="i"><use href="#dup"/></svg></span>
+        </div>
+        <div class="mean">prime minister<br><small>noun</small></div>
+        <div class="acts"><button aria-pressed="true" aria-label="Learning" title="Learning">🌱</button><button aria-pressed="false" aria-label="Known" title="Known">🧠</button><span><svg class="i"><use href="#book"/></svg></span><span class="ai"><svg class="i"><use href="#spark"/></svg></span></div>
+      </div></div>
+      <figcaption><b>Word card · Japanese</b>Each reading matches the kanji below it. Kana in the word stay white.</figcaption>
     </figure>
     <figure id="word-cards">
       <div class="study"><div class="card">

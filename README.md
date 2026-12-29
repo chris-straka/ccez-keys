@@ -6,7 +6,7 @@ the Rust core. The command-line tool is still `keys`.
 
 An Android keyboard for learning languages while you type. As you write,
 a strip above the suggestions shows your sentence in a language you're
-learning (furigana, pinyin, sound), skips words you already know, and
+learning, skips words you already know, and
 lets you mark words Learning or Known in the same list ccez-tube,
 ccez-lang and ccez-llm use (ccez-words).
 
@@ -135,6 +135,11 @@ word for speech and a Japanese or Chinese reading above your thumb. Keys
 speaks the word automatically when the phone is quiet. During playback
 or a call, tap the peach speaker to hear it. A short flick or a longer
 swipe in either direction closes the card.
+
+On [Japanese cards](docs/layout.html#word-japanese), furigana match the
+kanji underneath in alternating pink and blue, just like Launcher.
+In 首相, しゅ goes with 首 and しょう with 相. A shared reading like きょう
+stays over both characters in 今日. Kana in the word stay white.
 
 On [a word card](docs/layout.html#word-cards), tap 🌱 for Learning or 🧠 for
 Known. Tap the selected status again to clear it. Tap the magnifying glass
