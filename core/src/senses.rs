@@ -1,4 +1,4 @@
-//! Optional Launcher cards. One Learning headword can have several contexts.
+//! Launcher cards. One Learning headword can have several contexts.
 //! Their content and FSRS steps live together on this device, outside word sync.
 use crate::{Engine, Grade, HomeGrade, LearningWord, ScreenWord, home::pick, review::Review};
 use serde::{Deserialize, Serialize};
@@ -11,6 +11,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 pub struct HomeCard {
     pub face: ScreenWord,
     pub sense: Option<HomeSense>,
+    #[uniffi(default = false)]
+    pub other_meanings: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, uniffi::Record, Serialize, Deserialize)]
@@ -20,6 +22,8 @@ pub struct HomeSense {
     pub id: u64,
     pub meaning: String,
     pub examples: Vec<HomeExample>,
+    #[uniffi(default = false)]
+    pub known: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, uniffi::Record, Serialize, Deserialize)]
@@ -28,10 +32,15 @@ pub struct HomeExample {
     pub translation: String,
     pub form: String,
     pub focus: String,
+    #[serde(default)]
+    #[uniffi(default = None)]
+    pub picture: Option<u64>,
 }
 
 #[derive(Deserialize)]
 struct SavedSense {
+    #[serde(default)]
+    known: bool,
     id: u64,
     meaning: String,
     #[serde(flatten)]
@@ -52,7 +61,7 @@ impl From<SavedSense> for HomeSense {
             SavedExamples::Legacy { line, translation } =>
                 vec![HomeExample { line, translation, ..Default::default() }],
         };
-        Self { id: row.id, meaning: row.meaning, examples }
+        Self { id: row.id, meaning: row.meaning, examples, known: row.known }
     }
 }
 
@@ -71,6 +80,13 @@ pub fn sense_terms(meaning: String) -> Vec<String> {
 struct Deck {
     last_id: u64,
     words: HashMap<String, Vec<HomeSense>>,
+    // An explicit restore is a lasting choice, even after another sync.
+    #[serde(default)]
+    restored: HashSet<String>,
+    // Only automatically added siblings wait. MAX until the previous card
+    // is graded, then its first grade time. Later grades never reset this.
+    #[serde(default)]
+    waiting: HashMap<u64, u64>,
 }
 
 pub(crate) struct Senses {
@@ -108,22 +124,130 @@ impl Engine {
     }
 }
 
-/// Keep synonyms on the same card. Only the learner confirms a split.
+/// Drafts for a manual edit. Commas group labels and semicolons divide senses.
 #[uniffi::export]
 pub fn sense_drafts(meaning: String) -> Vec<HomeSense> {
     let mut rows: Vec<_> = meaning.split([';', '；']).map(str::trim).filter(|s| !s.is_empty())
-        .map(|s| HomeSense { id: 0, meaning: s.to_owned(), examples: vec![HomeExample::default()] })
+        .map(|s| HomeSense { id: 0, known: false, meaning: s.to_owned(), examples: vec![HomeExample::default()] })
         .collect();
     if rows.is_empty() {
-        rows.push(HomeSense { id: 0, meaning: String::new(), examples: vec![HomeExample::default()] });
+        rows.push(HomeSense { id: 0, known: false, meaning: String::new(), examples: vec![HomeExample::default()] });
     }
     rows
+}
+
+#[derive(Deserialize)]
+struct Prepared {
+    lang: String,
+    word: String,
+    cards: Vec<HomeSense>,
+}
+
+impl Senses {
+    fn commit(&mut self, next: Deck) -> bool {
+        if self.unreadable { return false; }
+        let tmp = self.path.with_extension("tmp");
+        let save = || -> std::io::Result<()> {
+            std::fs::create_dir_all(self.path.parent().unwrap())?;
+            let file = std::fs::File::create(&tmp)?;
+            serde_json::to_writer(&file, &next)?;
+            file.sync_all()?;
+            std::fs::rename(&tmp, &self.path)
+        };
+        if save().is_err() {
+            return false;
+        }
+        self.deck = next;
+        true
+    }
+
+    fn release_after_grade(&mut self, key: &str, id: u64, now: u64) {
+        let Some(rows) = self.deck.words.get(key) else { return };
+        let Some(pair) = rows.windows(2).find(|pair| pair[0].id == id) else { return };
+        let sibling = pair[1].id;
+        if self.deck.waiting.get(&sibling) == Some(&u64::MAX) {
+            let mut next = self.deck.clone();
+            next.waiting.insert(sibling, now);
+            self.commit(next);
+        }
+    }
+}
+
+impl Deck {
+    fn missing(&self, key: &str) -> bool {
+        !self.words.contains_key(key) && !self.restored.contains(key)
+    }
+
+    fn ready(&self, id: u64, day_start: u64, now: u64) -> bool {
+        self.waiting.get(&id).is_none_or(|&at| at < day_start || at.saturating_add(86_400) <= now)
+    }
+
+    fn prepare(&mut self, key: String, mut rows: Vec<HomeSense>) -> bool {
+        if !self.missing(&key) || !(1..=4).contains(&rows.len()) { return false; }
+        let mut labels = HashSet::new();
+        let mut lines = HashSet::new();
+        for row in &rows {
+            let terms = sense_terms(row.meaning.clone());
+            if row.id != 0 || row.known || !(1..=3).contains(&terms.len()) ||
+                !(2..=4).contains(&row.examples.len()) || terms.join(", ") != row.meaning ||
+                terms.iter().any(|t| !labels.insert(t.to_lowercase()) ||
+                    !row.examples.iter().any(|e| e.focus == *t)) ||
+                row.examples.iter().any(|e| e.form.trim().is_empty() || !e.line.contains(&e.form) ||
+                    e.translation.trim().is_empty() || !terms.contains(&e.focus) || !lines.insert(e.line.to_lowercase())) {
+                return false;
+            }
+        }
+        if self.last_id.checked_add(rows.len() as u64 - 1).is_none() { return false; }
+        for row in rows.iter_mut().skip(1) {
+            self.last_id += 1;
+            row.id = self.last_id;
+            self.waiting.insert(row.id, u64::MAX);
+        }
+        self.words.insert(key, rows);
+        true
+    }
 }
 
 #[uniffi::export]
 impl Engine {
     pub fn home_senses(&self, lang: String, word: String) -> Vec<HomeSense> {
         self.senses().deck.words.get(&head(&lang, &word)).cloned().unwrap_or_default()
+    }
+
+    pub fn missing_home_senses(&self) -> Vec<LearningWord> {
+        let words = self.learning_words();
+        let local = self.senses();
+        if local.unreadable { return vec![]; }
+        words.into_iter().filter(|w| local.deck.missing(&head(&w.lang, &w.word))).collect()
+    }
+
+    /// Re-check the learning list and local edits after the network trip.
+    /// One atomic save per batch, never a write to the shared word schedule.
+    pub fn import_home_senses(&self, json: String) -> u32 {
+        let Ok(batch) = serde_json::from_str::<Vec<Prepared>>(&json) else { return 0 };
+        let learning: HashSet<_> = self.learning_words().iter().map(|w| head(&w.lang, &w.word)).collect();
+        let mut local = self.senses();
+        let mut next = local.deck.clone();
+        let mut count = 0;
+        for item in batch {
+            let key = head(&item.lang, &item.word);
+            if learning.contains(&key) && next.prepare(key, item.cards) { count += 1; }
+        }
+        if count > 0 && local.commit(next) { count } else { 0 }
+    }
+
+    /// Retire one card locally. The last active meaning uses Mark word known.
+    pub fn mark_home_meaning_known(&self, lang: String, word: String, id: u64) -> bool {
+        let mut local = self.senses();
+        let mut next = local.deck.clone();
+        let Some(rows) = next.words.get_mut(&head(&lang, &word)) else { return false };
+        if !rows.iter().any(|s| !s.known && s.id != id) { return false; }
+        let Some(i) = rows.iter().position(|s| !s.known && s.id == id) else { return false };
+        rows[i].known = true;
+        if let Some(sibling) = rows[i + 1..].iter().find(|s| !s.known) {
+            next.waiting.remove(&sibling.id);
+        }
+        local.commit(next)
     }
 
     /// An empty list restores the shared original with its grade intact.
@@ -138,7 +262,9 @@ impl Engine {
         }
         let mut next = local.deck.clone();
         let key = head(&lang, &word);
-        let mut ids: HashSet<_> = next.words.remove(&key).unwrap_or_default().into_iter().map(|s| s.id).collect();
+        let old = next.words.remove(&key).unwrap_or_default();
+        let mut ids: HashSet<_> = old.iter().map(|s| s.id).collect();
+        if !rows.is_empty() && rows.iter().all(|s| s.known) { return false; }
         let mut meanings = HashSet::new();
         let mut lines = HashSet::new();
         let split = rows.len() > 1;
@@ -161,7 +287,7 @@ impl Engine {
                 }
             }
             if row.id == 0 {
-                if !split { continue; }
+                if !split || ids.remove(&0) { continue; }
                 let Some(id) = next.last_id.checked_add(1) else { return false };
                 next.last_id = id;
                 row.id = id;
@@ -169,22 +295,23 @@ impl Engine {
                 return false;
             }
         }
+        // Editing text keeps the spacing. Removing a prerequisite should
+        // never leave a later meaning waiting for an impossible grade.
+        for row in &old {
+            if next.waiting.contains_key(&row.id) {
+                let before = |set: &[HomeSense]| set.windows(2)
+                    .find(|pair| pair[1].id == row.id && !pair[0].known).map(|pair| pair[0].id);
+                if before(&rows).is_none() || before(&old) != before(&rows) {
+                    next.waiting.remove(&row.id);
+                }
+            }
+        }
         if !rows.is_empty() {
             next.words.insert(key, rows);
+        } else {
+            next.restored.insert(key);
         }
-        let tmp = local.path.with_extension("tmp");
-        let save = || -> std::io::Result<()> {
-            std::fs::create_dir_all(local.path.parent().unwrap())?;
-            let file = std::fs::File::create(&tmp)?;
-            serde_json::to_writer(&file, &next)?;
-            file.sync_all()?;
-            std::fs::rename(&tmp, &local.path)
-        };
-        if save().is_err() {
-            return false;
-        }
-        local.deck = next;
-        true
+        local.commit(next)
     }
 
     pub fn home_card(&self, turn: u64, skip: Option<HomeCard>, day_start: u64) -> Option<HomeCard> {
@@ -192,7 +319,7 @@ impl Engine {
         if local.deck.words.is_empty() {
             drop(local);
             let skip = skip.map(|c| LearningWord { lang: c.face.lang, word: c.face.word });
-            return self.home_review(turn, skip, day_start).map(|face| HomeCard { face, sense: None });
+            return self.home_review(turn, skip, day_start).map(|face| HomeCard { face, sense: None, other_meanings: false });
         }
         let languages = self.home_languages()?;
         let now = SystemTime::now().duration_since(UNIX_EPOCH).ok()?.as_secs();
@@ -204,6 +331,7 @@ impl Engine {
         for w in self.learning_words() {
             if let Some(rows) = local.deck.words.get(&head(&w.lang, &w.word)) {
                 for row in rows {
+                    if row.known || !local.deck.ready(row.id, day_start, now) { continue; }
                     let key = row.key(&w.word);
                     parents.insert((w.lang.clone(), key.clone()), (w.word.clone(), row));
                     words.push(LearningWord { lang: w.lang.clone(), word: key });
@@ -218,9 +346,11 @@ impl Engine {
             Some((word, row)) => (word, Some(row.clone())),
             None => (key, None),
         };
+        let other_meanings = local.deck.words.get(&head(&lang, &word))
+            .is_some_and(|rows| rows.iter().filter(|s| !s.known).count() > 1);
         drop(local);
         let (shown, meaning, tags) = self.word_face(&lang, &word);
-        Some(HomeCard { face: ScreenWord { lang, word, shown, meaning, tags }, sense })
+        Some(HomeCard { face: ScreenWord { lang, word, shown, meaning, tags }, sense, other_meanings })
     }
 
     pub fn grade_home_sense(&self, lang: String, word: String, id: u64, grade: Grade,
@@ -228,18 +358,25 @@ impl Engine {
         let now = SystemTime::now().duration_since(UNIX_EPOCH).ok()?.as_secs();
         let mins = self.lock().settings.get("learning.comeback").and_then(|v| v.as_u64()).unwrap_or(2);
         let mut local = self.senses();
-        if id == 0 || !local.deck.words.get(&head(&lang, &word))?.iter().any(|s| s.id == id) {
+        let parent = head(&lang, &word);
+        if !local.deck.words.get(&parent)?.iter().any(|s| s.id == id && !s.known) {
             return None;
         }
-        let key = slot(id);
-        if let Some(original) = original {
-            if !original.matches(&lang, &key) {
-                return None;
+        let grade = if id == 0 {
+            if let Some(original) = original {
+                if !original.matches(&lang, &word) { return None; }
+                self.correct_home_grade(original, grade)?
+            } else {
+                self.grade_home_word(lang, word, grade)?
             }
-            local.schedule.correct_home(&original, grade).ok()?.map(Arc::new)
+        } else if let Some(original) = original {
+            if !original.matches(&lang, &slot(id)) { return None; }
+            Arc::new(local.schedule.correct_home(&original, grade).ok()??)
         } else {
-            local.schedule.grade_home(lang, key, grade, now, mins * 60).ok().map(Arc::new)
-        }
+            Arc::new(local.schedule.grade_home(lang, slot(id), grade, now, mins * 60).ok()?)
+        };
+        local.release_after_grade(&parent, id, now);
+        Some(grade)
     }
 }
 
@@ -270,9 +407,9 @@ mod tests {
         let mut rows = sense_drafts("to obstruct, to hinder".into());
         assert_eq!(rows.len(), 1);
         rows[0].examples = vec![
-            HomeExample { line: "Un arbre entrave la circulation.".into(), form: "entrave".into(),
+            HomeExample { picture: None, line: "Un arbre entrave la circulation.".into(), form: "entrave".into(),
                 focus: "to obstruct".into(), translation: "A tree is obstructing traffic.".into() },
-            HomeExample { line: "La neige entrave les recherches.".into(), form: "entrave".into(),
+            HomeExample { picture: None, line: "La neige entrave les recherches.".into(), form: "entrave".into(),
                 focus: "to hinder".into(), translation: "Snow is hindering the search.".into() },
         ];
         assert!(e.save_home_senses(l(), w(), rows.clone()));
@@ -339,6 +476,71 @@ mod tests {
         assert!(e.save_home_senses(lang(), word(), vec![]));
         assert!(e.grade_home_sense(lang(), word(), b.id, Grade::Easy, None).is_none());
         assert!(e.home_card(0, None, 0).is_none());
+        let _ = std::fs::remove_dir_all(path);
+    }
+
+    #[test]
+    fn prepared_cards_preserve_history_and_space_only_new_meanings() {
+        let path = std::env::temp_dir().join(format!("keys-prepared-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&path);
+        let open = || Engine::new(path.to_string_lossy().into_owned());
+        let e = open();
+        let l = || "fr".to_owned();
+        let w = || "voler".to_owned();
+        e.set_setting("languages.learning".into(), r#"["fr"]"#.into()).unwrap();
+        e.set_setting("learning.screen".into(), "1".into()).unwrap();
+        let batch = serde_json::json!([{"lang":"fr","word":"voler","cards":[
+            {"id":0,"meaning":"to fly","examples":[
+                {"form":"vole","focus":"to fly","line":"Un oiseau vole.","translation":"A bird is flying.","picture":5},
+                {"form":"vole","focus":"to fly","line":"Il vole haut.","translation":"He flies high."}]},
+            {"id":0,"meaning":"to steal","examples":[
+                {"form":"vole","focus":"to steal","line":"Elle vole une pomme.","translation":"She steals an apple."},
+                {"form":"volé","focus":"to steal","line":"On a volé ma montre.","translation":"My watch was stolen."}]}]}]);
+        assert_eq!(e.import_home_senses(batch.to_string()), 0);
+        e.set_word_status(l(), w(), WordStatus::Learning);
+        let mut bad = batch.clone();
+        bad[0]["cards"][0]["examples"][0]["focus"] = serde_json::json!("to steal");
+        assert_eq!(e.import_home_senses(bad.to_string()), 0);
+        assert_eq!(e.missing_home_senses().len(), 1);
+        assert_eq!(e.import_home_senses(batch.to_string()), 1);
+        assert!(e.missing_home_senses().is_empty());
+        assert_eq!(e.import_home_senses(batch.to_string()), 0);
+        let first = e.home_card(0, None, 0).unwrap();
+        assert!(first.other_meanings);
+        let rows = e.home_senses(l(), w());
+        let id = rows[1].id;
+        assert_ne!(id, 0);
+        assert_eq!(first.sense.unwrap().id, 0);
+        assert_eq!(rows[0].examples[0].picture, Some(5));
+        assert!(!e.senses().deck.ready(id, 10, 11));
+        let g = e.grade_home_sense(l(), w(), 0, Grade::Good, None).unwrap();
+        assert!(!e.review_due(l(), w()));
+        assert!(e.grade_home_sense(l(), w(), 0, Grade::Easy, Some(g)).is_some());
+        let shared = std::fs::read(path.join("screen-words.json")).unwrap();
+        assert!(e.home_card(1, None, 0).is_none());
+        let at = e.senses().deck.waiting[&id];
+        assert_ne!(at, u64::MAX);
+        assert!(e.senses().deck.ready(id, at + 1, at + 2));
+        let mut edit = rows.clone();
+        edit[0].examples[0].translation = "A bird flies.".into();
+        assert!(e.save_home_senses(l(), w(), edit.clone()));
+        assert_eq!(e.import_home_senses(batch.to_string()), 0);
+        assert_eq!(e.home_senses(l(), w()), edit);
+        assert!(e.home_card(1, None, 0).is_none());
+        assert!(e.mark_home_meaning_known(l(), w(), 0));
+        drop(e);
+        let e = open();
+        let second = e.home_card(1, None, 0).unwrap();
+        assert!(!second.other_meanings);
+        assert_eq!(second.sense.unwrap().id, id);
+        assert!(!e.mark_home_meaning_known(l(), w(), id));
+        assert!(e.grade_home_sense(l(), w(), id, Grade::Good, None).is_some());
+        assert_eq!(e.word_status(l(), w()), WordStatus::Learning);
+        assert_eq!(std::fs::read(path.join("screen-words.json")).unwrap(), shared);
+        assert!(e.save_home_senses(l(), w(), vec![]));
+        assert!(e.missing_home_senses().is_empty());
+        assert_eq!(e.import_home_senses(batch.to_string()), 0);
+        assert!(e.home_card(1, None, 0).is_none());
         let _ = std::fs::remove_dir_all(path);
     }
 }
