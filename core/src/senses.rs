@@ -14,11 +14,57 @@ pub struct HomeCard {
 }
 
 #[derive(Debug, Clone, PartialEq, uniffi::Record, Serialize, Deserialize)]
+#[serde(from = "SavedSense")]
 pub struct HomeSense {
+    /// Zero uses the original word schedule. Split senses have their own ids.
     pub id: u64,
     pub meaning: String,
+    pub examples: Vec<HomeExample>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, uniffi::Record, Serialize, Deserialize)]
+pub struct HomeExample {
     pub line: String,
     pub translation: String,
+    pub form: String,
+    pub focus: String,
+}
+
+#[derive(Deserialize)]
+struct SavedSense {
+    id: u64,
+    meaning: String,
+    #[serde(flatten)]
+    content: SavedExamples,
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum SavedExamples {
+    Group { examples: Vec<HomeExample> },
+    Legacy { line: String, translation: String },
+}
+
+impl From<SavedSense> for HomeSense {
+    fn from(row: SavedSense) -> Self {
+        let examples = match row.content {
+            SavedExamples::Group { examples } => examples,
+            SavedExamples::Legacy { line, translation } =>
+                vec![HomeExample { line, translation, ..Default::default() }],
+        };
+        Self { id: row.id, meaning: row.meaning, examples }
+    }
+}
+
+impl HomeSense {
+    fn key(&self, word: &str) -> String {
+        if self.id == 0 { word.to_owned() } else { slot(self.id) }
+    }
+}
+
+#[uniffi::export]
+pub fn sense_terms(meaning: String) -> Vec<String> {
+    meaning.split([',', '，']).map(str::trim).filter(|s| !s.is_empty()).map(str::to_owned).collect()
 }
 
 #[derive(Clone, Default, Serialize, Deserialize)]
@@ -66,11 +112,11 @@ impl Engine {
 #[uniffi::export]
 pub fn sense_drafts(meaning: String) -> Vec<HomeSense> {
     let mut rows: Vec<_> = meaning.split([';', '；']).map(str::trim).filter(|s| !s.is_empty())
-        .map(|s| HomeSense { id: 0, meaning: s.to_owned(), line: String::new(), translation: String::new() })
+        .map(|s| HomeSense { id: 0, meaning: s.to_owned(), examples: vec![HomeExample::default()] })
         .collect();
-    rows.resize_with(rows.len().max(2), || HomeSense {
-        id: 0, meaning: String::new(), line: String::new(), translation: String::new(),
-    });
+    if rows.is_empty() {
+        rows.push(HomeSense { id: 0, meaning: String::new(), examples: vec![HomeExample::default()] });
+    }
     rows
 }
 
@@ -83,7 +129,7 @@ impl Engine {
     /// An empty list restores the shared original with its grade intact.
     /// Existing ids follow edits and reorderings. Never reuse a removed id.
     pub fn save_home_senses(&self, lang: String, word: String, mut rows: Vec<HomeSense>) -> bool {
-        if lang.is_empty() || word.trim().is_empty() || rows.len() == 1 {
+        if lang.is_empty() || word.trim().is_empty() {
             return false;
         }
         let mut local = self.senses();
@@ -95,16 +141,27 @@ impl Engine {
         let mut ids: HashSet<_> = next.words.remove(&key).unwrap_or_default().into_iter().map(|s| s.id).collect();
         let mut meanings = HashSet::new();
         let mut lines = HashSet::new();
+        let split = rows.len() > 1;
         for row in &mut rows {
-            row.meaning = row.meaning.trim().to_owned();
-            row.line = row.line.trim().to_owned();
-            row.translation = row.translation.trim().to_owned();
-            if row.meaning.is_empty() || row.line.is_empty()
-                || !meanings.insert(row.meaning.to_lowercase()) || !lines.insert(row.line.to_lowercase())
-            {
+            let terms = sense_terms(row.meaning.clone());
+            if terms.is_empty() || row.examples.is_empty() || terms.iter().any(|s| !meanings.insert(s.to_lowercase())) {
                 return false;
             }
+            row.meaning = terms.join(", ");
+            for example in &mut row.examples {
+                example.line = example.line.trim().to_owned();
+                example.translation = example.translation.trim().to_owned();
+                example.form = example.form.trim().to_owned();
+                example.focus = example.focus.trim().to_owned();
+                if example.line.is_empty() || !lines.insert(example.line.to_lowercase())
+                    || (!example.focus.is_empty() && !terms.contains(&example.focus))
+                    || (!example.form.is_empty() && !example.line.contains(&example.form))
+                {
+                    return false;
+                }
+            }
             if row.id == 0 {
+                if !split { continue; }
                 let Some(id) = next.last_id.checked_add(1) else { return false };
                 next.last_id = id;
                 row.id = id;
@@ -140,15 +197,15 @@ impl Engine {
         let languages = self.home_languages()?;
         let now = SystemTime::now().duration_since(UNIX_EPOCH).ok()?.as_secs();
         let skip = skip.map(|c| LearningWord {
-            lang: c.face.lang, word: c.sense.map_or(c.face.word, |s| slot(s.id)),
+            lang: c.face.lang, word: c.sense.map_or_else(|| c.face.word.clone(), |s| s.key(&c.face.word)),
         });
         let mut words = Vec::new();
         let mut parents = HashMap::new();
         for w in self.learning_words() {
             if let Some(rows) = local.deck.words.get(&head(&w.lang, &w.word)) {
                 for row in rows {
-                    let key = slot(row.id);
-                    parents.insert(key.clone(), (w.word.clone(), row));
+                    let key = row.key(&w.word);
+                    parents.insert((w.lang.clone(), key.clone()), (w.word.clone(), row));
                     words.push(LearningWord { lang: w.lang.clone(), word: key });
                 }
             } else {
@@ -157,7 +214,7 @@ impl Engine {
         }
         let schedule = self.with_review(|r| r.including(&local.schedule));
         let (lang, key) = pick(&schedule, &languages, words, skip.as_ref(), turn, day_start, now)?;
-        let (word, sense) = match parents.remove(&key) {
+        let (word, sense) = match parents.remove(&(lang.clone(), key.clone())) {
             Some((word, row)) => (word, Some(row.clone())),
             None => (key, None),
         };
@@ -171,7 +228,7 @@ impl Engine {
         let now = SystemTime::now().duration_since(UNIX_EPOCH).ok()?.as_secs();
         let mins = self.lock().settings.get("learning.comeback").and_then(|v| v.as_u64()).unwrap_or(2);
         let mut local = self.senses();
-        if !local.deck.words.get(&head(&lang, &word))?.iter().any(|s| s.id == id) {
+        if id == 0 || !local.deck.words.get(&head(&lang, &word))?.iter().any(|s| s.id == id) {
             return None;
         }
         let key = slot(id);
@@ -192,6 +249,49 @@ mod tests {
     use crate::WordStatus;
 
     #[test]
+    fn old_cards_keep_their_ids_and_sentence() {
+        let row: HomeSense = serde_json::from_str(r#"{"id":7,"meaning":"to decide","line":"Nous décidons.","translation":"We decide."}"#).unwrap();
+        assert_eq!(row.id, 7);
+        assert_eq!(row.examples[0].line, "Nous décidons.");
+        assert_eq!(serde_json::from_str::<HomeSense>(&serde_json::to_string(&row).unwrap()).unwrap(), row);
+    }
+
+    #[test]
+    fn one_group_has_many_examples_and_keeps_the_word_schedule() {
+        let path = std::env::temp_dir().join(format!("keys-groups-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&path);
+        let open = || Engine::new(path.to_string_lossy().into_owned());
+        let e = open();
+        let l = || "fr".to_string();
+        let w = || "entraver".to_string();
+        e.set_setting("languages.learning".into(), r#"["fr"]"#.into()).unwrap();
+        e.set_setting("learning.screen".into(), "1".into()).unwrap();
+        e.set_word_status(l(), w(), WordStatus::Learning);
+        let mut rows = sense_drafts("to obstruct, to hinder".into());
+        assert_eq!(rows.len(), 1);
+        rows[0].examples = vec![
+            HomeExample { line: "Un arbre entrave la circulation.".into(), form: "entrave".into(),
+                focus: "to obstruct".into(), translation: "A tree is obstructing traffic.".into() },
+            HomeExample { line: "La neige entrave les recherches.".into(), form: "entrave".into(),
+                focus: "to hinder".into(), translation: "Snow is hindering the search.".into() },
+        ];
+        assert!(e.save_home_senses(l(), w(), rows.clone()));
+        let mut bad = rows.clone();
+        bad[0].examples[1].focus = "to decide".into();
+        assert!(!e.save_home_senses(l(), w(), bad));
+        drop(e);
+        let e = open();
+        let card = e.home_card(0, None, 0).unwrap();
+        assert_eq!(card.sense.as_ref(), rows.first());
+        assert_eq!(card.sense.as_ref().unwrap().id, 0);
+        assert!(e.grade_home_word(l(), w(), Grade::Good).is_some());
+        assert!(e.home_card(0, None, 0).is_none());
+        assert!(e.save_home_senses(l(), w(), vec![]));
+        assert!(!e.review_due(l(), w()));
+        let _ = std::fs::remove_dir_all(path);
+    }
+
+    #[test]
     fn independent_senses_survive_edits_restart_and_restore() {
         let path = std::env::temp_dir().join(format!("keys-senses-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&path);
@@ -206,16 +306,18 @@ mod tests {
         assert_eq!(rows.len(), 2);
         assert_eq!(rows[0].meaning, "to decide, to resolve");
         assert!(!e.save_home_senses(lang(), word(), rows.clone()));
-        rows[0].line = "Wir beschließen zu gehen.".into();
-        rows[1].line = "Wir beschließen den Abend mit Musik.".into();
+        rows[0].examples[0].line = "Wir beschließen zu gehen.".into();
+        rows[1].examples[0].line = "Wir beschließen den Abend mit Musik.".into();
         let original = e.grade_home_word(lang(), word(), Grade::Easy).unwrap();
         let shared = std::fs::read(path.join("screen-words.json")).unwrap();
         assert!(e.save_home_senses(lang(), word(), rows));
         let mut rows = e.home_senses(lang(), word());
         let mut bad = rows.clone();
-        bad[0].line = rows[1].line.clone();
+        bad[0].examples[0].line = rows[1].examples[0].line.clone();
         assert!(!e.save_home_senses(lang(), word(), bad));
-        assert!(!e.save_home_senses(lang(), word(), vec![rows[0].clone()]));
+        let mut duplicate = rows.clone();
+        duplicate[1].meaning = "to resolve".into();
+        assert!(!e.save_home_senses(lang(), word(), duplicate));
         assert!(e.home_senses("fr".into(), word()).is_empty());
         let a = e.home_card(0, None, 0).unwrap();
         let id = a.sense.as_ref().unwrap().id;

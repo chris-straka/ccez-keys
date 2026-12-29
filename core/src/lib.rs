@@ -35,7 +35,7 @@ pub use convert::Conversion;
 pub use layout::{Key, KeyKind, Layout, Page, Row};
 pub use learn::{Card, Ruby, StripWord, WordStatus};
 pub use review::{Grade, HomeGrade};
-pub use senses::{HomeCard, HomeSense};
+pub use senses::{HomeCard, HomeExample, HomeSense};
 pub use ruby::ruby_split;
 pub use selection::SelectedWord;
 pub use typing::Suggestions;
