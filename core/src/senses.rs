@@ -100,6 +100,27 @@ impl HomeSense {
     fn key(&self, word: &str) -> String {
         if self.id == 0 { word.to_owned() } else { slot(self.id) }
     }
+
+    fn normalize(&mut self, meanings: &mut HashSet<String>, lines: &mut HashSet<String>) -> bool {
+        let terms = sense_terms(self.meaning.clone());
+        if terms.is_empty() || self.examples.is_empty() || terms.iter().any(|s| !meanings.insert(s.to_lowercase())) {
+            return false;
+        }
+        self.meaning = terms.join(", ");
+        for example in &mut self.examples {
+            example.line = example.line.trim().to_owned();
+            example.translation = example.translation.trim().to_owned();
+            example.form = example.form.trim().to_owned();
+            example.focus = example.focus.trim().to_owned();
+            if example.line.is_empty() || !lines.insert(example.line.to_lowercase())
+                || (!example.focus.is_empty() && !terms.contains(&example.focus))
+                || (!example.form.is_empty() && !example.line.contains(&example.form))
+            {
+                return false;
+            }
+        }
+        true
+    }
 }
 
 #[uniffi::export]
@@ -373,6 +394,34 @@ impl Engine {
         local.commit(next)
     }
 
+    /// A sync can change the set while the editor is open. Compare just the
+    /// selected card and keep all other rows, metadata and clocks as they are.
+    pub fn save_home_sense(&self, lang: String, word: String, original: HomeSense, mut edited: HomeSense) -> bool {
+        let mut local = self.senses();
+        let mut next = local.deck.clone();
+        let key = head(&lang, &word);
+        let Some(rows) = next.words.get_mut(&key) else { return false };
+        let mut meanings = HashSet::new();
+        let mut lines = HashSet::new();
+        for other in rows.iter().filter(|s| s.id != original.id) {
+            meanings.extend(sense_terms(other.meaning.clone()).iter().map(|s| s.to_lowercase()));
+            lines.extend(other.examples.iter().map(|e| e.line.trim().to_lowercase()));
+        }
+        let Some(row) = rows.iter_mut().find(|s| s.id == original.id) else { return false };
+        if edited.id != row.id || original.meaning != row.meaning || original.examples != row.examples
+            || !edited.normalize(&mut meanings, &mut lines)
+        {
+            return false;
+        }
+        if row.meaning == edited.meaning && row.examples == edited.examples { return true; }
+        row.meaning = edited.meaning;
+        row.examples = edited.examples;
+        next.generated.remove(&key);
+        next.usage_checked.insert(key.clone());
+        next.shared.entry(key).or_default().dirty = true;
+        local.commit(next)
+    }
+
     /// An empty list restores the shared original with its grade intact.
     /// Existing ids follow edits and reorderings. Never reuse a removed id.
     pub fn save_home_senses(&self, lang: String, word: String, mut rows: Vec<HomeSense>) -> bool {
@@ -394,23 +443,7 @@ impl Engine {
         let mut lines = HashSet::new();
         let split = rows.len() > 1;
         for row in &mut rows {
-            let terms = sense_terms(row.meaning.clone());
-            if terms.is_empty() || row.examples.is_empty() || terms.iter().any(|s| !meanings.insert(s.to_lowercase())) {
-                return false;
-            }
-            row.meaning = terms.join(", ");
-            for example in &mut row.examples {
-                example.line = example.line.trim().to_owned();
-                example.translation = example.translation.trim().to_owned();
-                example.form = example.form.trim().to_owned();
-                example.focus = example.focus.trim().to_owned();
-                if example.line.is_empty() || !lines.insert(example.line.to_lowercase())
-                    || (!example.focus.is_empty() && !terms.contains(&example.focus))
-                    || (!example.form.is_empty() && !example.line.contains(&example.form))
-                {
-                    return false;
-                }
-            }
+            if !row.normalize(&mut meanings, &mut lines) { return false; }
             if row.id == 0 {
                 if !split || ids.remove(&0) { continue; }
                 let Some(id) = next.last_id.checked_add(1) else { return false };

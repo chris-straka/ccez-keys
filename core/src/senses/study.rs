@@ -282,6 +282,50 @@ mod tests {
     use super::*;
     use crate::WordStatus;
     #[test]
+    fn one_edit_preserves_synced_siblings_and_grade_history() {
+        let dir = std::env::temp_dir().join(format!("study-edit-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let e = Engine::new(dir.to_string_lossy().into_owned());
+        let l = || "fr".to_string();
+        let w = || "louer".to_string();
+        e.set_setting("languages.learning".into(), r#"["fr"]"#.into()).unwrap();
+        e.set_word_status(l(), w(), WordStatus::Learning);
+        let mut group = json!([{"lang":"fr","word":"louer","rev":1,"status":"learning","token":"a","cards":[
+          {"id":0,"sid":7,"primary":true,"meaning":"to rent","examples":[{"line":"Je loue un vélo.","translation":"I rent a bike.","focus":"to rent","form":"loue"}]},
+          {"id":0,"sid":8,"primary":false,"meaning":"to praise","examples":[{"line":"On loue son courage.","translation":"We praise his courage.","focus":"","form":"loue","art":3}]}]}]);
+        assert!(e.merge_home_study(e.home_study_request(), group.to_string()));
+        let original = e.home_senses(l(), w())[1].clone();
+        group[0]["rev"] = 2.into();
+        group[0]["token"] = "b".into();
+        group[0]["cards"][0]["known"] = true.into();
+        group[0]["cards"][0]["examples"][0]["picture"] = 19.into();
+        group[0]["cards"][1]["suggest_picture"] = true.into();
+        assert!(e.merge_home_study(e.home_study_request(), group.to_string()));
+        let latest = e.home_senses(l(), w());
+        assert!(latest[0].known && latest[1].suggest_picture);
+        e.grade_home_sense(l(), w(), original.id, Grade::Good, None).unwrap();
+        let request = || serde_json::from_str::<Value>(&e.home_study_request()).unwrap();
+        let before = request();
+        assert_eq!(before[0]["reviews"][0]["sid"], 8);
+        let save = |row| e.save_home_sense(l(), w(), original.clone(), row);
+        assert!(!save(latest[0].clone()));
+        let mut edit = original.clone();
+        edit.meaning = "to rent".into();
+        assert!(!save(edit.clone()));
+        edit.meaning = "to commend".into();
+        assert!(save(edit));
+        assert!(!save(original.clone())); // stale draft
+        let saved = e.home_senses(l(), w());
+        assert_eq!(saved[0], latest[0]);
+        assert_eq!(saved[1], HomeSense { meaning: "to commend".into(), ..latest[1].clone() });
+        let after = request();
+        assert_eq!(after[0]["reviews"], before[0]["reviews"]);
+        assert_eq!(after[0]["cards"][0]["sid"], 7);
+        assert_eq!(after[0]["cards"][1]["sid"], 8);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
     fn empty_profile_accepts_an_already_graded_secondary_meaning() {
         let dir = std::env::temp_dir().join(format!("study-new-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
