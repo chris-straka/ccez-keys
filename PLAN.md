@@ -45,6 +45,8 @@
   when no on-device recogniser is available. Keep speech offline.
 - Tap for a draft. Keep listening through pauses until Done, with
   a visible mic state, elapsed time, input levels and Cancel. Keep
+  the screen awake during dictation, including restarts and live edits.
+  Restore the usual timeout when the mic stops or the panel closes. Keep
   the last nonempty phrase when recognition times out or finds no match.
   Preserve Whisper's ten-minute capture limit. A hold on the plain mic
   in Tools records until release. Holding the shared mic opens Settings.

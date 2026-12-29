@@ -36,6 +36,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.keepScreenOn
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.StrokeCap
@@ -61,6 +62,16 @@ import uk.ccez.keys.learn.VoiceState
 @Composable
 internal fun VoicePanel(ui: UiState, typist: Typist) {
     val v = ui.voice ?: return
+    // Keep the mic session awake through pauses, recognizer restarts and live edits.
+    val modifier = when (v.phase) {
+        VoicePhase.STARTING, VoicePhase.LISTENING, VoicePhase.PROCESSING -> Modifier.keepScreenOn()
+        VoicePhase.FINISHING, VoicePhase.ERROR -> Modifier
+    }
+    Box(modifier) { VoiceContent(ui, typist, v) }
+}
+
+@Composable
+private fun VoiceContent(ui: UiState, typist: Typist, v: VoiceState) {
     val ctx = LocalContext.current
     val voice = typist.voice
     val held = v.held && v.phase == VoicePhase.LISTENING
