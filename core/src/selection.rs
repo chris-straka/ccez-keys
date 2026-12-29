@@ -67,7 +67,7 @@ impl Engine {
     }
 
     pub fn learn_selection(&self, lang: String, text: String) -> bool {
-        self.save_selection(lang, &text, 1)
+        self.save_selection(lang, &text, 1).is_some()
     }
 }
 
@@ -76,7 +76,8 @@ impl Engine {
         self.resolve_selection(text, PHRASE_WORDS)
     }
 
-    pub fn learn_phrase(&self, lang: String, text: &str) -> bool {
+    /// Return the saved form so an early translation matches the later review.
+    pub fn learn_phrase(&self, lang: String, text: &str) -> Option<String> {
         self.save_selection(lang, text, PHRASE_WORDS)
     }
 
@@ -135,21 +136,27 @@ impl Engine {
     }
 
     /// Saving twice never toggles a word off or resets a review.
-    fn save_selection(&self, lang: String, text: &str, limit: usize) -> bool {
-        let Some(word) = clean(text, limit) else {
-            return false;
-        };
+    fn save_selection(&self, lang: String, text: &str, limit: usize) -> Option<String> {
+        let word = clean(text, limit)?;
         if lang == "en"
             || !self
                 .setting_strings("languages.learning".into())
                 .contains(&lang)
         {
-            return false;
+            return None;
         }
         if self.word_status(lang.clone(), word.clone()) != WordStatus::Learning {
             self.set_word_status(lang.clone(), word.clone(), WordStatus::Learning);
         }
-        self.word_status(lang, word) == WordStatus::Learning
+        if self.word_status(lang.clone(), word.clone()) != WordStatus::Learning {
+            return None;
+        }
+        Some(
+            self.learn
+                .words
+                .headword(&lang, &word, None)
+                .unwrap_or(word),
+        )
     }
 }
 
@@ -248,20 +255,34 @@ mod tests {
         let partial = engine.selected_phrase("régimes ohne").unwrap();
         assert!(partial.matches.is_empty());
         assert_eq!(partial.unchecked, ["fr"]);
-        assert!(!engine.learn_phrase("en".into(), phrase));
-        assert!(!engine.learn_phrase("fr".into(), "régimes\nde retraite"));
+        assert!(engine.learn_phrase("en".into(), phrase).is_none());
+        assert!(
+            engine
+                .learn_phrase("fr".into(), "régimes\nde retraite")
+                .is_none()
+        );
         assert!(engine.learning_words().is_empty());
         for text in [
             selected.word.as_str(),
             "régime de retraite",
             "régimes\u{a0}de  retraite",
         ] {
-            assert!(engine.learn_phrase("fr".into(), text));
+            assert_eq!(
+                engine.learn_phrase("fr".into(), text).as_deref(),
+                Some("régime de retraite")
+            );
         }
         let words = engine.learning_words();
         assert_eq!(words.len(), 1);
         assert_eq!(words[0].word, "régime de retraite");
         assert_eq!(engine.word_face("fr", &words[0].word).1, "pension plan");
+        // The dictionary knows "régime" alone. It cannot define this phrase.
+        assert!(!engine.word_face("fr", "régime").1.is_empty());
+        assert!(
+            engine
+                .card_meaning("fr".into(), "régime de travail".into())
+                .is_empty()
+        );
         assert_eq!(
             engine.word_status("fr".into(), phrase.into()),
             WordStatus::Learning

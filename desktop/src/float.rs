@@ -400,7 +400,7 @@ impl Floaters {
         while_video: bool,
         while_typing: bool,
         words: impl FnOnce() -> Vec<(String, String)>,
-        meaning: impl Fn(&str, &str) -> (String, String, Vec<String>),
+        meaning: impl Fn(&str, &str) -> Option<crate::phrases::Face>,
     ) {
         let enabled = most > 0;
         self.looking.store(enabled, Ordering::Relaxed);
@@ -585,19 +585,19 @@ impl Floaters {
         self.away.borrow_mut().retain(|(_, at)| at.elapsed() < AWAY);
         let up: Vec<(String, String)> = self.words.borrow().iter().map(|w| (w.lang.clone(), w.word.clone())).chain(self.away.borrow().iter().map(|(w, _)| w.clone())).collect();
         let list = ccez_keys_core::review::mixed(words());
-        // The first of a few that the dictionary can give a meaning to.
+        // Keep a pending phrase's turn until the next spot check. Recheck
+        // eligibility then, in case a sync or grade changed the due list.
         let picks = self.engine.with_review(|r| r.next(&list, &up, 4, Self::now(), self.seed.get()));
+        let mut pick = None;
+        for (lang, word) in picks {
+            let Some(face) = meaning(&lang, &word) else { return };
+            if !face.1.is_empty() {
+                pick = Some((lang, word, face));
+                break;
+            }
+        }
         self.seed.set(self.seed.get() + 1);
-        let Some((lang, word, (shown, m, tags))) = picks
-            .into_iter()
-            .map(|(l, w)| {
-                let m = meaning(&l, &w);
-                (l, w, m)
-            })
-            .find(|p| !p.2.1.is_empty())
-        else {
-            return;
-        };
+        let Some((lang, word, (shown, m, tags))) = pick else { return };
         let id = self.next_id.get();
         self.next_id.set(id + 1);
         let reading = self.reading(&lang, &shown);
@@ -884,7 +884,7 @@ fn build(mtm: MainThreadMarker, id: isize, lang: String, word: String, shown: St
 /// it, drawn into a PNG without ever being put on screen.
 pub fn picture(mtm: MainThreadMarker, engine: &ccez_keys_core::Engine, lang: &str, word: &str, open: bool, out: &std::path::Path) -> bool {
     EASE.with(|e| e.set(false));
-    let (shown, meaning, tags) = engine.word_face(lang, word);
+    let (shown, meaning, tags) = crate::phrases::blocking(engine, lang, word);
     let reading = pieces(engine.strip_words(lang.to_string(), shown.clone()).into_iter().flat_map(|w| w.ruby).map(|r| (r.text, r.rt)).collect(), &shown);
     let cell = Rect { x: 0.0, y: 0.0, w: 240.0, h: 175.0 };
     let mut w = build(mtm, 1, lang.to_string(), word.to_string(), shown, meaning, tags, reading, cell, 1080.0);

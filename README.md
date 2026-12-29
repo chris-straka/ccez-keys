@@ -191,9 +191,11 @@ installing with the keyboard closed. Store builds use their store for updates.
 
 On Mac, select a word or short phrase, right-click and choose **Services →
 Add to Learning**. Keys saves up to six words as one entry. Look for
-*régimes de retraite* under *régime de retraite*. If the language is
-unclear, pick one from the menu. If the app hides Services, copy the
-selection and choose **Add Copied Word to Learning** in Keys Translate.
+*régimes de retraite* under *régime de retraite*. If a phrase has no
+custom or dictionary meaning, Keys translates the whole phrase on your
+Mac for review. If the language is unclear, pick one from the menu.
+If the app hides Services, copy the selection and choose **Add Copied
+Word to Learning** in Keys Translate.
 
 To type or paste a word or phrase, choose
 [**Add Word to Learning…**](docs/layout.html#mac-add-word) in the Keys

@@ -239,6 +239,15 @@ Keys keeps a phrase of up to six words and 64 characters on one line as a
 single review entry. For example, *régimes de retraite* saves as *régime de
 retraite*. The individual words keep their own statuses.
 
+Keys uses a custom meaning or a dictionary entry for the whole phrase.
+If neither exists, it translates the phrase into your default language
+on your Mac when you save it. Phrases from other devices get the same
+check at review time. Keys keeps translations in memory until it quits.
+
+If the Apple Translation language pack is missing or unsupported, Keys
+tries Apple's on-device language model. If both fail, Keys skips the
+phrase and tries again later. It never substitutes the first word's meaning.
+
 To enter text directly, choose **Add Word to Learning…** in the keyboard menu.
 Type or paste a word or phrase in the [field](layout.html#mac-add-word). **Auto**
 shows the suggested language. Choose a language in the picker to override

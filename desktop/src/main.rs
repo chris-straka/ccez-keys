@@ -38,6 +38,8 @@ mod meaning;
 use keys_presentation::menu;
 mod model;
 mod paths;
+#[cfg(target_os = "macos")]
+mod phrases;
 #[cfg(not(target_os = "macos"))]
 mod pc;
 mod prefs;
@@ -165,6 +167,7 @@ mod app {
         card: RefCell<Option<OpenCard>>,
         keyboard_language: RefCell<String>,
         meanings: crate::meaning::Meanings,
+        phrases: crate::phrases::Phrases,
         prefs: RefCell<crate::prefs::Prefs>,
         /** The app being typed in (bundle id, name): the menu's "Off in …" is about it. */
         typing_in: RefCell<Option<(String, String)>>,
@@ -863,7 +866,7 @@ mod app {
                 let keep: Vec<&String> = if n == 0 { app.langs.iter().collect() } else { app.langs.iter().take(n).collect() };
                 app.engine.learning_words().into_iter().filter(|w| keep.iter().any(|l| **l == w.lang)).map(|w| (w.lang, w.word)).collect()
             },
-            |lang: &str, word: &str| screen_meaning(&app.engine, lang, word),
+            |lang, word| app.phrases.face(&app.engine, lang, word),
         );
         let p = app.preview.borrow();
         if out.show {
@@ -1068,12 +1071,6 @@ mod app {
         }
     }
 
-    /// A screen word as shown, its meaning and its tags (the core's
-    /// `word_face`; no meaning: it isn't shown).
-    fn screen_meaning(engine: &ccez_keys_core::Engine, lang: &str, word: &str) -> (String, String, Vec<String>) {
-        engine.word_face(lang, word)
-    }
-
     pub fn run() {
         let mtm = MainThreadMarker::new().expect("main thread");
         let args: Vec<String> = std::env::args().collect();
@@ -1251,7 +1248,7 @@ mod app {
         if let Some(i) = args.iter().position(|a| a == "--meaning") {
             let engine = ccez_keys_core::Engine::new(dirs().to_string_lossy().into_owned());
             let (lang, word) = (args.get(i + 1).cloned().unwrap_or_default(), args.get(i + 2).cloned().unwrap_or_default());
-            println!("{:?}", screen_meaning(&engine, &lang, &word));
+            println!("{:?}", crate::phrases::blocking(&engine, &lang, &word));
             if let Some(c) = engine.word_card(lang.clone(), word.clone(), String::new()) {
                 println!("  card: word={} lemma={} gender={} article={} pos={:?}", c.word, c.lemma, c.gender, c.article, c.pos);
             }
@@ -1324,6 +1321,7 @@ mod app {
             card: RefCell::default(),
             keyboard_language: RefCell::new("en".into()),
             meanings: crate::meaning::Meanings::new(&dirs(), engine.clone(), wake.clone(), log),
+            phrases: crate::phrases::Phrases::new(),
             langs,
             flags: flags(),
             summoned: Cell::new(false),
@@ -1700,9 +1698,9 @@ mod app {
         let languages = word_languages(&engine);
         assert_eq!(languages, [serde_json::json!({"id":"de","title":"🇩🇪 German"}), serde_json::json!({"id":"fr","title":"🇫🇷 French"})]);
         let lang = languages[1]["id"].as_str().unwrap();
-        assert!(!engine.learn_phrase(lang.into(), "deux\nmots"));
-        assert!(engine.learn_phrase(lang.into(), "e\u{301}touffe\u{301}"));
-        assert!(engine.learn_phrase(lang.into(), "étouffé"));
+        assert!(engine.learn_phrase(lang.into(), "deux\nmots").is_none());
+        assert_eq!(engine.learn_phrase(lang.into(), "e\u{301}touffe\u{301}").as_deref(), Some("étouffé"));
+        assert_eq!(engine.learn_phrase(lang.into(), "étouffé").as_deref(), Some("étouffé"));
         let words = engine.learning_words();
         assert_eq!(words.len(), 1);
         assert_eq!(words[0].lang, "fr");
@@ -1777,8 +1775,11 @@ mod app {
     }
 
     fn save_word(app: &App, lang: &str, word: &str) -> bool {
-        if !app.engine.learn_phrase(lang.into(), word) {
+        let Some(saved) = app.engine.learn_phrase(lang.into(), word) else {
             return false;
+        };
+        if saved.contains(' ') {
+            let _ = app.phrases.face(&app.engine, lang, &saved);
         }
         app.preview.borrow_mut().redo();
         let engine = app.engine.clone();

@@ -108,8 +108,8 @@ impl Engine {
     /// ("das Urteil"), not the verb form the lower case also spells; an
     /// elided article or "de" goes ("l'ardoise" → "une ardoise",
     /// "d'adoucir" → "adoucir"); a word cut off when saved ("rechtskräft")
-    /// is the whole word when one common ending makes one; a phrase
-    /// ("découler de") takes its first word's meaning. A noun in its own
+    /// is the whole word when one common ending makes one. Leave a missing
+    /// phrase meaning empty for the platform's translator. A noun in its own
     /// form gets its article ("le cap", "das Wasser"); a verb never does.
     pub fn word_face(&self, lang: &str, word: &str) -> (String, String, Vec<String>) {
         let card = |w: &str| self.learn.card(lang, w, "");
@@ -154,16 +154,6 @@ impl Engine {
                 w = whole;
             }
         }
-        // A meaning for the whole phrase takes precedence over its first word.
-        let chosen = gloss::chosen(base, &w);
-        if chosen.is_none() && meanings(&w).is_empty()
-            && let Some((head, _)) = w.split_once(' ')
-            && !meanings(head).is_empty()
-        {
-            let (_, meaning, tags) = gloss::short_gloss(head, &meanings(head), meanings);
-            let tags = gloss::with_pos(tags, card(head).map(|c| c.pos).unwrap_or_default(), &meaning);
-            return (w, meaning, tags);
-        }
         let (shown, meaning, tags) = gloss::short_gloss(&w, &meanings(&w), meanings);
         // A reflexive verb as it's used ("s'efforcer de"), its tag then said by the word itself.
         let (shown, tags) = if tags.iter().any(|t| t == "refl") && matches!(base, "fr" | "de" | "es" | "it" | "pt") {
@@ -176,7 +166,7 @@ impl Engine {
         let tags = gloss::with_pos(tags, pos.clone(), &meaning);
         // The owner's own wording first (data/meanings.tsv), else a noun
         // after a verb gets its article.
-        let meaning = chosen.map(str::to_string).unwrap_or_else(|| gloss::noun_after_verb(&meaning, &pos));
+        let meaning = gloss::chosen(base, &w).map(str::to_string).unwrap_or_else(|| gloss::noun_after_verb(&meaning, &pos));
         if let Some(shown) = gloss::chosen_shown(base, &w) {
             return (shown.to_string(), meaning, tags);
         }
@@ -205,6 +195,10 @@ impl Engine {
 
     fn user_path(&self, lang: &str) -> PathBuf {
         self.dir.join(format!("user-{lang}.json"))
+    }
+
+    pub fn default_language(&self) -> String {
+        self.lock().settings.get("languages.default").and_then(|v| v.as_str()).unwrap_or("en").to_string()
     }
 
     fn typing_languages_of(&self, s: &settings::Settings) -> Vec<String> {
@@ -835,7 +829,7 @@ impl Engine {
     /// `text`, written in the learning language `lang`, corrected; None when
     /// it needs nothing. Blocks: call off the main thread.
     pub fn correct(&self, lang: String, text: String, key: String) -> Result<Option<Fix>, KeysError> {
-        let explain = self.lock().settings.get("languages.default").and_then(|v| v.as_str()).unwrap_or("en").to_string();
+        let explain = self.default_language();
         let messages = ai::correction_messages(&lang, &text, &explain);
         let started = std::time::Instant::now();
         let answer = self.quick(&key, &messages)?;
