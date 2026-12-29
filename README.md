@@ -56,6 +56,8 @@ Keys periodically previews the current phrase and finalizes it on a pause
 or **✓**. Only completed phrases can trigger auto-send. Cohere's clean mode
 reduces fillers, repetitions and false starts. There is no separate rewrite.
 Keys listens for quiet speech above the background level automatically.
+The waveform makes soft syllables visible even before the first words
+appear. This changes only the display. The audio stays at its original level.
 Whispering can still cause recognition errors. Try speaking close to the mic
 in a quiet room. Both recording paths have a ten-minute limit.
 

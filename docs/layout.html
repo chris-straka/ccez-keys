@@ -766,7 +766,7 @@ svg.i.dictation { width: 24px; height: 24px; }
           <div class="keys" data-space="Français"></div>
         </div>
       </div>
-      <figcaption><b>Dictation</b>Tap Replay to watch the draft grow from keyboard height or try a <a href="#dictation-live">live correction</a>. Tap ✓ to insert the draft or × to discard it.</figcaption>
+      <figcaption><b>Dictation</b>Tap Replay to see the waveform respond to a whisper as the draft grows or try a <a href="#dictation-live">live correction</a>. Tap ✓ to insert the draft or × to discard it.</figcaption>
     </figure>
     <figure id="dictation-live">
       <div class="ph dictation-phone">
@@ -1227,7 +1227,7 @@ for (const mode of modeOptions) mode.onclick = () => {
   autoSend.querySelector('span').textContent = mode.dataset.name + '　›';
   showModes(false);
 };
-let demoTimer, replayTimer;
+let demoTimer, replayTimer, levelTimer;
 const transcript = voice.querySelector('.phrase');
 const shortReply = 'Je peux te retrouver devant le cinéma à sept heures.';
 const longReply = shortReply + ' Je viens à pied depuis la gare. Si tu arrives avant moi, tu peux déjà prendre les places. On pourrait aller manger un morceau après le film. Tu te souviens du petit restaurant italien au bout de la rue ? Il y a une terrasse dans la cour et ils font des pâtes fraîches tous les soirs. Je vais leur demander de nous garder une table.';
@@ -1244,6 +1244,8 @@ for (const [i, button] of [...lengthButtons.children].entries()) button.onclick 
   mark(button);
   clearTimeout(demoTimer);
   clearInterval(replayTimer);
+  clearInterval(levelTimer);
+  drawLevels(i === 0 || i === 3 ? [] : quietPhrase);
   letters.hidden = true;
   voice.hidden = false;
   document.querySelector('#dictation .reply').hidden = true;
@@ -1251,12 +1253,19 @@ for (const [i, button] of [...lengthButtons.children].entries()) button.onclick 
   voice.querySelector('time').classList.remove('sending');
   sample(['', shortReply, longReply, ''][i], [0, 4, 25, 0][i]);
   if (i !== 3) return previewPause();
+  const history = [];
+  let frame = 0;
+  levelTimer = setInterval(() => {
+    history.push(quietPhrase[frame++ % quietPhrase.length]);
+    drawLevels(history);
+  }, 80);
   const words = longReply.split(' ');
   let end = 0;
   replayTimer = setInterval(() => {
     sample(words.slice(0, ++end).join(' '), Math.round(25 * end / words.length));
     if (end === words.length) {
       clearInterval(replayTimer);
+      clearInterval(levelTimer);
       mark(lengthButtons.children[2]);
       previewPause();
     }
@@ -1282,11 +1291,13 @@ function previewPause() {
   demoTimer = setTimeout(tick, 1300);
 }
 const letters = voice.nextElementSibling;
-for (const height of [4,4,6,12,22,14,6,4,9,17,36,24,14,28,18,10,6,4,4,6,9,19,30,42,26,17,11,6,9,17,25,13,8,4,4]) {
-  const bar = document.createElement('i');
-  bar.style.height = height + 'px';
-  voice.querySelector('.levels').append(bar);
+// Sample waveform for a whispered phrase. The real meter uses mic levels only.
+const quietPhrase = [16,9,13,8,14,17,14,5,16,14,24,16,7,18,11,6,10,5,14,18,17,17,18,7,9,7,5,5,16,18,16,14,15,16,14];
+const bars = quietPhrase.map(() => voice.querySelector('.levels').appendChild(document.createElement('i')));
+function drawLevels(history) {
+  bars.forEach((bar, i) => { bar.style.height = (history[history.length - bars.length + i] ?? 5) + 'px'; });
 }
+drawLevels(quietPhrase);
 const live = document.querySelector('#dictation-live .voice');
 const editor = live.nextElementSibling;
 const replacement = editor.querySelector('input');
@@ -1301,6 +1312,7 @@ function liveChoices(open) {
 }
 const redo = live.querySelector('.redoing');
 redo.querySelector('.levels').innerHTML = voice.querySelector('.levels').innerHTML;
+drawLevels([]);
 let redoTimer;
 function endRedo() {
   clearTimeout(redoTimer);
@@ -1362,6 +1374,7 @@ if (location.hash === '#dictation-type') {
 function finishVoice(keep) {
   clearTimeout(demoTimer);
   clearInterval(replayTimer);
+  clearInterval(levelTimer);
   document.querySelector('#dictated').textContent = keep ? voice.querySelector('.phrase').textContent + ' ' : '';
   voice.hidden = true;
   letters.hidden = false;

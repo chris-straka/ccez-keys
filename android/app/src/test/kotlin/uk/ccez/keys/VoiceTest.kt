@@ -18,6 +18,7 @@ import uk.ccez.keys.learn.SpeechAudio
 import uk.ccez.keys.learn.SpeechLevel
 import uk.ccez.keys.learn.SpeechDraft
 import uk.ccez.keys.learn.installedSpeechTag
+import uk.ccez.keys.learn.recognizerBar
 
 class VoiceTest {
     @Test fun dictationStartsAtTheConfiguredKeyboardHeightAndLeavesRoomForTheApp() {
@@ -149,10 +150,55 @@ class VoiceTest {
     @Test fun meterFollowsRealAudioAcrossLongPauses() {
         val p = SpeechLevel()
         assertEquals(0f, p.feed(500))
-        assertTrue(p.feed(6, -1800) > 0.5f)
+        val strong = p.feed(6, -1800)
+        assertTrue(strong in 0.7f..1f)
         assertEquals(0f, p.feed(500))
         assertTrue(p.heard)
-        assertTrue(p.feed(8, 600) in 0.1f..0.2f)
+        val softer = p.feed(8, 600)
+        assertTrue(softer > 0.4f && softer < strong)
+    }
+
+    @Test fun whisperedSyllablesMoveTheMeterBeforeAPhraseIsRecognized() {
+        val p = SpeechLevel()
+        assertEquals(0f, p.feed(20, 5))
+        assertEquals(0f, p.feed(1, -6))
+        val quiet = p.feed(1, 20)
+        val louder = p.feed(1, -68)
+        assertTrue(quiet > 0.18f && louder > quiet + 0.12f)
+        assertFalse(p.heard)
+        assertEquals(0f, p.feed(1, 0))
+        assertEquals(1f, p.feed(1, -32768))
+    }
+
+    @Test fun ambientNoiseStaysFlatAndAWhisperStandsOut() {
+        val p = SpeechLevel()
+        assertEquals(0f, p.feed(100, 22))
+        assertEquals(0f, p.feed(2, 25))
+        assertTrue(p.feed(1, 72) > 0.3f)
+        assertEquals(0f, p.feed(1, 20))
+    }
+
+    @Test fun meterKeepsAShortPeakForOneDisplayIntervalOnly() {
+        val audio = SpeechAudio(held = false)
+        val quiet = ByteArray(1280)
+        val burst = ByteArray(1280) { if (it < 640 && it % 2 == 0) 42 else 0 }
+        audio.append(quiet, quiet.size)
+        audio.append(burst, burst.size)
+        val peak = audio.level
+        assertTrue(peak > 0.3f)
+        audio.append(quiet, quiet.size)
+        assertEquals(peak, audio.level)
+        audio.append(quiet, quiet.size)
+        assertEquals(0f, audio.level)
+        assertEquals(0, audio.phrasesStarted)
+        assertEquals(null, audio.drain())
+    }
+
+    @Test fun androidMeterOnlyBoostsReportedActivity() {
+        assertEquals(0f, recognizerBar(-2f))
+        assertEquals(0f, recognizerBar(0f))
+        assertTrue(recognizerBar(1f) in 0.3f..0.4f)
+        assertEquals(1f, recognizerBar(14f))
     }
 
     @Test fun readBoundariesDontChangeSpeechDetection() {

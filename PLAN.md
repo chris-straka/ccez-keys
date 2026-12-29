@@ -58,6 +58,10 @@
 - Detect soft speech relative to ambient sound. Preserve the signal for
   the decoder. A whisper is a way of speaking and works independently
   of the Whisper app. Check both quiet speech and actual whispers.
+- Make whispers visible on the waveform before transcription starts.
+  Use measured levels only, with a logarithmic display scale above room
+  noise. Cover both 40 ms reads in each 80 ms bar. Keep silence flat
+  and leave the audio and speech detection thresholds unchanged.
 - Version history matters. 0.1.423 preferred Cohere. 0.1.425 and 0.1.427
   removed the decoder and deleted cached weights. Restoring it requires
   a fresh unmetered download on those installations.

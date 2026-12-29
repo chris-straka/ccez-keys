@@ -328,7 +328,7 @@ class Voice(
             }
             override fun onRmsChanged(rms: Float) {
                 if (recognizer !== r) return
-                this@Voice.rms = (rms / 10f).coerceIn(0f, 1f)
+                this@Voice.rms = recognizerBar(rms)
                 lastRms = SystemClock.elapsedRealtime()
             }
             override fun onBufferReceived(b: ByteArray?) {}

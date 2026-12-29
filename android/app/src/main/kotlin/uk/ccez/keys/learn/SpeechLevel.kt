@@ -1,7 +1,16 @@
 package uk.ccez.keys.learn
 
-import kotlin.math.sqrt
 import java.io.ByteArrayOutputStream
+import kotlin.math.ln1p
+import kotlin.math.sqrt
+
+// Only the waveform uses this scale. Give small changes above room noise
+// visible height and leave headroom for normal speech and louder peaks.
+private val fullScale = ln1p(6000f / 3f)
+private fun barHeight(signal: Float) = (ln1p(signal / 3f) / fullScale).coerceAtMost(1f)
+
+/** Android's recognizer reports its own scale and some services send no levels. */
+internal fun recognizerBar(rms: Float) = if (rms > 0f) sqrt((rms / 10f).coerceAtMost(1f)) else 0f
 
 /** Measure 20 ms frames of 16 kHz mono PCM. A tap alone shouldn't become a transcript. */
 internal class SpeechLevel {
@@ -18,7 +27,7 @@ internal class SpeechLevel {
     var heard = false
         private set
 
-    /** Peak frame RMS for the meter. Silence never signals the end of a recording. */
+    /** Return the strongest frame above the noise floor for display only. */
     fun read(pcm: ByteArray, length: Int): Float {
         var peak = 0f
         for (i in 0 until length - 1 step 2) {
@@ -29,6 +38,9 @@ internal class SpeechLevel {
             // Follow room noise down quickly and up slowly. Keep the original
             // path for normal speech even if the mic opens mid-word.
             if (floor < 0f) floor = rms
+            // Ignore small fluctuations at rest. Cap the subtraction in case
+            // the first frame was already speech. Keep raw RMS for detection.
+            peak = maxOf(peak, rms - (floor * 1.4f).coerceIn(6f, 160f))
             // A softer tail should keep the phrase open once it starts.
             val threshold = if (heard) maxOf(10f, floor * 1.9f) else maxOf(16f, floor * 2.5f)
             val voiced = rms >= minOf(threshold, 320f)
@@ -38,7 +50,6 @@ internal class SpeechLevel {
                 else -> 0.05f
             }
             quiet = if (voiced) 0 else quiet + 1
-            peak = maxOf(peak, rms)
             energy = 0
             samples = 0
             // Five frames in 300 ms. Require changing levels for the quieter
@@ -50,7 +61,7 @@ internal class SpeechLevel {
             if (loud.countOneBits() >= 5 || (recent.countOneBits() >= 5 && changes.countOneBits() >= 3))
                 heard = true
         }
-        return if (peak < 600f) sqrt(peak / 600f) * (600f / 3500f) else (peak / 3500f).coerceAtMost(1f)
+        return barHeight(peak)
     }
 
     private fun remember(history: Int, yes: Boolean) = ((history shl 1) or (if (yes) 1 else 0)) and 0x7fff
@@ -64,6 +75,7 @@ internal class SpeechAudio(private val held: Boolean) {
     private var nextPreview = 0
     private var queued = false
     val full get() = total >= 16_000 * 2 * 600
+    private var previousLevel = 0f
     @Volatile var level = 0f
         private set
     @Volatile var phrasesStarted = 0
@@ -73,7 +85,11 @@ internal class SpeechAudio(private val held: Boolean) {
         bytes.write(pcm, 0, n)
         total += n
         val wasSpeaking = meter.heard
-        level = meter.read(pcm, n)
+        // The waveform samples every 80 ms. Cover both 40 ms mic reads so
+        // a brief consonant between two display updates is still visible.
+        val latest = meter.read(pcm, n)
+        level = maxOf(previousLevel, latest)
+        previousLevel = latest
         if (!wasSpeaking && meter.heard) {
             phrasesStarted++
             nextPreview = bytes.size() + 24_000
