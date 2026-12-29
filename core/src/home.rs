@@ -4,6 +4,31 @@ use crate::{Engine, LearningWord, ScreenWord, review::Review};
 
 #[uniffi::export]
 impl Engine {
+    /// Launcher gates and the screen command share the Home mix, but keep
+    /// their own turn and only draw from due words. Keyboard overlays still
+    /// use screen_words and its balanced simultaneous display.
+    pub fn launcher_screen_words(&self, up: Vec<LearningWord>) -> Vec<ScreenWord> {
+        let Some(languages) = self.home_languages() else { return Vec::new() };
+        let count = self.lock().settings.get("learning.screen").and_then(|v| v.as_u64()).unwrap_or(0);
+        let mut words = self.learning_words();
+        words.retain(|w| !up.contains(w));
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs();
+        let turn = self.screen_seed.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let picked = self.with_review(|r| {
+            let mut batch = Vec::new();
+            for i in up.len() as u64..count {
+                let Some((lang, word)) = pick(r, &languages, words.clone(), None, turn+i, 0, now) else { break };
+                words.retain(|w| w.lang != lang || w.word != word);
+                batch.push((lang, word));
+            }
+            batch
+        });
+        picked.into_iter().map(|(lang,word)| {
+            let (shown,meaning,tags) = self.word_face(&lang,&word);
+            ScreenWord {lang,word,shown,meaning,tags}
+        }).collect()
+    }
+
     /// The caller counts turns on home, not background refreshes or empty polls.
     pub fn home_review(&self, turn: u64, skip: Option<LearningWord>, day_start: u64) -> Option<ScreenWord> {
         let languages = self.home_languages()?;
@@ -58,34 +83,44 @@ pub(crate) fn pick(
     // Leave the skipped word in its slot. Removing it shifts every later
     // word back one place, then forward again after a different language.
     let eligible = |group: &Vec<(String, String)>| !group.is_empty() && group.as_slice() != skipped.as_slice();
-    let has_due = due.iter().any(eligible);
-    let mut groups = if has_due {
-        due
-    } else if practice.iter().any(eligible) {
-        practice
-    } else {
-        // The skipped word itself is the sole due word, or there is nothing.
-        return due.into_iter().flatten().next();
-    };
-    let single_language = groups.iter().filter(|group| !group.is_empty()).count() == 1;
-    groups.retain(eligible);
-
-    // Give the first available language two turns in three. Use a separate
-    // offset within each language so a three-word list doesn't repeat one word.
-    let (index, offset) = match groups.len() {
-        1 if single_language => (0, turn),
-        1 => (0, turn - turn / 3),
-        n if turn % 3 == 2 => {
-            let others = (n - 1) as u64;
-            (1 + ((turn / 3) % others) as usize, turn / 3 / others)
+    // Pick the language before deciding between due and extra practice.
+    // Otherwise any other language's backlog can hide French for days.
+    let ready = |i: usize| eligible(&due[i]) || eligible(&practice[i]);
+    let focus = languages.iter().position(|l| l == "fr").filter(|&i| ready(i));
+    let (index, offset) = if let Some(fr) = focus {
+        let mut others: Vec<_> = (0..languages.len()).filter(|&i| i != fr && ready(i)).collect();
+        // Prefer real steps on the fifth turn, including same-day repeats.
+        if others.iter().any(|&i| eligible(&due[i])) {
+            others.retain(|&i| eligible(&due[i]));
         }
-        _ => (0, turn - turn / 3),
-    };
-    let group = &groups[index];
-    if has_due {
-        // FSRS picks the oldest overdue word before any unseen one.
-        review.next(group, skipped.as_slice(), 1, now, offset as usize).pop()
+        if others.is_empty() {
+            // A skipped word is still part of the mix for offset purposes.
+            let mixed = (0..languages.len()).any(|i| i != fr && (!due[i].is_empty() || !practice[i].is_empty()));
+            (fr, if mixed { turn - turn / 5 } else { turn })
+        } else if turn % 5 == 4 {
+            let n = others.len() as u64;
+            (others[((turn / 5) % n) as usize], turn / 5 / n)
+        } else {
+            (fr, turn - turn / 5)
+        }
     } else {
+        // French excluded or exhausted. Keep the study order for the rest.
+        let groups = if due.iter().any(eligible) { &due } else { &practice };
+        let ready: Vec<_> = (0..languages.len()).filter(|&i| eligible(&groups[i])).collect();
+        match ready.len() {
+            0 => return due.into_iter().flatten().next(),
+            1 => (ready[0], turn),
+            n if turn % 3 == 2 => {
+                let others = (n - 1) as u64;
+                (ready[1 + ((turn / 3) % others) as usize], turn / 3 / others)
+            }
+            _ => (ready[0], turn - turn / 3),
+        }
+    };
+    if eligible(&due[index]) {
+        review.next(&due[index], skipped.as_slice(), 1, now, offset as usize).pop()
+    } else {
+        let group = &practice[index];
         let at = offset as usize % group.len();
         let step = usize::from(Some(&group[at]) == skipped.as_ref());
         Some(group[(at + step) % group.len()].clone())
@@ -242,16 +277,17 @@ mod tests {
     }
 
     #[test]
-    fn first_active_language_has_two_turns_in_three_and_the_others_take_turns_in_order() {
+    fn french_gets_four_turns_in_five_even_when_not_first_and_others_rotate() {
         let r = Review::default();
         let words = vec![word("fr", "lune"), word("de", "Mond"), word("es", "luna"), word("it", "luna")];
         let turns = |order: &[&str]| {
             let langs = order.iter().map(|l| l.to_string()).collect::<Vec<_>>();
-            (0..6).map(|i| pick(&r, &langs, words.clone(), None, i, 10, 20).unwrap().0).collect::<Vec<_>>()
+            (0..10).map(|i| pick(&r, &langs, words.clone(), None, i, 10, 20).unwrap().0).collect::<Vec<_>>()
         };
-        assert_eq!(turns(&["fr", "de", "es"]), ["fr", "fr", "de", "fr", "fr", "es"]);
-        assert_eq!(turns(&["ja", "es", "fr", "de"]), ["es", "es", "fr", "es", "es", "de"]);
-        assert_eq!(turns(&["fr"]), ["fr"; 6]);
+        assert_eq!(turns(&["fr", "de", "es"]), ["fr", "fr", "fr", "fr", "de", "fr", "fr", "fr", "fr", "es"]);
+        assert_eq!(turns(&["ja", "es", "fr", "de"]), ["fr", "fr", "fr", "fr", "es", "fr", "fr", "fr", "fr", "de"]);
+        assert_eq!(turns(&["fr"]), ["fr"; 10]);
+        assert_eq!(turns(&["es", "de", "it"]), ["es", "es", "de", "es", "es", "it", "es", "es", "de", "es"]);
         assert!(pick(&r, &[], words, None, 0, 10, 20).is_none());
     }
 
@@ -269,7 +305,7 @@ mod tests {
         let langs = ["fr".into(), "de".into(), "es".into()];
         let swipe = |r: &Review, langs: &[String]| {
             let mut skip = None;
-            (0..6)
+            (0..10)
                 .map(|turn| {
                     let (lang, text) = pick(r, langs, words.clone(), skip.as_ref(), turn, 1000, 1200).unwrap();
                     skip = Some(word(&lang, &text));
@@ -277,18 +313,18 @@ mod tests {
                 })
                 .collect::<Vec<_>>()
         };
-        let expected = ["livre", "lune", "Buch", "maison", "soleil", "libro"];
+        let expected = ["livre", "lune", "maison", "soleil", "Buch", "livre", "lune", "maison", "soleil", "libro"];
         assert_eq!(swipe(&r, &langs), expected);
-        assert_eq!(swipe(&r, &langs[..2]), ["livre", "lune", "Buch", "maison", "soleil", "Buch"]);
+        assert_eq!(swipe(&r, &langs[..2]), ["livre", "lune", "maison", "soleil", "Buch", "livre", "lune", "maison", "soleil", "Buch"]);
         for w in words.iter() {
             r.grade(&w.lang, &w.word, Grade::Easy, 900).unwrap();
         }
         assert_eq!(swipe(&r, &langs), expected);
-        assert_eq!(swipe(&r, &langs[..2]), ["livre", "lune", "Buch", "maison", "soleil", "Buch"]);
+        assert_eq!(swipe(&r, &langs[..2]), ["livre", "lune", "maison", "soleil", "Buch", "livre", "lune", "maison", "soleil", "Buch"]);
     }
 
     #[test]
-    fn swipes_do_not_grade_and_due_beats_practice_in_any_language() {
+    fn other_backlogs_cannot_hide_french_practice_or_revive_a_card_graded_today() {
         let mut r = Review::default();
         r.grade("fr", "hier", Grade::Easy, 900).unwrap();
         r.grade("fr", "jour", Grade::Good, 1001).unwrap();
@@ -296,7 +332,10 @@ mod tests {
         let langs = ["fr".into(), "de".into()];
         let before = r.export();
         let next = |skip, now| pick(&r, &langs, words.clone(), skip, 0, 1000, now).unwrap().1;
-        assert_eq!(next(None, 1005), "Tag");
+        assert_eq!(next(None, 1005), "hier");
+        assert_eq!(pick(&r, &langs, words.clone(), None, 4, 1000, 1005).unwrap().1, "Tag");
+        assert_eq!(next(Some(&words[1]), 1005), "Tag");
+        assert_eq!(pick(&r, &langs, words.clone(), None, 0, 0, 1005).unwrap().1, "Tag");
         assert_eq!(next(Some(&words[2]), 1005), "hier");
         assert_eq!(next(None, r.due_at("fr", "jour").unwrap()), "jour");
         assert_eq!(r.export(), before);
@@ -311,6 +350,6 @@ mod tests {
         let words = vec![word("fr", "mer"), word("fr", "jour"), word("de", "Tag"), word("de", "Meer"), word("de", "Weg")];
         let choose = |turn| pick(&r, &["fr".into(), "de".into()], words.clone(), None, turn, 1000, 3000).unwrap().1;
         assert_eq!(choose(0), "jour");
-        assert_eq!([choose(2), choose(5), choose(8)], ["Tag", "Meer", "Weg"]);
+        assert_eq!([choose(4), choose(9), choose(14)], ["Tag", "Meer", "Weg"]);
     }
 }
