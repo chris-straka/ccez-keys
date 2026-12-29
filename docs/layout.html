@@ -89,13 +89,10 @@ svg.i.dictation { width: 24px; height: 24px; }
 .voice .levels i { width: 4px; border-radius: 4px; background: var(--k-acc); }
 .voice .phrase { margin: auto 0; text-align: center; font-size: 18px; line-height: 1.35; }
 .dictation-phone { height: clamp(440px, 74svh, 690px); display: flex; flex-direction: column; justify-content: end; }
-.dictation-phone .app { flex: 1 1 0; min-height: 0; overflow: auto; align-content: end; }
+.dictation-phone .app { flex: 1 1 0; min-height: 0; overflow: auto; align-content: end; padding: 0 12px; }
 .dictation-phone :is(.field,.reply) { max-height: 108px; overflow: auto; }
-.dictation-phone:has(> .voice:not([hidden])) .app { display: none; }
-.dictation-phone.grow:has(> .voice:not([hidden])) .app { display: grid; padding: 0 12px; }
-.dictation-phone.grow .app .field { margin-bottom: 8px; }
-.dictation-phone > .voice { box-sizing: border-box; flex: none; height: 100%; min-height: 0; padding: 22px 22px 26px; gap: 24px; }
-.dictation-phone.grow > .voice { height: auto; min-height: 256px; max-height: 100%; }
+.dictation-phone .app .field { margin-bottom: 8px; }
+.dictation-phone > .voice { box-sizing: border-box; flex: none; min-height: 252px; max-height: max(252px, 72%); padding: 22px; gap: 24px; }
 .voice .speech { display: flex; flex: 1 1 auto; flex-direction: column; justify-content: center; min-height: 0; gap: 18px; }
 .voice .speech header, .voice .speech .levels, .voice .speech .fixes, .voice footer { flex: none; }
 .voice .speech header { display: grid; grid-template-columns: 1fr auto 1fr; gap: 7px; }
@@ -117,7 +114,8 @@ svg.i.dictation { width: 24px; height: 24px; }
 .voice .done { justify-content: center; color: var(--k-bg); background: var(--k-acc); }
 .voice .fixes { display: flex; gap: 5px; align-items: center; height: 42px; }
 .voice .fixes button { height: 42px; font-size: 15px; font-weight: 500; border-radius: 12px; }
-.voice .fixes .type { flex: none; width: 48px; }
+.voice .fixes :is(.type,.redo,.back) { flex: none; width: 48px; color: var(--k-acc); background: #3a2a2a; }
+.voice .redoing .levels { flex: 1; }
 .voice .fixes svg.i, .voice.editor svg.i { width: 24px; height: 24px; }
 .voice .fixes button:last-child, .voice .selected { color: var(--k-acc); background: #3a2a2a; }
 .voice .selected { border-radius: 4px; cursor: pointer; }
@@ -742,11 +740,8 @@ svg.i.dictation { width: 24px; height: 24px; }
       <figcaption><b>Next sentence</b>Tap Paste on the left for the current copy. Hold it for clipboard history. Tap the mic on the right to dictate. Hold it for <a href="#settings">Settings</a>.</figcaption>
     </figure>
     <figure id="dictation">
-      <div class="voice-demo" role="group" aria-label="Compare layouts">
-        <button aria-pressed="true">Full screen</button><button aria-pressed="false">Grow from keyboard</button>
-      </div>
       <div class="voice-demo" role="group" aria-label="Sample length">
-        <button aria-pressed="false">Start</button><button aria-pressed="true">Short</button><button aria-pressed="false">Long</button><button aria-pressed="false">Replay</button>
+        <button aria-pressed="true">Start</button><button aria-pressed="false">Short</button><button aria-pressed="false">Long</button><button aria-pressed="false">Replay</button>
       </div>
       <div class="ph dictation-phone">
         <div class="app">
@@ -757,9 +752,9 @@ svg.i.dictation { width: 24px; height: 24px; }
         </div>
         <div class="kb voice">
           <div class="speech">
-            <header><span>🇫🇷</span><strong>Listening</strong><time>0:04</time></header>
+            <header><span>🇫🇷</span><strong>Listening</strong><time>0:00</time></header>
             <div class="levels" aria-hidden="true"></div>
-            <div class="phrase">Je peux te retrouver devant le cinéma à sept heures.</div>
+            <div class="phrase"></div>
           </div>
           <footer>
             <button aria-label="Cancel"><svg class="i" aria-hidden="true"><use href="#voice-cancel"/></svg></button>
@@ -771,7 +766,7 @@ svg.i.dictation { width: 24px; height: 24px; }
           <div class="keys" data-space="Français"></div>
         </div>
       </div>
-      <figcaption><b>Dictation</b>Replay a sample or try a <a href="#dictation-live">live correction</a>. Tap ✓ to insert the draft or × to discard it.</figcaption>
+      <figcaption><b>Dictation</b>Tap Replay to watch the draft grow from keyboard height or try a <a href="#dictation-live">live correction</a>. Tap ✓ to insert the draft or × to discard it.</figcaption>
     </figure>
     <figure id="dictation-live">
       <div class="ph dictation-phone">
@@ -783,8 +778,9 @@ svg.i.dictation { width: 24px; height: 24px; }
         <div class="kb voice">
           <div class="speech">
             <header><span>🇫🇷</span><strong>Listening</strong><time>0:12</time></header>
-            <div class="fixes"><button>sept</button><button>ses</button><button>ces</button><button class="type" aria-label="Type replacement"><svg class="i" aria-hidden="true"><use href="#voice-type"/></svg></button></div>
+            <div class="fixes"><button>sept</button><button>ses</button><button>ces</button><button class="redo" aria-label="Say replacement"><svg class="i" aria-hidden="true"><use href="#mic"/></svg></button><button class="type" aria-label="Type replacement"><svg class="i" aria-hidden="true"><use href="#voice-type"/></svg></button></div>
             <div class="levels" hidden></div>
+            <div class="fixes redoing" hidden><div class="levels"></div><button class="back" aria-label="Cancel replacement"><svg class="i" aria-hidden="true"><use href="#prev"/></svg></button></div>
             <div class="phrase">On se retrouve à <span class="selected">cette</span> heures devant le cinéma.</div>
           </div>
           <footer>
@@ -804,7 +800,7 @@ svg.i.dictation { width: 24px; height: 24px; }
           <div class="keys" data-space="Français"></div>
         </div>
       </div>
-      <figcaption><b>Dictation · While listening</b>Tap <bdi>cette</bdi> to show or hide alternatives. Pick <bdi>sept</bdi> or tap the keyboard icon to type a word. Tap ✓ to apply the edit, then ✓ below the draft to insert it.</figcaption>
+      <figcaption><b>Dictation · While listening</b>Tap <bdi>cette</bdi> to show or hide alternatives. Tap the mic to try a spoken correction. The preview simulates saying <bdi>sept</bdi>. Tap the arrow to cancel, or use the keyboard icon to type a replacement.</figcaption>
     </figure>
     <figure id="dictation-fix">
       <div class="ph">
@@ -1233,17 +1229,12 @@ for (const mode of modeOptions) mode.onclick = () => {
 };
 let demoTimer, replayTimer;
 const transcript = voice.querySelector('.phrase');
-const shortReply = transcript.textContent;
+const shortReply = 'Je peux te retrouver devant le cinéma à sept heures.';
 const longReply = shortReply + ' Je viens à pied depuis la gare. Si tu arrives avant moi, tu peux déjà prendre les places. On pourrait aller manger un morceau après le film. Tu te souviens du petit restaurant italien au bout de la rue ? Il y a une terrasse dans la cour et ils font des pâtes fraîches tous les soirs. Je vais leur demander de nous garder une table.';
-const [layoutButtons, lengthButtons] = document.querySelectorAll('#dictation .voice-demo');
+const lengthButtons = document.querySelector('#dictation .voice-demo');
 function mark(button) {
   for (const sibling of button.parentNode.children) sibling.setAttribute('aria-pressed', String(sibling === button));
 }
-for (const button of layoutButtons.children) button.onclick = () => {
-  mark(button);
-  voice.parentElement.classList.toggle('grow', button === layoutButtons.lastElementChild);
-  transcript.scrollTop = transcript.scrollHeight;
-};
 function sample(text, seconds) {
   transcript.textContent = text;
   transcript.scrollTop = transcript.scrollHeight;
@@ -1308,14 +1299,31 @@ function liveChoices(open) {
   live.querySelector('.levels').hidden = open;
   tapped.classList.toggle('selected', open);
 }
-tapped.onclick = () => liveChoices(!tapped.classList.contains('selected'));
+const redo = live.querySelector('.redoing');
+redo.querySelector('.levels').innerHTML = voice.querySelector('.levels').innerHTML;
+let redoTimer;
+function endRedo() {
+  clearTimeout(redoTimer);
+  redo.hidden = true;
+  live.querySelector('strong').textContent = 'Listening';
+  liveChoices(true);
+}
+redo.querySelector('button').onclick = endRedo;
+tapped.onclick = () => { if (redo.hidden) liveChoices(!tapped.classList.contains('selected')); };
 function changeLive(word) {
   if (word.trim()) tapped.textContent = word.trim();
   live.hidden = false;
   editor.hidden = true;
   liveChoices(false);
 }
-for (const button of live.querySelectorAll('.fixes button')) button.onclick = () => {
+for (const button of live.querySelectorAll('.fixes:not(.redoing) button')) button.onclick = () => {
+  if (button.classList.contains('redo')) {
+    live.querySelector('.fixes').hidden = true;
+    redo.hidden = false;
+    live.querySelector('strong').textContent = 'Say word';
+    redoTimer = setTimeout(() => { endRedo(); changeLive('sept'); }, 2400);
+    return;
+  }
   if (!button.classList.contains('type')) return changeLive(button.textContent);
   live.hidden = true;
   editor.hidden = false;
@@ -1333,6 +1341,7 @@ applyReplacement.onclick = () => changeLive(replacement.value);
 const liveLetters = letters.cloneNode(true);
 editor.after(liveLetters);
 function finishLive(keep) {
+  if (!redo.hidden) endRedo();
   document.querySelector('#live-result').textContent = keep ? live.querySelector('.phrase').textContent + ' ' : '';
   live.hidden = true;
   liveLetters.hidden = false;
@@ -1359,7 +1368,7 @@ function finishVoice(keep) {
 }
 voice.querySelector('button').onclick = () => finishVoice(false);
 voice.querySelector('.done').onclick = () => finishVoice(true);
-letters.querySelector('.sugg span:last-child').onclick = () => lengthButtons.children[1].click();
+letters.querySelector('.sugg span:last-child').onclick = () => lengthButtons.children[0].click();
 const picker = document.querySelector('select');
 const previews = [...document.querySelectorAll('.wrap > figure, .wrap > section')];
 for (const preview of previews) {

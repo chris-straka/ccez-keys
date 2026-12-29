@@ -73,6 +73,21 @@ internal class SpeechDraft(private val lang: String) {
         return true
     }
 
+    /** A recognizer may capitalize and punctuate an isolated word as a
+     * sentence. Keep the draft's surrounding marks and the selected case. */
+    fun replaceSpoken(target: SpokenChoice, words: String): Boolean {
+        val tokens = speechTokens(words).toList()
+        if (tokens.isEmpty()) return false
+        val raw = words.substring(tokens.first().range.first, tokens.last().range.last + 1)
+        val value = when {
+            target.word.first().isUpperCase() -> raw.replaceFirstChar(Char::uppercase)
+            target.word.first().isLowerCase() && raw.drop(1).none(Char::isUpperCase) ->
+                raw.replaceFirstChar(Char::lowercase)
+            else -> raw
+        }
+        return value != target.word && replace(target, value)
+    }
+
     /** The complete recording supersedes any tentative suffix, even
      * when the decoder discarded a filler or shortened an edited phrase. */
     fun endRecording(words: String) {

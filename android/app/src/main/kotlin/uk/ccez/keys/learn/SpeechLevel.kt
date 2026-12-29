@@ -106,8 +106,9 @@ internal class SpeechAudio(private val held: Boolean) {
     }
 
     fun drain(): ByteArray? {
-        if (!meter.heard) return null
-        val pcm = bytes.toByteArray()
+        // A correction starts a new utterance, even if the preceding audio
+        // was only a quiet lead-in or an incomplete frame.
+        val pcm = if (meter.heard) bytes.toByteArray() else null
         bytes.reset()
         meter = SpeechLevel()
         return pcm

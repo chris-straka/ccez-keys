@@ -27,12 +27,14 @@
   signal a completed review upload. Keys verifies the sender, syncs through
   its own connection and replaces a stale review in place.
 
-# Android dictation, 2026-12-28
+# Android dictation, 2026-12-29
 
 - Use icons for actions throughout dictation and word editing. Give
   each icon an accessible name. Keep the mic state and suggestions readable.
-- Tapping the mic uses the full available screen. Center the listening
-  indicator and waveform, then move them up as the draft grows. Keep
+- Start tapped dictation at keyboard height, including the suggestion
+  row and any learning strip. Grow upward as the text wraps. Stop at
+  72% of the available height or the original keyboard height if taller,
+  then scroll the draft. Keep
   Cancel and Done at the bottom. Follow the latest words unless the
   reader scrolls back or selects a word. Keep the Tools mic in place
   during a long press so releasing it still ends the recording.
@@ -66,6 +68,10 @@
   the last nonempty Android partial when recognition times out or finds no match.
   Limit recording to ten minutes. A hold on the plain mic
   in Tools records until release. Holding the shared mic opens Settings.
+- Offer a mic and keyboard beside word suggestions, even with no matches.
+  Isolate the next utterance for the highlighted word. Preserve surrounding
+  punctuation, discard cancelled and stale results, and resume listening.
+  Never append or auto-send the correction.
 - Tap a draft word to correct it before Done. Keep listening, protect
   edits from recognition revisions, and keep typed replacements out of
   the editor until Done. Keep the original Android partial-result

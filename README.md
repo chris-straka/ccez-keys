@@ -30,7 +30,9 @@ to dictate or hold it for Settings. Tap the gear to close Settings.
 When dictation is off or you're entering a password, the gear opens Settings.
 
 [Dictation](docs/layout.html#dictation) follows the language on the space
-bar. Tap the mic to open the full-screen draft and wait for **Listening**.
+bar. Tap the mic and wait for **Listening**. The draft starts at keyboard
+height. As lines wrap, the panel grows upward until it needs to scroll,
+leaving room for the app above it.
 The screen stays awake through pauses and edits. Words appear in the
 draft while you speak and can change as the phrase finishes. The waveform
 moves up as the draft grows. Scroll back to read earlier words, then scroll
@@ -75,8 +77,12 @@ action. Private fields, existing drafts and hold-to-record stay manual.
 During a countdown, **✓** inserts without sending and **×** discards.
 
 [Tap a word in the draft](docs/layout.html#dictation-live) while dictating.
-Pick a suggestion or tap the keyboard icon to type a replacement.
-The top **✓** applies the edit. The back arrow returns to the choices.
+Pick a suggestion, or tap the mic beside the choices. When **Say word**
+appears, say the replacement and pause. Keys changes just the highlighted
+word and keeps listening. The back arrow cancels the correction. A spoken
+correction never triggers auto-send.
+To type a replacement, tap the keyboard icon. The top **✓** applies the
+edit. The back arrow returns to the choices.
 The mic keeps listening while you edit. Tap the highlighted word again
 to dismiss its choices.
 

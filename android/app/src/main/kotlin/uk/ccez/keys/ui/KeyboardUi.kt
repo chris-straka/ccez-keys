@@ -131,6 +131,12 @@ private val BAR_BUTTON_SIZE = 44.dp
 /** The learning strip's band, always this tall. */
 val STRIP_H = 44.dp
 
+internal fun dictationHeight(keys: Dp, strip: Boolean) = keys + BAR_H + if (strip) STRIP_H else 0.dp
+
+// Leave the host app room for its input field, even when the draft scrolls.
+internal fun dictationLimit(available: Dp, keyboard: Dp) =
+    maxOf(keyboard, available * 0.72f).coerceAtMost(available)
+
 @Composable
 fun KeyboardUi(ui: UiState, typist: Typist) {
     val version by App.instance.settingsVersion.collectAsState()
@@ -146,15 +152,21 @@ fun KeyboardUi(ui: UiState, typist: Typist) {
     val bottom = with(d) { maxOf(nav, tap).toDp() }
     // Android first measures the IME against the display, then fits it below the
     // status bar. The larger pass would clamp the transcript scroll on each tick.
-    val bounds = if (ui.panel == Panel.VOICE && Build.VERSION.SDK_INT >= 30) {
+    val stripOn = remember(version) { App.instance.flag("learning.strip") }
+    val keyboard = dictationHeight(ui.keysHeightDp.dp, stripOn && !ui.password)
+    val bounds = if (ui.panel == Panel.VOICE && ui.voice?.held != true) {
         val ctx = LocalContext.current
-        remember(ctx, LocalConfiguration.current, d) {
-            val window = ctx.getSystemService(WindowManager::class.java).currentWindowMetrics
-            val top = window.windowInsets.getInsets(
-                android.view.WindowInsets.Type.statusBars() or android.view.WindowInsets.Type.displayCutout()
-            ).top
-            Modifier.heightIn(max = with(d) { (window.bounds.height() - top).toDp() })
+        val config = LocalConfiguration.current
+        val available = remember(ctx, config, d) {
+            if (Build.VERSION.SDK_INT >= 30) {
+                val window = ctx.getSystemService(WindowManager::class.java).currentWindowMetrics
+                val top = window.windowInsets.getInsets(
+                    android.view.WindowInsets.Type.statusBars() or android.view.WindowInsets.Type.displayCutout()
+                ).top
+                with(d) { (window.bounds.height() - top).toDp() }
+            } else config.screenHeightDp.dp
         }
+        Modifier.heightIn(max = dictationLimit(available, keyboard + bottom))
     } else Modifier
     Column(bounds.fillMaxWidth().background(Colors.bg).padding(bottom = bottom)) {
         val ask = ui.ask
@@ -164,7 +176,6 @@ fun KeyboardUi(ui: UiState, typist: Typist) {
         // The strip's room is always there (while the strip is on): a band that
         // came and went resized the keyboard window, which Android redraws a
         // beat late, so the keys jumped (owner, 2026-11-08). Only what's in it changes.
-        val stripOn = remember(version) { App.instance.flag("learning.strip") }
         val faces = ui.panel == Panel.FACE
         val panel = if (faces) Panel.KEYS else ui.panel
         if (ask == null && panel == Panel.KEYS && !ui.password && stripOn) StripBand(ui, typist)
@@ -176,7 +187,12 @@ fun KeyboardUi(ui: UiState, typist: Typist) {
             if (ui.ask == null && (panel != Panel.VOICE || ui.voice?.held == true)) BarRow(ui, typist, version, picker)
             // Faces replace only the letter rows. Keep the measured keyboard and its
             // bottom row mounted so neither the app nor the punctuation shifts.
-            AnimatedContent(panel, transitionSpec = { fadeIn(tween(120)) togetherWith fadeOut(tween(90)) }, label = "panel") { target ->
+            AnimatedContent(panel, transitionSpec = {
+                val fade = fadeIn(tween(120)) togetherWith fadeOut(tween(90))
+                // Voice replaces the bar and strip too. Animating just the key rows
+                // would briefly shrink the window when the bar leaves.
+                if (initialState == Panel.VOICE || targetState == Panel.VOICE) fade.using(null) else fade
+            }, label = "panel") { target ->
                 when (target) {
                     Panel.KEYS, Panel.FACE -> Box(Modifier.fillMaxWidth()) {
                         AndroidView(
@@ -188,7 +204,7 @@ fun KeyboardUi(ui: UiState, typist: Typist) {
                     }
                     Panel.SETTINGS -> SettingsPanel(ui, typist, version)
                     Panel.CLIPS -> ClipsPanel(ui, typist)
-                    Panel.VOICE -> VoicePanel(ui, typist)
+                    Panel.VOICE -> VoicePanel(ui, typist, keyboard)
                     Panel.DRAW -> DrawPanel(ui, typist)
                 }
             }

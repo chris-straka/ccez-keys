@@ -6,6 +6,11 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import androidx.compose.ui.unit.dp
+import uk.ccez.keys.ui.dictationHeight
+import uk.ccez.keys.ui.dictationLimit
+import uk.ccez.keys.learn.VoiceState
+import uk.ccez.keys.learn.corrected
 import uk.ccez.keys.learn.SpokenChoice
 import uk.ccez.keys.learn.speechChoices
 import uk.ccez.keys.learn.spokenReplacement
@@ -15,6 +20,55 @@ import uk.ccez.keys.learn.SpeechDraft
 import uk.ccez.keys.learn.installedSpeechTag
 
 class VoiceTest {
+    @Test fun dictationStartsAtTheConfiguredKeyboardHeightAndLeavesRoomForTheApp() {
+        assertEquals(302.dp, dictationHeight(212.dp, strip = true))
+        assertEquals(258.dp, dictationHeight(212.dp, strip = false))
+        assertEquals(360.dp, dictationHeight(270.dp, strip = true))
+        assertEquals(576.dp, dictationLimit(800.dp, 302.dp))
+        assertEquals(302.dp, dictationLimit(360.dp, 302.dp))
+        assertEquals(280.dp, dictationLimit(280.dp, 302.dp))
+    }
+
+    @Test fun spokenCorrectionOnlyChangesTheTappedOccurrence() {
+        val d = SpeechDraft("fr")
+        d.endPhrase("Une gare, une gare !", listOf(SpokenChoice(14, "gare", listOf("garde"))))
+        val target = d.select(4, "gare")!!
+        val state = VoiceState("fr", heard = d.text, selected = target, redoing = true)
+        val next = state.corrected(d, target, "Plage.")
+        assertEquals("Une plage, une gare !", next.heard)
+        assertEquals(null, next.selected)
+        assertFalse(next.redoing)
+        assertEquals(15, d.choices.single { it.word == "gare" }.start)
+        d.endRecording("On arrive.")
+        assertEquals("Une plage, une gare ! On arrive.", d.text)
+    }
+
+    @Test fun emptyCancelledAndSupersededAttemptsLeaveTheDraftAlone() {
+        val d = SpeechDraft("fr")
+        d.endRecording("Bonsoir, Léa.")
+        val old = d.select(0, "Bonsoir")!!
+        val waiting = VoiceState("fr", heard = d.text, selected = old, redoing = true)
+        assertEquals(old, waiting.corrected(d, old, "…").selected)
+        assertEquals(old, waiting.corrected(d, old, "").selected)
+        val cancelled = waiting.copy(redoing = false)
+        assertEquals(cancelled, cancelled.corrected(d, old, "Salut"))
+        val current = old.copy()
+        val retry = waiting.copy(selected = current)
+        assertEquals(retry, retry.corrected(d, old, "Adieu"))
+        assertEquals("Bonsoir, Léa.", d.text)
+        assertEquals("Salut, Léa.", retry.corrected(d, current, "salut !").heard)
+    }
+
+    @Test fun correctionStartsWithFreshAudioIncludingWhenItFollowsSilence() {
+        val sound = SpeechAudio(held = false)
+        sound.append(ByteArray(6400), 6400)
+        assertEquals(null, sound.drain())
+        val word = ByteArray(6400) { if (it % 2 == 0) 0 else 5 }
+        sound.append(word, word.size)
+        assertTrue(word.contentEquals(sound.drain()))
+        assertEquals(null, sound.drain())
+    }
+
     @Test fun autoSendIsOptInAndOnlyForAnExplicitMessageAction() {
         val text = InputType.TYPE_CLASS_TEXT
         val send = EditorInfo.IME_ACTION_SEND

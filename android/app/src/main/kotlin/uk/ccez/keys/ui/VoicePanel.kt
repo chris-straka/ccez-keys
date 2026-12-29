@@ -12,7 +12,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -54,6 +54,7 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
@@ -67,18 +68,18 @@ import uk.ccez.keys.learn.VoicePhase
 import uk.ccez.keys.learn.VoiceState
 
 @Composable
-internal fun VoicePanel(ui: UiState, typist: Typist) {
+internal fun VoicePanel(ui: UiState, typist: Typist, keyboardHeight: Dp) {
     val v = ui.voice ?: return
     // Keep the mic session awake through pauses, recognizer restarts and live edits.
     val modifier = when (v.phase) {
         VoicePhase.STARTING, VoicePhase.LISTENING, VoicePhase.PROCESSING -> Modifier.keepScreenOn()
         VoicePhase.FINISHING, VoicePhase.ERROR -> Modifier
     }
-    Box(modifier) { VoiceContent(ui, typist, v) }
+    Box(modifier) { VoiceContent(ui, typist, v, keyboardHeight) }
 }
 
 @Composable
-private fun VoiceContent(ui: UiState, typist: Typist, v: VoiceState) {
+private fun VoiceContent(ui: UiState, typist: Typist, v: VoiceState, keyboardHeight: Dp) {
     val ctx = LocalContext.current
     val voice = typist.voice
     val held = v.held && v.phase == VoicePhase.LISTENING
@@ -86,7 +87,7 @@ private fun VoiceContent(ui: UiState, typist: Typist, v: VoiceState) {
     val finishing = v.phase == VoicePhase.FINISHING
     val status = when (v.phase) {
         VoicePhase.STARTING -> if (v.startedAt == 0L) "Starting…" else "Resuming…"
-        VoicePhase.LISTENING -> "Listening"
+        VoicePhase.LISTENING -> if (v.redoing) "Say word" else "Listening"
         VoicePhase.PROCESSING -> "Processing…"
         VoicePhase.FINISHING -> "Finishing…"
         VoicePhase.ERROR -> when (v.problem) {
@@ -115,23 +116,33 @@ private fun VoiceContent(ui: UiState, typist: Typist, v: VoiceState) {
         return
     }
     // The Tools bar owns the long press. Keep its hit target under the finger.
-    val size = if (v.held) Modifier.height(ui.keysHeightDp.dp) else Modifier.fillMaxHeight()
+    val inset = if (v.held) 12.dp else 22.dp
+    val gap = if (v.held) 10.dp else 24.dp
+    val size = if (v.held) Modifier.height(ui.keysHeightDp.dp) else Modifier
     Column(
-        size.fillMaxWidth().padding(horizontal = 22.dp, vertical = if (v.held) 12.dp else 22.dp),
+        size.fillMaxWidth().padding(horizontal = 22.dp, vertical = inset),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(if (v.held) 10.dp else 24.dp),
+        verticalArrangement = Arrangement.spacedBy(gap),
     ) {
-        // Only the reading area grows. Keep both actions in thumb reach as lines wrap.
-        Box(Modifier.weight(1f).widthIn(max = 560.dp), contentAlignment = Alignment.Center) {
+        // Reserve the footer first. Only use more than the keyboard's original
+        // height when the measured text needs it, then scroll at the window cap.
+        val minimum = if (v.held) 0.dp else (keyboardHeight - inset * 2 - gap - ActionSize).coerceAtLeast(0.dp)
+        Box(Modifier.weight(1f, fill = v.held).heightIn(min = minimum).widthIn(max = 560.dp),
+            contentAlignment = Alignment.Center) {
             Column(
                 Modifier.fillMaxWidth().animateContentSize(tween(160)),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(if (v.held) 10.dp else 18.dp),
             ) {
                 VoiceHeader(v, status, listening)
-                if (selected != null) {
+                if (v.redoing && !finishing) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Box(Modifier.weight(1f)) { Levels(voice, listening) }
+                        CorrectionAction(Icons.back, "Cancel replacement") { voice.cancelRedo() }
+                    }
+                } else if (selected != null && !finishing) {
                     VoiceChoices(selected, voice) { typing = true }
-                } else if (v.problem == null && !finishing) Levels(voice, listening)
+                } else if (v.problem == null) Levels(voice, listening)
                 if (v.heard.isNotEmpty()) {
                     VoiceDraft(v, voice, scroll, Modifier.weight(1f, fill = false))
                 }
@@ -183,10 +194,16 @@ private fun VoiceChoices(selected: SpokenChoice, voice: Voice, onType: () -> Uni
                     overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
             }
         }
-        Box(Modifier.size(48.dp, 42.dp).clip(RoundedCornerShape(12.dp)).background(Colors.faceOn)
-            .clickable(role = Role.Button, onClick = onType), contentAlignment = Alignment.Center) {
-            Icon(Icons.keyboard, "Type replacement", tint = Colors.accent)
-        }
+        CorrectionAction(Icons.mic, "Say replacement") { voice.redoWord(selected) }
+        CorrectionAction(Icons.keyboard, "Type replacement", onType)
+    }
+}
+
+@Composable
+private fun CorrectionAction(icon: ImageVector, label: String, action: () -> Unit) {
+    Box(Modifier.size(48.dp, 42.dp).clip(RoundedCornerShape(12.dp)).background(Colors.faceOn)
+        .clickable(role = Role.Button, onClick = action), contentAlignment = Alignment.Center) {
+        Icon(icon, label, tint = Colors.accent)
     }
 }
 
@@ -229,10 +246,12 @@ private fun VoiceDraft(v: VoiceState, voice: Voice, scroll: ScrollState, modifie
         })
 }
 
+private val ActionSize = 52.dp
+
 @Composable
 private fun VoiceAction(icon: ImageVector, label: String, primary: Boolean = true, action: () -> Unit) {
     Box(
-        Modifier.size(52.dp).clip(CircleShape).background(if (primary) Colors.accent else Colors.key)
+        Modifier.size(ActionSize).clip(CircleShape).background(if (primary) Colors.accent else Colors.key)
             .clickable(role = Role.Button, onClick = action),
         contentAlignment = Alignment.Center,
     ) {

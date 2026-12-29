@@ -62,7 +62,16 @@ data class VoiceState(
     val problem: String? = null,
     val selected: SpokenChoice? = null,
     val sendIn: Int = 0,
+    val redoing: Boolean = false,
 )
+
+/** A cancelled attempt can finish after a new one at the same offset.
+ * Compare the actual request, not just the word or its position. */
+internal fun VoiceState.corrected(draft: SpeechDraft, target: SpokenChoice, words: String): VoiceState {
+    if (!redoing || selected !== target) return this
+    val replaced = draft.replaceSpoken(target, words)
+    return copy(heard = draft.text, redoing = false, selected = if (replaced) null else target)
+}
 
 /** Android may list other regions or use cmn-Hans-CN for the Simplified Chinese keyboard. */
 internal fun installedSpeechTag(lang: String, installed: List<String>): String? {
@@ -91,12 +100,25 @@ class Voice(
     private var timeout: Job? = null
     private var countdown: Job? = null
     private var state: VoiceState? = null
-    private class Capture(val mic: AudioRecord, val held: Boolean) {
+    private class Phrase(val pcm: ByteArray, val replacement: SpokenChoice?)
+    private class Capture(val mic: AudioRecord, val held: Boolean, var replacement: SpokenChoice?) {
         val sound = SpeechAudio(held)
         // Bounded by the session's ten minutes of PCM. One consumer keeps phrases in order.
         // A null requests a preview of the current phrase. Only one can be queued.
-        val phrases = Channel<ByteArray?>(Channel.UNLIMITED)
+        val phrases = Channel<Phrase?>(Channel.UNLIMITED)
         @Volatile var previews = false
+
+        // Under the capture lock. Tag the audio here so decoder latency
+        // cannot move a correction into the sentence or vice versa.
+        fun enqueue(pcm: ByteArray) {
+            phrases.trySend(Phrase(pcm, replacement))
+            replacement = null
+        }
+
+        fun boundary(next: SpokenChoice?) {
+            sound.drain()?.let(::enqueue)
+            replacement = next
+        }
     }
     @Volatile private var recording: Capture? = null
     private var rms = 0f
@@ -149,7 +171,7 @@ class Voice(
         cancelSend()
         val current = state ?: return
         val draft = live ?: return
-        if (current.phase == VoicePhase.FINISHING) return
+        if (current.phase == VoicePhase.FINISHING || current.redoing) return
         if (current.selected?.start == start) return set(current.copy(selected = null))
         val choice = draft.select(start, word) ?: return
         val before = draft.text.take(start + word.length).takeLast(320)
@@ -163,8 +185,35 @@ class Voice(
     fun replaceWord(target: SpokenChoice, value: String) {
         val current = state ?: return
         val draft = live ?: return
-        if (current.selected !== target || current.phase == VoicePhase.FINISHING) return
+        if (current.selected !== target || current.redoing || current.phase == VoicePhase.FINISHING) return
         if (draft.replace(target, value)) set(current.copy(heard = draft.text, selected = null))
+    }
+
+    fun redoWord(target: SpokenChoice) {
+        val current = state ?: return
+        if (current.selected !== target || current.redoing) return
+        changeRedo(current.copy(selected = target.copy(), redoing = true))
+    }
+
+    fun cancelRedo() {
+        val current = state?.takeIf { it.redoing } ?: return
+        changeRedo(current.copy(redoing = false))
+    }
+
+    private fun changeRedo(next: VoiceState) {
+        val draft = live ?: return
+        if (next.phase == VoicePhase.FINISHING || next.held) return
+        cancelSend()
+        val capture = recording
+        if (capture != null) {
+            synchronized(capture) { capture.boundary(next.selected.takeIf { next.redoing }) }
+            set(next.copy(sendIn = 0))
+        } else {
+            // Android owns its microphone. Finish the displayed partial and
+            // use a new listener so late callbacks cannot edit this request.
+            draft.endPhrase()
+            start(next.copy(phase = VoicePhase.STARTING, sendIn = 0), draft)
+        }
     }
 
     private fun listening() {
@@ -174,21 +223,24 @@ class Voice(
         set(current.copy(phase = VoicePhase.LISTENING, startedAt = start))
     }
 
-    fun start(lang: String) {
+    fun start(lang: String) = start(VoiceState(lang), SpeechDraft(lang))
+
+    private fun start(initial: VoiceState, draft: SpeechDraft) {
         stop()
-        set(VoiceState(lang))
+        val lang = initial.lang
+        set(initial)
         if (!allowed()) return problem("mic")
         if (Build.VERSION.SDK_INT >= 28 && app.flag(CohereModel.KEY) && CohereModel.supports(lang)) {
-            if (CohereModel.ready(app)) return record(lang, held = false, cohere = true)
+            if (CohereModel.ready(app)) return record(initial, draft, cohere = true)
             app.scope.launch { CohereModel.prepare(app) }
         }
         val r = runCatching {
             if (Build.VERSION.SDK_INT >= 31 && SpeechRecognizer.isOnDeviceRecognitionAvailable(ctx))
                 SpeechRecognizer.createOnDeviceSpeechRecognizer(ctx) else null
-        }.getOrNull() ?: return record(lang, held = false)
+        }.getOrNull() ?: return record(initial, draft, cohere = false)
         recognizer = r
         val request = intent(lang)
-        val draft = SpeechDraft(lang).also { live = it }
+        live = draft
         r.setRecognitionListener(object : RecognitionListener {
             private var speechStarted = false
             private var fastFailures = 0
@@ -201,7 +253,7 @@ class Voice(
                 if (recognizer !== r) return
                 val words = result(b)
                 if (words.isNotBlank()) cancelSend()
-                draft.preview(words)
+                if (state?.redoing != true) draft.preview(words)
                 listening()
                 state?.let { set(it.copy(heard = draft.text)) }
             }
@@ -222,15 +274,17 @@ class Voice(
                 if (recognizer !== r) return
                 if (words.isNotBlank()) cancelSend()
                 val current = state ?: return
-                draft.endPhrase(words, alternatives)
+                val target = current.selected.takeIf { current.redoing }
+                val next = if (target != null) current.corrected(draft, target, words)
+                    else current.also { draft.endPhrase(words, alternatives) }
                 if (current.phase == VoicePhase.FINISHING) return deliver(draft.text)
-                if (words.isNotBlank()) offerAutoSend(draft)
+                if (target == null && words.isNotBlank()) offerAutoSend(draft)
                 if (recognizer !== r) return
                 // Wait for a terminal callback before starting another request. A broken
                 // service returning immediately must not repeatedly open the microphone.
                 val now = SystemClock.elapsedRealtime()
                 fastFailures = if (words.isBlank() && now - began < 400) fastFailures + 1 else 0
-                set(current.copy(heard = draft.text, phase = VoicePhase.STARTING))
+                set(next.copy(heard = draft.text, phase = VoicePhase.STARTING))
                 if (fastFailures >= 3) return problem("error")
                 speechStarted = false
                 // A late level callback can change the displayed status. It must
@@ -259,7 +313,7 @@ class Voice(
                     SpeechRecognizer.ERROR_SERVER_DISCONNECTED, SpeechRecognizer.ERROR_SERVER,
                     SpeechRecognizer.ERROR_NETWORK, SpeechRecognizer.ERROR_NETWORK_TIMEOUT,
                     SpeechRecognizer.ERROR_CLIENT -> {
-                        if (speechStarted || draft.text.isNotEmpty()) problem("error") else record(lang, held = false)
+                        if (speechStarted || draft.text.isNotEmpty()) problem("error") else record(initial, draft, cohere = false)
                     }
                     SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> problem("mic")
                     else -> problem("error")
@@ -288,10 +342,10 @@ class Voice(
             val installed = if (Build.VERSION.SDK_INT >= 33) installedLanguages(r, request) else null
             if (recognizer !== r) return@launch
             if (installed != null) {
-                val tag = installedSpeechTag(lang, installed) ?: return@launch record(lang, held = false)
+                val tag = installedSpeechTag(lang, installed) ?: return@launch record(initial, draft, cohere = false)
                 request.putExtra(RecognizerIntent.EXTRA_LANGUAGE, tag)
             }
-            try { r.startListening(request) } catch (_: RuntimeException) { record(lang, held = false) }
+            try { r.startListening(request) } catch (_: RuntimeException) { record(initial, draft, cohere = false) }
         }
     }
 
@@ -329,11 +383,14 @@ class Voice(
         .putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
 
     /** A tap waits for Done. Only the Tools long press submits on release. */
-    fun record(lang: String, held: Boolean = true) = record(lang, held, cohere = false)
+    fun record(lang: String, held: Boolean = true) =
+        record(VoiceState(lang, held = held), SpeechDraft(lang), cohere = false)
 
-    private fun record(lang: String, held: Boolean, cohere: Boolean) {
+    private fun record(initial: VoiceState, draft: SpeechDraft, cohere: Boolean) {
         stop()
-        set(VoiceState(lang, held = held))
+        val lang = initial.lang
+        val held = initial.held
+        set(initial)
         if (!allowed()) return problem("mic")
         val rate = 16000
         val mic = try {
@@ -344,7 +401,7 @@ class Voice(
         } catch (_: IllegalArgumentException) {
             return problem("error")
         }
-        val capture = Capture(mic, held)
+        val capture = Capture(mic, held, initial.selected.takeIf { initial.redoing })
         recording = capture
         val started = runCatching {
             mic.startRecording()
@@ -353,7 +410,7 @@ class Voice(
         if (!started) return problem("error")
         listening()
         app.log("info", if (cohere) "cohere-record" else "whisper-record", "held" to held, "lang" to lang)
-        val draft = SpeechDraft(lang).also { live = it }
+        live = draft
         pending = app.scope.launch {
             val session = if (cohere) CohereSession(app) else null
             session.use {
@@ -369,8 +426,8 @@ class Voice(
                     whisper = { whisper(it, lang) },
                 )
                 var transcribed = 0
-                for (pcm in capture.phrases) {
-                    if (pcm == null) {
+                for (item in capture.phrases) {
+                    if (item == null) {
                         val phrase = transcribed + 1
                         val snapshot = synchronized(capture) {
                             if (recording === capture && capture.previews) capture.sound.takePreview(phrase) else null
@@ -385,9 +442,14 @@ class Voice(
                         continue
                     }
                     val phrase = ++transcribed
-                    val words = decoder.hear(pcm)
+                    val words = decoder.hear(item.pcm)
                     withContext(Dispatchers.Main) {
                         if (live !== draft) return@withContext
+                        val target = item.replacement
+                        if (target != null) {
+                            state?.let { set(it.corrected(draft, target, words.orEmpty())) }
+                            return@withContext
+                        }
                         if (words == null) return@withContext problem("whisper")
                         draft.endRecording(words)
                         state?.let { set(it.copy(heard = draft.text)) }
@@ -405,8 +467,8 @@ class Voice(
                 if (recording !== capture) return@launch
                 val done = n <= 0 || synchronized(capture) {
                     if (recording !== capture) return@launch
-                    capture.sound.append(buf, n)?.let { capture.phrases.trySend(it) }
-                    if (capture.previews && capture.sound.requestPreview()) capture.phrases.trySend(null)
+                    capture.sound.append(buf, n)?.let(capture::enqueue)
+                    if (capture.previews && capture.replacement == null && capture.sound.requestPreview()) capture.phrases.trySend(null)
                     capture.sound.full
                 }
                 if (done) {
@@ -437,9 +499,9 @@ class Voice(
         cancelSend()
         stopMic()
         val current = state ?: return
-        set(current.copy(phase = VoicePhase.FINISHING, selected = null))
+        set(current.copy(phase = VoicePhase.FINISHING, selected = current.selected.takeIf { current.redoing }))
         synchronized(capture) {
-            capture.sound.drain()?.let { capture.phrases.trySend(it) }
+            capture.boundary(null)
             capture.phrases.close()
         }
     }
@@ -501,7 +563,7 @@ class Voice(
             if (current.heard.isEmpty()) finish() else deliver(current.heard)
             return
         }
-        set(current.copy(phase = VoicePhase.FINISHING, selected = null))
+        set(current.copy(phase = VoicePhase.FINISHING, selected = current.selected.takeIf { current.redoing }))
         // A few services never send a terminal callback after stopListening.
         timeout = app.scope.launch(Dispatchers.Main) {
             delay(2500)
@@ -527,7 +589,7 @@ class Voice(
 
     private fun problem(reason: String) {
         stop()
-        state?.let { set(it.copy(phase = VoicePhase.ERROR, problem = reason, selected = null)) }
+        state?.let { set(it.copy(phase = VoicePhase.ERROR, problem = reason, selected = null, redoing = false)) }
     }
 
     private fun finish() {
