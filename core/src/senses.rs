@@ -141,6 +141,10 @@ struct Deck {
     last_id: u64,
     #[serde(default)]
     shared: HashMap<String, study::Link>,
+    // Unlinked edits and conflicts stay recoverable on this device. They
+    // never participate in review selection or outgoing study requests.
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    saved_drafts: HashMap<String, Vec<Vec<HomeSense>>>,
     words: HashMap<String, Vec<HomeSense>>,
     // If a short correction is saved from an original card that was
     // already on screen during import, it wins over an untouched set.
@@ -395,7 +399,7 @@ impl Engine {
         if !rows.iter().any(|s| !s.known && s.id != id) { return false; }
         let Some(i) = rows.iter().position(|s| !s.known && s.id == id) else { return false };
         rows[i].known = true;
-        next.shared.entry(key.clone()).or_default().dirty = true;
+        next.shared.entry(key.clone()).or_default().mark_edited();
         if let Some(sibling) = rows[i + 1..].iter().find(|s| !s.known) {
             next.waiting.remove(&sibling.id);
         }
@@ -426,13 +430,18 @@ impl Engine {
         row.examples = edited.examples;
         next.generated.remove(&key);
         next.usage_checked.insert(key.clone());
-        next.shared.entry(key).or_default().dirty = true;
+        next.shared.entry(key).or_default().mark_edited();
         local.commit(next)
     }
 
     /// An empty list restores the shared original with its grade intact.
     /// Existing ids follow edits and reorderings. Never reuse a removed id.
-    pub fn save_home_senses(&self, lang: String, word: String, mut rows: Vec<HomeSense>) -> bool {
+    pub fn save_home_senses(&self, lang: String, word: String, rows: Vec<HomeSense>) -> bool {
+        self.replace_home_senses(lang, word, None, rows)
+    }
+
+    /// Compare the whole overview with what was open, under the sync lock.
+    pub fn replace_home_senses(&self, lang: String, word: String, expected: Option<Vec<HomeSense>>, mut rows: Vec<HomeSense>) -> bool {
         if lang.is_empty() || word.trim().is_empty() {
             return false;
         }
@@ -445,6 +454,7 @@ impl Engine {
         next.generated.remove(&key);
         next.usage_checked.insert(key.clone());
         let old = next.words.remove(&key).unwrap_or_default();
+        if expected.as_ref().is_some_and(|snapshot| *snapshot != old) { return false; }
         let mut ids: HashSet<_> = old.iter().map(|s| s.id).collect();
         if !rows.is_empty() && rows.iter().all(|s| s.known) { return false; }
         let mut meanings = HashSet::new();
@@ -474,7 +484,7 @@ impl Engine {
         }
         if !rows.is_empty() {
             next.restored.remove(&key);
-            next.shared.entry(key.clone()).or_default().dirty = true;
+            next.shared.entry(key.clone()).or_default().mark_edited();
             next.words.insert(key, rows);
         } else {
             next.shared.remove(&key);

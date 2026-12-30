@@ -26,6 +26,10 @@ example through the same offline sync.
 
 # Launcher review storage, 2026-12-29
 
+- Home sends edits only against the Words revision they were made on.
+  Unlinked drafts and conflicting edits stay in local recovery storage.
+  Saving the full set checks that the original cards still match.
+
 - Each saved example supplies one answer. An older example without a
   focus uses the first saved label. Multiple senses use a sentence
   prompt when the source language differs from the English answer.

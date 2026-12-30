@@ -9,7 +9,24 @@ pub(super) struct Link {
     token: String,
     ids: HashMap<u64, u64>,
     answered: HashMap<u64, u64>,
-    pub(super) dirty: bool,
+    dirty: bool,
+    // Old clients could mark an entire pre-link snapshot dirty. Such a
+    // snapshot has no editing revision, even if it now has a server token.
+    #[serde(default)]
+    edit_rev: Option<u64>,
+}
+
+impl Link {
+    pub(super) fn mark_edited(&mut self) {
+        if !self.dirty {
+            self.edit_rev = Some(self.rev);
+            self.dirty = true;
+        }
+    }
+
+    fn linked_edit(&self) -> bool {
+        self.dirty && self.rev > 0 && self.edit_rev == Some(self.rev)
+    }
 }
 
 fn edits(rows: &[HomeSense], link: &Link) -> Value {
@@ -52,7 +69,12 @@ impl Engine {
             let mut p = json!({"lang":w.lang,"word":w.word});
             if let Some(link) = local.deck.shared.get(&k).filter(|l| l.rev > 0) {
                 p["rev"] = link.rev.into();
-                if link.dirty {
+                if link.dirty && !link.linked_edit() {
+                    // Fetch full rows before trusting IDs an old client guessed.
+                    out.push(p);
+                    continue;
+                }
+                if link.linked_edit() {
                     p["cards"] = edits(rows, link);
                 } else {
                     p["token"] = json!(link.token);
@@ -132,7 +154,13 @@ impl Engine {
             }
             let old = next.words.get(&k).map(Vec::as_slice).unwrap_or_default();
             let prior = next.shared.get(&k).cloned().unwrap_or_default();
-            if prior.rev != p["rev"].as_u64().unwrap_or(0) {
+            if rev == 0 || rev < prior.rev || prior.rev != p["rev"].as_u64().unwrap_or(0) {
+                continue;
+            }
+            let unbound = prior.rev == 0 || (prior.dirty && !prior.linked_edit());
+            let edited_during_sync = prior.linked_edit() && p["cards"] != edits(old, &prior);
+            if edited_during_sync && rev == prior.rev {
+                // The request predates Save. Leave the pending edit on its original revision.
                 continue;
             }
             let mut link = Link {
@@ -156,7 +184,7 @@ impl Engine {
                 if row.examples.is_empty() || row.meaning.trim().is_empty() {
                     break;
                 }
-                let former = if prior.rev == 0 {
+                let former = if unbound {
                     old.iter().find(|r| r.id != 0 && r.meaning == row.meaning)
                 } else {
                     old.iter()
@@ -202,48 +230,26 @@ impl Engine {
             if rows.len() != cards.len() || !used.contains(&0) {
                 continue;
             }
-            let manual =
-                prior.dirty || (!old.is_empty() && prior.rev == 0 && !next.generated.contains(&k));
-            // Older clients cleared the generated flag when a meaning was
-            // retired. Carry that flag forward without deleting newer siblings.
-            let retirement = prior.rev == 0
-                && old.iter().any(|r| r.known)
-                && old.iter().all(|r| {
-                    rows.iter().any(|new| {
-                        new.id == r.id
-                            && new.meaning == r.meaning
-                            && new
-                                .examples
-                                .iter()
-                                .map(|e| &e.line)
-                                .eq(r.examples.iter().map(|e| &e.line))
-                    })
-                });
-            if retirement {
-                for row in &mut rows {
-                    if !row.known && old.iter().any(|r| r.id == row.id && r.known) {
-                        row.known = true;
-                        link.dirty = true;
-                    }
-                }
-            }
-            if manual && !retirement && (prior.rev == 0 || p["cards"] != edits(old, &prior)) {
-                // Bind pre-sync manual rows to their original IDs first.
-                // Send the actual edits on the next round.
-                link.dirty = true;
-                if prior.rev == 0 {
-                    for (i, r) in old.iter().enumerate() {
-                        if !link.ids.contains_key(&r.id)
-                            && let Some(sid) = cards.get(i).and_then(|c| c["sid"].as_u64())
-                            && !link.ids.values().any(|id| *id == sid)
-                        {
-                            link.ids.insert(r.id, sid);
-                        }
-                    }
-                } else {
-                    link.ids = prior.ids;
-                }
+            // A second save can follow our own accepted save. Only in this
+            // case can it build on the returned revision. A concurrent edit
+            // from another device must never be silently overwritten.
+            if edited_during_sync
+                && p["cards"].is_array()
+                && g["conflict"] != true
+                && rev == prior.rev.saturating_add(1)
+            {
+                link.mark_edited();
+                link.ids.retain(|id, _| old.iter().any(|r| r.id == *id));
             } else {
+                let manual = !old.is_empty() && !next.generated.contains(&k);
+                if old != rows
+                    && ((unbound && manual) || edited_during_sync || g["conflict"] == true)
+                {
+                    let drafts = next.saved_drafts.entry(k.clone()).or_default();
+                    if !drafts.iter().any(|v| v == old) {
+                        drafts.push(old.to_vec());
+                    }
+                }
                 for r in old {
                     if !used.contains(&r.id) {
                         waiting.remove(&r.id);
@@ -288,7 +294,8 @@ mod tests {
         let e = Engine::new(dir.to_string_lossy().into_owned());
         let l = || "fr".to_string();
         let w = || "louer".to_string();
-        e.set_setting("languages.learning".into(), r#"["fr"]"#.into()).unwrap();
+        e.set_setting("languages.learning".into(), r#"["fr"]"#.into())
+            .unwrap();
         e.set_word_status(l(), w(), WordStatus::Learning);
         let mut group = json!([{"lang":"fr","word":"louer","rev":1,"status":"learning","token":"a","cards":[
           {"id":0,"sid":7,"primary":true,"meaning":"to rent","examples":[{"line":"Je loue un vélo.","translation":"I rent a bike.","focus":"to rent","form":"loue"}]},
@@ -303,7 +310,8 @@ mod tests {
         assert!(e.merge_home_study(e.home_study_request(), group.to_string()));
         let latest = e.home_senses(l(), w());
         assert!(latest[0].known && latest[1].suggest_picture);
-        e.grade_home_sense(l(), w(), original.id, Grade::Good, None).unwrap();
+        e.grade_home_sense(l(), w(), original.id, Grade::Good, None)
+            .unwrap();
         let request = || serde_json::from_str::<Value>(&e.home_study_request()).unwrap();
         let before = request();
         assert_eq!(before[0]["reviews"][0]["sid"], 8);
@@ -317,7 +325,13 @@ mod tests {
         assert!(!save(original.clone())); // stale draft
         let saved = e.home_senses(l(), w());
         assert_eq!(saved[0], latest[0]);
-        assert_eq!(saved[1], HomeSense { meaning: "to commend".into(), ..latest[1].clone() });
+        assert_eq!(
+            saved[1],
+            HomeSense {
+                meaning: "to commend".into(),
+                ..latest[1].clone()
+            }
+        );
         let after = request();
         assert_eq!(after[0]["reviews"], before[0]["reviews"]);
         assert_eq!(after[0]["cards"][0]["sid"], 7);
@@ -342,7 +356,11 @@ mod tests {
         let reopened = open();
         let rows = reopened.home_senses("fr".into(), "louer".into());
         assert!(!rows[0].suggest_picture && rows[1].suggest_picture);
-        assert!(!edits(&rows, &Link::default()).to_string().contains("suggest_picture"));
+        assert!(
+            !edits(&rows, &Link::default())
+                .to_string()
+                .contains("suggest_picture")
+        );
         let id = rows[1].id;
         let times: Value = serde_json::from_str(&reopened.senses().schedule.export()).unwrap();
         assert_eq!(times[head("fr", &slot(id))]["at"], 100);
@@ -384,5 +402,134 @@ mod tests {
         assert_eq!(e.home_senses(l(), w())[1].id, id);
         assert_eq!(e.home_senses(l(), w())[1].examples[0].art, Some(3));
         let _ = std::fs::remove_dir_all(dir);
+    }
+    fn incoming(rev: u64) -> Value {
+        json!([{"lang":"fr","word":"voler","rev":rev,"status":"learning","token":"current","cards":[
+            {"id":0,"sid":70,"primary":true,"meaning":"to fly","examples":[{"line":"Il vole.","translation":"He flies.","form":"vole","focus":"to fly"}]},
+            {"id":0,"sid":71,"primary":false,"meaning":"to steal","examples":[{"line":"Il vole un sac.","translation":"He steals a bag.","form":"vole","focus":"to steal","picture":8}]}]}])
+    }
+
+    fn profile(label: &str) -> (PathBuf, Arc<Engine>) {
+        let dir = std::env::temp_dir().join(format!("study-{label}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let e = Engine::new(dir.to_string_lossy().into_owned());
+        e.set_setting("languages.learning".into(), r#"["fr"]"#.into())
+            .unwrap();
+        e.set_word_status("fr".into(), "voler".into(), WordStatus::Learning);
+        (dir, e)
+    }
+
+    #[test]
+    fn a_local_card_cannot_replace_words_on_first_link() {
+        let (dir, e) = profile("old");
+        let mut local: HomeSense =
+            serde_json::from_value(incoming(1)[0]["cards"][1].clone()).unwrap();
+        local.meaning = "to take".into();
+        local.examples[0].focus = local.meaning.clone();
+        assert!(e.save_home_senses("fr".into(), "voler".into(), vec![local]));
+        assert!(e.merge_home_study(e.home_study_request(), incoming(4).to_string()));
+        let reopened = Engine::new(dir.to_string_lossy().into_owned());
+        let next: Value = serde_json::from_str(&reopened.home_study_request()).unwrap();
+        assert_eq!(next[0]["token"], "current");
+        assert!(next[0].get("cards").is_none());
+        assert_eq!(
+            reopened.senses().deck.saved_drafts[&head("fr", "voler")][0][0].meaning,
+            "to take"
+        );
+        let rows = reopened.home_senses("fr".into(), "voler".into());
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[1].examples[0].picture, Some(8));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn old_dirty_links_need_a_fresh_download_even_with_a_valid_token() {
+        let (dir, e) = profile("upgrade");
+        let l = || "fr".to_owned();
+        let w = || "voler".to_owned();
+        assert!(e.merge_home_study(e.home_study_request(), incoming(5).to_string()));
+        let key = head("fr", "voler");
+        {
+            // Previous builds could give a local copy the latest revision
+            // without ever displaying the matching cards.
+            let mut local = e.senses();
+            let mut next = local.deck.clone();
+            next.words.get_mut(&key).unwrap().truncate(1);
+            next.generated.remove(&key);
+            next.shared.get_mut(&key).unwrap().dirty = true;
+            assert!(local.commit(next));
+        }
+        let reopened = Engine::new(dir.to_string_lossy().into_owned());
+        let q = reopened.home_study_request();
+        let p: Value = serde_json::from_str(&q).unwrap();
+        assert_eq!(p[0], json!({"lang":"fr","word":"voler","rev":5}));
+        assert!(reopened.merge_home_study(q, incoming(5).to_string()));
+        assert_eq!(reopened.home_senses(l(), w()).len(), 2);
+        assert!(!reopened.home_study_request().contains("cards"));
+        assert_eq!(reopened.senses().deck.saved_drafts[&key][0].len(), 1);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn stale_overview_and_concurrent_edits_cannot_replace_a_newer_revision() {
+        let (dir, e) = profile("concurrent");
+        let l = || "fr".to_owned();
+        let w = || "voler".to_owned();
+        assert!(e.merge_home_study(e.home_study_request(), incoming(1).to_string()));
+        let opened = e.home_senses(l(), w());
+        let q = e.home_study_request();
+        let mut edit = opened.clone();
+        edit[0].meaning = "to soar".into();
+        edit[0].examples[0].focus = "to soar".into();
+        assert!(e.replace_home_senses(l(), w(), Some(opened.clone()), edit.clone()));
+        let mut remote = incoming(2);
+        remote[0]["cards"][1]["known"] = true.into();
+        assert!(e.merge_home_study(q, remote.to_string()));
+        assert!(!e.replace_home_senses(l(), w(), Some(opened), edit.clone()));
+        assert_eq!(e.senses().deck.saved_drafts[&head("fr", "voler")][0], edit);
+        assert!(e.home_senses(l(), w())[1].known);
+        assert!(!e.home_study_request().contains("cards"));
+        assert!(!e.merge_home_study(e.home_study_request(), incoming(1).to_string()));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn an_acknowledgement_preserves_the_following_edit_but_a_conflict_does_not_rebase_it() {
+        for conflict in [false, true] {
+            let (dir, e) = profile(if conflict { "conflict" } else { "second" });
+            let l = || "fr".to_owned();
+            let w = || "voler".to_owned();
+            assert!(e.merge_home_study(e.home_study_request(), incoming(2).to_string()));
+            let mut first = e.home_senses(l(), w());
+            first[0].examples[0].translation = "It flies.".into();
+            assert!(e.save_home_senses(l(), w(), first.clone()));
+            let request = e.home_study_request();
+            let mut second = first.clone();
+            second[0].examples[0].translation = "He is flying.".into();
+            assert!(e.replace_home_senses(l(), w(), Some(first), second.clone()));
+            let mut response = incoming(3);
+            if conflict {
+                response[0]["conflict"] = true.into();
+            } else {
+                response[0]["cards"][0]["examples"][0]["translation"] = "It flies.".into();
+            }
+            assert!(e.merge_home_study(request, response.to_string()));
+            let out: Value = serde_json::from_str(&e.home_study_request()).unwrap();
+            assert_eq!(out[0]["rev"], 3);
+            if conflict {
+                assert!(out[0]["cards"].is_null());
+                assert_eq!(
+                    e.senses().deck.saved_drafts[&head("fr", "voler")][0],
+                    second
+                );
+            } else {
+                assert_eq!(
+                    out[0]["cards"][0]["examples"][0]["translation"],
+                    "He is flying."
+                );
+                assert_eq!(out[0]["cards"][1]["sid"], 71);
+            }
+            let _ = std::fs::remove_dir_all(dir);
+        }
     }
 }
