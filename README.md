@@ -181,9 +181,16 @@ top or bottom bars, sideways over the faces, or down when the grid is at the top
 
 The page remembers picks in that browser. Saving replaces the previous web
 selection, keeping faces added separately from the clipboard. No selection
-goes to a server. To host the chooser, serve `docs/faces.html` and
-`data/faces.json` as static files with those relative paths. The page hands
+goes to a server. The page hands
 the selection directly to Keys on Android. A link alone cannot save or clear it.
+
+The optional [face picker host](scripts/faces/) is a separate Rust service
+on the Mac. It waits for requests on loopback port 8819 behind the private
+proxy. It has no polling timer. Build it on an idle Mac with
+`cargo build --release --locked --manifest-path scripts/faces/Cargo.toml`.
+On the serving Mac, run `scripts/faces/install.sh /path/to/keys-faces`
+with the signed executable. This also refreshes the picker page and JSON
+in the dedicated static directory. Keep only web assets in that directory.
 
 Private browser searches use the phone's translator. The preview is
 read-only there, with no saved translations, learning, AI or Mac requests.
