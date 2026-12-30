@@ -27,6 +27,8 @@ example through the same offline sync.
 # Launcher review storage, 2026-12-29
 
 - Home sends edits only against the Words revision they were made on.
+  Routine sync sends grades separately. Explicit saves and meaning
+  retirements go to /deck/edit with stable IDs and explicit removals.
   Unlinked drafts and conflicting edits stay in local recovery storage.
   Saving the full set checks that the original cards still match.
 

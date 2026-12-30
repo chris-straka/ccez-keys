@@ -45,7 +45,43 @@ fn edits(rows: &[HomeSense], link: &Link) -> Value {
 
 #[uniffi::export]
 impl Engine {
-    /// Only saved cards and newer secondary schedules go to the word server.
+    /// A separate packet for each explicit Save or Mark known. No unlinked
+    /// snapshots, clock updates or guessed IDs belong on the edit endpoint.
+    pub fn home_study_edits(&self) -> String {
+        let words = self.learning_words();
+        let local = self.senses();
+        if local.unreadable {
+            return "[]".into();
+        }
+        let deck = &local.deck;
+        let mut out = vec![];
+        for w in words {
+            let k = head(&w.lang, &w.word);
+            let Some(link) = deck.shared.get(&k).filter(|l| l.linked_edit()) else {
+                continue;
+            };
+            let Some(rows) = deck.words.get(&k).filter(|rows| !rows.is_empty()) else {
+                continue;
+            };
+            if deck.restored.contains(&k) {
+                continue;
+            }
+            let mut remove: Vec<_> = link
+                .ids
+                .iter()
+                .filter(|(id, _)| !rows.iter().any(|row| row.id == **id))
+                .map(|(_, sid)| *sid)
+                .collect();
+            remove.sort_unstable();
+            out.push(
+                json!({"source":"launcher", "lang":w.lang, "word":w.word, "rev":link.rev,
+                "cards":edits(rows,link), "remove":remove}),
+            );
+        }
+        json!(out).to_string()
+    }
+
+    /// Polls contain only word identity, versions and newer secondary schedules.
     /// Primary grades continue to use /review, including the keyboard and video.
     pub fn home_study_request(&self) -> String {
         let words = self.learning_words();
@@ -74,11 +110,7 @@ impl Engine {
                     out.push(p);
                     continue;
                 }
-                if link.linked_edit() {
-                    p["cards"] = edits(rows, link);
-                } else {
-                    p["token"] = json!(link.token);
-                }
+                p["token"] = json!(link.token);
                 let mut reviews = vec![];
                 for row in rows.iter().filter(|r| r.id != 0) {
                     let Some(sid) = link.ids.get(&row.id) else {
@@ -158,9 +190,29 @@ impl Engine {
                 continue;
             }
             let unbound = prior.rev == 0 || (prior.dirty && !prior.linked_edit());
-            let edited_during_sync = prior.linked_edit() && p["cards"] != edits(old, &prior);
-            if edited_during_sync && rev == prior.rev {
-                // The request predates Save. Leave the pending edit on its original revision.
+            let saving = p["source"] == "launcher" && p["cards"].is_array();
+            // A poll can neither acknowledge nor rebase a pending save. Even
+            // when the edit endpoint is unavailable, grades keep syncing.
+            if prior.linked_edit() && !saving {
+                for c in cards {
+                    let Some(sid) = c["sid"].as_u64() else {
+                        continue;
+                    };
+                    if let Some((&id, _)) = prior.ids.iter().find(|(_, s)| **s == sid)
+                        && id != 0
+                        && c["schedule"]["at"].as_u64().is_some_and(|at| at > 0)
+                    {
+                        grades.insert(head(lang, &slot(id)), c["schedule"].clone());
+                    }
+                }
+                continue;
+            }
+            if saving && !prior.linked_edit() {
+                continue;
+            }
+            let edited_during_sync = saving && p["cards"] != edits(old, &prior);
+            // Saving unchanged rows can succeed without advancing the revision.
+            if edited_during_sync && rev == prior.rev && g["conflict"] != true {
                 continue;
             }
             let mut link = Link {
@@ -233,11 +285,7 @@ impl Engine {
             // A second save can follow our own accepted save. Only in this
             // case can it build on the returned revision. A concurrent edit
             // from another device must never be silently overwritten.
-            if edited_during_sync
-                && p["cards"].is_array()
-                && g["conflict"] != true
-                && rev == prior.rev.saturating_add(1)
-            {
+            if edited_during_sync && g["conflict"] != true && rev == prior.rev.saturating_add(1) {
                 link.mark_edited();
                 link.ids.retain(|id, _| old.iter().any(|r| r.id == *id));
             } else {
@@ -269,17 +317,17 @@ impl Engine {
         }
         // A first download may already contain answers. The schedule is
         // persisted before the content, which normally creates this folder.
-        if !changed
-            || (!grades.is_empty()
-                && std::fs::create_dir_all(self.dir.join("home-senses")).is_err())
-            || local
-                .schedule
-                .merge(&Value::Object(grades).to_string())
-                .is_err()
-        {
-            return false;
+        let mut updated = false;
+        if !grades.is_empty() {
+            if std::fs::create_dir_all(self.dir.join("home-senses")).is_err() {
+                return false;
+            }
+            let Ok(count) = local.schedule.merge(&Value::Object(grades).to_string()) else {
+                return false;
+            };
+            updated = count > 0;
         }
-        local.commit(next)
+        (changed && local.commit(next)) || updated
     }
 }
 
@@ -334,8 +382,12 @@ mod tests {
         );
         let after = request();
         assert_eq!(after[0]["reviews"], before[0]["reviews"]);
-        assert_eq!(after[0]["cards"][0]["sid"], 7);
-        assert_eq!(after[0]["cards"][1]["sid"], 8);
+        assert!(after[0].get("cards").is_none());
+        let saves: Value = serde_json::from_str(&e.home_study_edits()).unwrap();
+        assert_eq!(saves[0]["source"], "launcher");
+        assert!(saves[0].get("reviews").is_none());
+        assert_eq!(saves[0]["cards"][0]["sid"], 7);
+        assert_eq!(saves[0]["cards"][1]["sid"], 8);
         let _ = std::fs::remove_dir_all(dir);
     }
 
@@ -392,7 +444,7 @@ mod tests {
         assert!(e.mark_home_meaning_known(l(), w(), id));
         e.merge_home_study(q, set.to_string());
         assert!(e.home_senses(l(), w())[1].known);
-        let q = e.home_study_request();
+        let q = e.home_study_edits();
         let p: Value = serde_json::from_str(&q).unwrap();
         assert_eq!(p[0]["cards"][1]["known"], true);
         set[0]["cards"][1]["known"] = true.into();
@@ -430,6 +482,7 @@ mod tests {
         assert!(e.merge_home_study(e.home_study_request(), incoming(4).to_string()));
         let reopened = Engine::new(dir.to_string_lossy().into_owned());
         let next: Value = serde_json::from_str(&reopened.home_study_request()).unwrap();
+        assert_eq!(reopened.home_study_edits(), "[]");
         assert_eq!(next[0]["token"], "current");
         assert!(next[0].get("cards").is_none());
         assert_eq!(
@@ -462,6 +515,7 @@ mod tests {
         let reopened = Engine::new(dir.to_string_lossy().into_owned());
         let q = reopened.home_study_request();
         let p: Value = serde_json::from_str(&q).unwrap();
+        assert_eq!(reopened.home_study_edits(), "[]");
         assert_eq!(p[0], json!({"lang":"fr","word":"voler","rev":5}));
         assert!(reopened.merge_home_study(q, incoming(5).to_string()));
         assert_eq!(reopened.home_senses(l(), w()).len(), 2);
@@ -484,7 +538,12 @@ mod tests {
         assert!(e.replace_home_senses(l(), w(), Some(opened.clone()), edit.clone()));
         let mut remote = incoming(2);
         remote[0]["cards"][1]["known"] = true.into();
-        assert!(e.merge_home_study(q, remote.to_string()));
+        assert!(!e.merge_home_study(q, remote.to_string()));
+        let queued: Value = serde_json::from_str(&e.home_study_edits()).unwrap();
+        assert_eq!(queued[0]["rev"], 1);
+        remote[0]["conflict"] = true.into();
+        assert!(e.merge_home_study(queued.to_string(), remote.to_string()));
+        assert_eq!(e.home_study_edits(), "[]");
         assert!(!e.replace_home_senses(l(), w(), Some(opened), edit.clone()));
         assert_eq!(e.senses().deck.saved_drafts[&head("fr", "voler")][0], edit);
         assert!(e.home_senses(l(), w())[1].known);
@@ -503,7 +562,7 @@ mod tests {
             let mut first = e.home_senses(l(), w());
             first[0].examples[0].translation = "It flies.".into();
             assert!(e.save_home_senses(l(), w(), first.clone()));
-            let request = e.home_study_request();
+            let request = e.home_study_edits();
             let mut second = first.clone();
             second[0].examples[0].translation = "He is flying.".into();
             assert!(e.replace_home_senses(l(), w(), Some(first), second.clone()));
@@ -514,10 +573,9 @@ mod tests {
                 response[0]["cards"][0]["examples"][0]["translation"] = "It flies.".into();
             }
             assert!(e.merge_home_study(request, response.to_string()));
-            let out: Value = serde_json::from_str(&e.home_study_request()).unwrap();
-            assert_eq!(out[0]["rev"], 3);
+            let out: Value = serde_json::from_str(&e.home_study_edits()).unwrap();
             if conflict {
-                assert!(out[0]["cards"].is_null());
+                assert_eq!(out, json!([]));
                 assert_eq!(
                     e.senses().deck.saved_drafts[&head("fr", "voler")][0],
                     second
@@ -527,9 +585,51 @@ mod tests {
                     out[0]["cards"][0]["examples"][0]["translation"],
                     "He is flying."
                 );
+                assert_eq!(out[0]["rev"], 3);
                 assert_eq!(out[0]["cards"][1]["sid"], 71);
             }
             let _ = std::fs::remove_dir_all(dir);
         }
+    }
+
+    #[test]
+    fn pending_edit_survives_restart_and_a_poll_but_stops_on_hold() {
+        let (dir, e) = profile("queued");
+        assert!(e.merge_home_study(e.home_study_request(), incoming(3).to_string()));
+        let mut rows = e.home_senses("fr".into(), "voler".into());
+        rows.truncate(1);
+        assert!(e.save_home_senses("fr".into(), "voler".into(), rows));
+        let q = e.home_study_edits();
+        let pending: Value = serde_json::from_str(&q).unwrap();
+        assert_eq!(pending[0]["remove"], json!([71]));
+        let reopened = Engine::new(dir.to_string_lossy().into_owned());
+        let poll = reopened.home_study_request();
+        assert!(!poll.contains("cards") && !poll.contains("remove"));
+        assert!(!reopened.merge_home_study(poll, incoming(4).to_string()));
+        assert_eq!(reopened.home_study_edits(), q);
+        let mut held = incoming(3);
+        held[0]["conflict"] = true.into();
+        held[0]["held"] = true.into();
+        held[0]["holdId"] = 4.into();
+        assert!(reopened.merge_home_study(q, held.to_string()));
+        assert_eq!(reopened.home_study_edits(), "[]");
+        assert_eq!(reopened.home_senses("fr".into(), "voler".into()).len(), 2);
+        assert_eq!(
+            reopened.senses().deck.saved_drafts[&head("fr", "voler")][0].len(),
+            1
+        );
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn saving_an_unchanged_overview_does_not_retry_forever() {
+        let (dir, e) = profile("noop");
+        let remote = incoming(4);
+        assert!(e.merge_home_study(e.home_study_request(), remote.to_string()));
+        let rows = e.home_senses("fr".into(), "voler".into());
+        assert!(e.replace_home_senses("fr".into(), "voler".into(), Some(rows.clone()), rows));
+        assert!(e.merge_home_study(e.home_study_edits(), remote.to_string()));
+        assert_eq!(e.home_study_edits(), "[]");
+        let _ = std::fs::remove_dir_all(dir);
     }
 }
