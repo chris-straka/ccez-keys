@@ -10,11 +10,11 @@ learning, skips words you already know, and
 lets you mark words Learning or Known in the same list ccez-tube,
 ccez-lang and ccez-llm use (ccez-words).
 
-When you choose Learning on a translation or camera line, Keys sends Words
-the exact word you tapped and its position in the displayed sentence. Long
-sentences share up to 360 characters around your tap. Words can use that
-context to teach the intended meaning first. The keyboard excludes private fields,
-AI-disabled fields and the original text being typed.
+When linked to Words, tapping a word in a translation or camera line sends
+its spelling, position and displayed sentence to Words. Long sentences
+share up to 360 characters around the tap. Words returns one English meaning
+and the current status. Private fields, AI-disabled fields and original
+typing stay out of these requests.
 
 The [review line](docs/layout.html#review-typing) shows due words first.
 When you're caught up, it cycles through your other Learning words.
@@ -201,7 +201,7 @@ Ask keeps the word and its reading above the conversation. Questions
 appear in blue. The start of each answer stays in view as it arrives.
 Scroll up for earlier turns, or use the book to continue in ccez-llm.
 
-Tap a preview or review word to open its dictionary card. The controls
+Tap a preview or review word to see its meaning. The controls
 stay put while the meaning updates. Scroll longer definitions. Hold a preview
 word for speech and a Japanese or Chinese reading above your thumb. Keys
 speaks the word automatically when the phone is quiet. During playback
@@ -266,11 +266,11 @@ the new version. Android may ask you to allow installs from Keys. The
 keyboard checks the package, version, checksum and signing key before
 installing with the keyboard closed. Store builds use their store for updates.
 
-When you mark a word Learning or Known in a translation or a camera
-result, Keys sends the selected text, its sentence and its position to
-Words. This lets Words distinguish *je me sens* from *le sens*. Keys
-keeps pending changes on the device for up to 24 hours and retries on
-sync. Private fields and typing drafts stay out of these requests.
+A tap alone never saves a word. Learning and Known send the same selection
+and the word and meaning you saw. This lets Words distinguish *je me sens*
+from *le sens*. A changed meaning cancels the save. Keys keeps pending
+changes for up to 24 hours and retries on sync. The book opens the local
+dictionary separately.
 
 On Mac, select a word or short phrase, right-click and choose **Services →
 Add to Learning**. Keys sends just your selection (up to six words) to

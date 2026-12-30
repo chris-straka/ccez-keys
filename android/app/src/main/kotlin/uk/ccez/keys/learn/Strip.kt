@@ -8,6 +8,8 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import uk.ccez.keys.App
+import uk.ccez.keys.Connect
+import uk.ccez.keys.core.OccurrenceReading
 import uk.ccez.keys.UiState
 import uk.ccez.keys.core.Card
 import uk.ccez.keys.core.Ruby
@@ -94,11 +96,14 @@ data class CardView(
     val context: String? = null,
     val start: UInt? = null,
     val selectedStatus: WordStatus? = null,
+    val linked: Boolean = false,
+    val preview: OccurrenceReading? = null,
     val marked: String? = null,
     val furigana: List<Ruby> = emptyList(),
 ) {
+    val canMark get() = !linked || preview != null
     val pronunciation get() = marked ?: word
-    val headword get() = card?.lemma?.ifEmpty { null } ?: lemma.ifEmpty { word }
+    val headword get() = preview?.word ?: card?.lemma?.ifEmpty { null } ?: lemma.ifEmpty { word }
     val headReading get() = card?.reading?.takeIf { it.isNotBlank() && it != headword }
         ?: reading.takeUnless { lang == "ja" && headword != word }.orEmpty()
 }
@@ -657,46 +662,54 @@ class Strip(private val ui: UiState) {
                 return
             }
         }
-        val key = glossKey(lang, w.text, context)
-        val known = synchronized(refined) { refined[key] }
-        // Older Arabic glosses still work offline while the new format fills in.
-        val previous = if (known == null && lang == "ar") synchronized(refined) { refined["gloss|ar|${w.text}|$context"] } else null
-        val cached = wordGloss(lang, w.text, known ?: previous)
-        // Never replay when new marks arrive. The next tap can use them.
-        pronounce(cached.marked ?: w.text, lang, Speech.Automatic)
+        // An older cached Arabic reading can still supply vowel marks to Inspect and speech.
+        val marked = if (lang == "ar") {
+            val key = glossKey(lang, w.text, context)
+            val raw = synchronized(refined) { refined[key] ?: refined["gloss|ar|${w.text}|$context"] }
+            wordGloss(lang, w.text, raw).marked
+        } else null
+        if (engine.wordsLinked()) {
+            if (!ai || uk.ccez.keys.core.looksSecret(source) || uk.ccez.keys.core.looksSecret(context)) return
+            val openedIn = field
+            val view = CardView(lang, w.text, "", null, null, w.reading(lang), asking = true,
+                context = context, start = start.toUInt(), selectedStatus = WordStatus.NEW, linked = true, marked = marked)
+            ui.card = view
+            pronounce(marked ?: w.text, lang, Speech.Automatic)
+            fun current() = openedIn == field && ai && !ui.privatePreview && !ui.password &&
+                ui.card?.opening === view.opening && ui.strip?.localOnly == false && cardCurrent(view, ui.strip, null)
+            app.scope.launch {
+                if (!withContext(Dispatchers.Main) { current() }) return@launch
+                val result = Connect.previewOccurrence(app, lang, w.text, context, start.toUInt())
+                // Only the book button exposes the dictionary, never the main gloss.
+                val book = result?.let { engine.wordCard(lang, it.word, "") }
+                val shown = view.copy(asking = false, preview = result, card = book,
+                    here = result?.meaning ?: "—", selectedStatus = result?.status ?: WordStatus.NEW)
+                    .withFurigana { app.assets.open("furigana.bin") }
+                withContext(Dispatchers.Main) {
+                    if (current() && engine.wordsLinked()) ui.card = shown
+                }
+            }
+            return
+        }
+        // With Words disabled the card stays on-device.
+        pronounce(marked ?: w.text, lang, Speech.Automatic)
         val said = source
         val openedIn = field
-        val canAsk = ai && context.isNotBlank() && app.flag("learning.refine")
         app.scope.launch {
             val card = engine.wordCard(lang, w.text, w.lemma)?.let { c -> c.copy(meanings = inContext(c.meanings, said)) }
             val reading = w.reading(lang)
-            val aiKey = if (known == null && canAsk && openedIn == field) Secrets.get(app) else null
             // The word before it in the line, for its article.
             val line = segment.words
             val before = (at - 1 downTo 0).map { line[it] }.firstOrNull { it.word }?.text.orEmpty()
             val article = articleFrom(lang, before, card?.lemma?.ifEmpty { null } ?: w.text)
-            val view = CardView(lang, w.text, w.lemma, card, null, reading, cached.here, cached.note,
-                asking = aiKey != null, article = article, context = context, marked = cached.marked,
+            val view = CardView(lang, w.text, w.lemma, card, null, reading,
+                article = article, context = context, marked = marked,
                 start = start.toUInt(), selectedStatus = engine.occurrenceStatus(lang, w.text, context, start.toUInt()))
                 .withFurigana { app.assets.open("furigana.bin") }
             // Only if the word is still on the line (typing may have moved it on meanwhile).
-            val shown = withContext(Dispatchers.Main) { (openedIn == field && cardCurrent(view, ui.strip, null)).also { if (it) ui.card = view } }
+            val shown = withContext(Dispatchers.Main) { (openedIn == field && !engine.wordsLinked() && cardCurrent(view, ui.strip, null)).also { if (it) ui.card = view } }
             if (!shown) return@launch
             fillMissingMeaning(view)
-            // Asked once, even if the card is closed and opened again before the answer.
-            if (aiKey == null || openedIn != field || !asking.add(key)) return@launch
-            val got = try {
-                synchronized(refined) { refined[key] } ?: runCatching {
-                    uk.ccez.keys.Stats.ai.incrementAndGet()
-                    engine.gloss(lang, context, w.text, aiKey)
-                }.getOrNull()?.takeIf { it.isNotBlank() }?.also { remember(key, it) }
-            } finally { asking.remove(key) }
-            withContext(Dispatchers.Main) {
-                ui.card?.takeIf { it.lang == lang && it.word == w.text && it.context == context && it.start == start.toUInt() }?.let { c ->
-                    val gloss = if (got == null) cached else wordGloss(lang, w.text, got)
-                    ui.card = c.copy(here = gloss.here, note = gloss.note, marked = gloss.marked, asking = false)
-                }
-            }
         }
     }
 
@@ -709,7 +722,8 @@ class Strip(private val ui: UiState) {
             val line = card.context ?: return
             val start = card.start ?: return
             if (ui.strip?.takeUnless { it.localOnly }?.segment(lang)?.text != line) return
-            if (!engine.saveOccurrence(lang, card.word, line, start, status)) return
+            if (card.linked != engine.wordsLinked() || !card.canMark) return
+            if (!engine.saveWithPreview(lang, card.word, line, start, status, card.preview)) return
         }
         WordSync.soon(0)
         if (status == WordStatus.KNOWN && ui.strip?.lang == lang) {

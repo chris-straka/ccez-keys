@@ -28,6 +28,7 @@ const TICK: Duration = Duration::from_millis(120);
 const BG: Color32 = Color32::from_rgba_premultiplied(30, 30, 33, 248);
 
 struct Card {
+    tap: Option<crate::tap::Tap>,
     lang: String,
     start: u32,
     text: String,
@@ -190,6 +191,11 @@ impl App {
         self.wanted = out.show;
         if !out.show {
             self.card = None;
+        } else if let Some(c) = self.card.as_mut()
+            && let Some((meaning, status)) = c.tap.as_mut().and_then(crate::tap::Tap::poll)
+        {
+            c.meaning = meaning;
+            c.status = status;
         }
     }
 
@@ -227,20 +233,24 @@ impl App {
         let (head, sub, meaning) = crate::cards::card_face(&self.engine, &row.lang, &tok, card.as_ref());
         let (text, start) = crate::model::selected(row, ti, &tok.text);
         let sentence = row.toks.iter().map(|t| t.text.as_str()).collect::<String>();
-        let status = match self.engine.occurrence_status(row.lang.clone(), text.clone(), sentence.clone(), start) {
-            ccez_keys_core::WordStatus::Learning => 1,
-            ccez_keys_core::WordStatus::Known => 2,
-            _ => 0,
+        let tap = crate::tap::Tap::open(&self.engine, &row.lang, &text, &sentence, start, || {});
+        let (meaning, status) = if tap.is_some() {
+            ("…".into(), 0)
+        } else {
+            (meaning, crate::tap::indicator(self.engine.occurrence_status(row.lang.clone(), text.clone(), sentence.clone(), start)))
         };
-        self.card = Some(Card { lang: row.lang.clone(), start, sentence, text, head, sub, meaning, status });
+        self.card = Some(Card { lang: row.lang.clone(), start, sentence, text, head, sub, meaning, status, tap });
         self.preview.touch(Instant::now());
     }
 
     fn set_status(&mut self, want: ccez_keys_core::WordStatus) {
+        if !self.card.as_ref().is_some_and(|c| crate::tap::Tap::ready(c.tap.as_ref(), &self.engine)) { return; }
         let Some(c) = self.card.take() else { return };
-        let now = self.engine.occurrence_status(c.lang.clone(), c.text.clone(), c.sentence.clone(), c.start);
+        let expected = c.tap.and_then(|t| t.reading);
+        let now = expected.as_ref().map(|r| r.status)
+            .unwrap_or_else(|| self.engine.occurrence_status(c.lang.clone(), c.text.clone(), c.sentence.clone(), c.start));
         let next = if now == want { ccez_keys_core::WordStatus::New } else { want };
-        if !self.engine.save_occurrence(c.lang, c.text, c.sentence, c.start, next) { return; }
+        if !self.engine.save_with_preview(c.lang, c.text, c.sentence, c.start, next, expected) { return; }
         let e = self.engine.clone();
         std::thread::spawn(move || {
             let _ = e.sync_words("ccez-keys-desktop".into());

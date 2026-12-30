@@ -194,7 +194,7 @@ fun BoxScope.CardOverlay(c: CardView, ui: UiState, typist: Typist) = key(c.openi
                                 if (here != null || c.asking) Icon(
                                     Icons.spark, "AI", tint = if (here != null) Accent else Secondary, modifier = Modifier.size(15.dp),
                                 )
-                                (here ?: meanings.firstOrNull())?.let { Text(it, color = Ink, fontSize = 17.sp, lineHeight = 22.sp, textAlign = align) }
+                                (here ?: meanings.firstOrNull()?.takeUnless { c.linked })?.let { Text(it, color = Ink, fontSize = 17.sp, lineHeight = 22.sp, textAlign = align) }
                             }
                             if (here != null) c.note?.let { Text(it, color = Secondary, fontSize = 14.sp, textAlign = align) }
                         }
@@ -213,7 +213,7 @@ fun BoxScope.CardOverlay(c: CardView, ui: UiState, typist: Typist) = key(c.openi
                                 .semantics {
                                     selected = active
                                     contentDescription = if (learning) "Learning" else "Known"
-                                }.clickable(role = Role.Button) {
+                                }.clickable(enabled = c.canMark, role = Role.Button) {
                                     typist.setStatus(c, if (active) WordStatus.NEW else choice)
                                     ui.card = null
                                 },

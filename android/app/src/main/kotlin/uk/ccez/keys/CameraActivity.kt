@@ -90,7 +90,15 @@ class CameraActivity : ComponentActivity() {
     private var shot by mutableStateOf<Bitmap?>(null)
     private var read by mutableStateOf<Read?>(null)
     private var busy by mutableStateOf(false)
+    private class Tap(val read: Read, val line: List<StripWord>, val index: Int) {
+        val sentence = line.joinToString("") { it.text }
+        val start = line.take(index).sumOf { it.text.length }.toUInt()
+        val word = line[index]
+    }
+    private var tap: Tap? = null
+    private var preview: uk.ccez.keys.core.OccurrenceReading? = null
     private var meaning by mutableStateOf<Pair<String, String>?>(null)
+    private fun allowed(r: Read) = intent.getBooleanExtra("vocabulary", false) && !uk.ccez.keys.core.looksSecret(r.text)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
@@ -170,11 +178,14 @@ class CameraActivity : ComponentActivity() {
                                     color = if (w.word && w.status == WordStatus.KNOWN) Colors.dim else Colors.fg,
                                     textDecoration = if (w.word && w.status == WordStatus.LEARNING) TextDecoration.Underline else null,
                                     modifier = if (!w.word) Modifier else Modifier.combinedClickable(
-                                        onClick = { meaningOf(r.lang, w) },
+                                        onClick = { meaningOf(Tap(r, line, index)) },
                                         onLongClick = {
-                                            val sentence = line.joinToString("") { it.text }
-                                            val start = line.take(index).sumOf { it.text.length }.toUInt()
-                                            if (App.instance.engine.saveOccurrence(r.lang, w.text, sentence, start, WordStatus.LEARNING)) {
+                                            val picked = Tap(r, line, index)
+                                            val e = App.instance.engine
+                                            val sameTap = tap?.let { it.read === r && it.line === line && it.index == index } == true
+                                            val expected = preview.takeIf { sameTap }
+                                            if (allowed(r) && (!e.wordsLinked() || !sameTap || expected != null)
+                                                && e.saveWithPreview(r.lang, w.text, picked.sentence, picked.start, WordStatus.LEARNING, expected)) {
                                                 uk.ccez.keys.learn.WordSync.soon(0)
                                                 reRead()
                                             }
@@ -306,6 +317,9 @@ class CameraActivity : ComponentActivity() {
         val lines = text.lines().map { e.stripWords(lang, it) }
         val def = e.setting("languages.default").trim('"')
         val translation = if (lang != def) Translator.translate(text.replace('\n', ' '), lang, def) else null
+        tap = null
+        preview = null
+        meaning = null
         read = Read(lang, lines, text, translation)
         busy = false
     }
@@ -325,12 +339,30 @@ class CameraActivity : ComponentActivity() {
         return if (id == null || id == "und") App.instance.engine.currentLanguage() else id
     }
 
-    private fun meaningOf(lang: String, w: StripWord) {
+    private fun meaningOf(picked: Tap) {
+        val r = picked.read
+        val lang = r.lang
+        val w = picked.word
+        tap = picked
+        preview = null
+        meaning = null
         scope.launch {
             val e = App.instance.engine
+            if (e.wordsLinked()) {
+                if (!allowed(r)) return@launch
+                meaning = w.text to "…"
+                val result = withContext(Dispatchers.IO) {
+                    Connect.previewOccurrence(App.instance, lang, w.text, picked.sentence, picked.start)
+                }
+                if (tap !== picked || read !== r || !e.wordsLinked()) return@launch
+                preview = result
+                meaning = (result?.word ?: w.text) to (result?.meaning ?: "—")
+                return@launch
+            }
             val card = e.wordCard(lang, w.text, w.lemma)
             val m = card?.meanings?.take(2)?.joinToString("; ")?.ifEmpty { null }
                 ?: Translator.translate(w.text, lang, e.setting("languages.default").trim('"'))
+            if (tap !== picked || read !== r || e.wordsLinked()) return@launch
             meaning = (card?.lemma?.ifEmpty { null } ?: w.text) to (m ?: "")
         }
     }

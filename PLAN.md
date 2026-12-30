@@ -20,11 +20,13 @@
 
 # Learning in context
 
-When you mark a displayed word Learning or Known, send Words the exact
+When linked, wait for an explicit tap to ask Words for a meaning. Send the exact
 spelling, enclosing sentence and position of the tap. For long sentences,
 keep up to 360 characters around the selection and adjust its position.
-Words chooses the entry and meaning. Keep pending changes separate from ordinary sync and
-retry them for up to 24 hours. Raw drafts and private fields stay out.
+Use the Words entry, meaning and status. Save the same occurrence and
+displayed pair. Discard conflicts and retry interrupted saves for up to
+24 hours, separately from ordinary sync. Keep taps out of the save queue.
+Raw drafts and private fields stay out.
 For a selection shared without context, send just the selection.
 
 # Launcher review storage, 2026-12-29

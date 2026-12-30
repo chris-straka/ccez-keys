@@ -51,6 +51,7 @@ mod update;
 #[cfg(target_os = "macos")]
 mod view;
 mod worker;
+mod tap;
 
 #[cfg(target_os = "macos")]
 mod app {
@@ -100,6 +101,7 @@ mod app {
     ];
 
     struct OpenCard {
+        tap: Option<crate::tap::Tap>,
         start: u32,
         lookup: crate::meaning::Lookup,
         meaning: String,
@@ -134,6 +136,7 @@ mod app {
     #[test]
     fn dictionary_stays_put_through_late_meanings_and_keyboard_switches() {
         let mut card = OpenCard {
+            tap: None,
             start: 3,
             lookup: crate::meaning::Lookup { lang: "fr".into(), word: "vol".into(), noun: Some("le vol".into()), sentence: "Le vol décolle.".into(), target: "de".into() },
             meaning: "…".into(),
@@ -827,11 +830,20 @@ mod app {
         } else if was_translating && out.close_card {
             app.worker.cancel();
         }
-        // Only a completed, visible translation can start background word lookups.
-        // Preview::tick has already excluded protected fields and stale answers.
-        {
+        // A linked preview only starts on Click::Word. An open dictionary
+        // keeps its text when the Words reply arrives.
+        if app.engine.words_linked() {
+            if let Some(card) = app.card.borrow_mut().as_mut().filter(|_| app.view.card_open())
+                && let Some((text, status)) = card.tap.as_mut().and_then(crate::tap::Tap::poll)
+            {
+                app.view.update_status(mtm, status);
+                if let Some(visible) = card.receive(text) {
+                    app.view.update_meaning(mtm, visible);
+                }
+            }
+        } else {
             let mut open = app.card.borrow_mut();
-            let mut card = open.as_mut().filter(|_| app.view.card_open());
+            let mut card = open.as_mut().filter(|c| c.tap.is_none() && app.view.card_open());
             let result = {
                 let p = app.preview.borrow();
                 let rows = if out.show && p.complete && p.line_for == p.sentence { p.line.as_slice() } else { &[] };
@@ -939,6 +951,7 @@ mod app {
         let pb = objc2_app_kit::NSPasteboard::pasteboardWithUniqueName();
         assert!(put(&pb, "駅"));
         let mut card = OpenCard {
+            tap: None,
             start: 9,
             lookup: crate::meaning::Lookup { lang: "fr".into(), word: "quelques".into(), noun: None, sentence: "Il reste quelques places.".into(), target: "de".into() },
             meaning: "…".into(),
@@ -1559,14 +1572,17 @@ mod app {
                 }
             }
             Click::Control(tag @ (-2 | -3)) => {
-                let Some(OpenCard { start, lookup, .. }) = app.card.take() else {
+                if !app.card.borrow().as_ref().is_some_and(|c| crate::tap::Tap::ready(c.tap.as_ref(), &app.engine)) {
                     return;
-                };
+                }
+                let Some(OpenCard { start, lookup, tap, .. }) = app.card.take() else { return };
+                let expected = tap.and_then(|t| t.reading);
                 let lang = lookup.lang;
                 let want = if tag == -2 { ccez_keys_core::WordStatus::Learning } else { ccez_keys_core::WordStatus::Known };
-                let now = app.engine.occurrence_status(lang.clone(), lookup.word.clone(), lookup.sentence.clone(), start);
+                let now = expected.as_ref().map(|r| r.status)
+                    .unwrap_or_else(|| app.engine.occurrence_status(lang.clone(), lookup.word.clone(), lookup.sentence.clone(), start));
                 let next = if now == want { ccez_keys_core::WordStatus::New } else { want };
-                if !app.engine.save_occurrence(lang.clone(), lookup.word, lookup.sentence, start, next) {
+                if !app.engine.save_with_preview(lang.clone(), lookup.word, lookup.sentence, start, next, expected) {
                     app.view.toast(mtm, "Couldn’t save");
                     close_card(app);
                     return;
@@ -1600,20 +1616,19 @@ mod app {
                 let (term, start) = crate::model::selected(row, ti, &lookup.word);
                 lookup.word = term;
                 let crate::grammar::Clicked { word, head, sub, dictionary, verb, hints, .. } = clicked;
-                let st = match app.engine.occurrence_status(lang.clone(), lookup.word.clone(), lookup.sentence.clone(), start) {
-                    ccez_keys_core::WordStatus::Learning => 1,
-                    ccez_keys_core::WordStatus::Known => 2,
-                    _ => 0,
+                let tap = crate::tap::Tap::open(&app.engine, &lang, &lookup.word, &lookup.sentence, start, wake_main);
+                let st = if tap.is_some() { 0 } else {
+                    crate::tap::indicator(app.engine.occurrence_status(lang.clone(), lookup.word.clone(), lookup.sentence.clone(), start))
                 };
                 if speak {
                     crate::speak::say(&lang, &word);
                 }
                 let dictionary = crate::view::card_gloss(&sub, &dictionary).replace("; ", "\n");
-                let meaning = app.meanings.lookup(&lookup);
+                let meaning = if tap.is_some() { "…".into() } else { app.meanings.lookup(&lookup) };
                 app.view.anchor_card(t);
                 let form = crate::view::CardForm { sub: &sub, verb, hints: &hints, lang: &row.lang, readings: app.prefs.borrow().readings };
                 app.view.open_card(mtm, &head, form, &meaning, st);
-                *app.card.borrow_mut() = Some(OpenCard { start, lookup, meaning, dictionary, show_dictionary: false });
+                *app.card.borrow_mut() = Some(OpenCard { start, lookup, meaning, dictionary, tap, show_dictionary: false });
                 // The card stays as long as the preview, counted from the click.
                 app.preview.borrow_mut().touch(Instant::now());
             }

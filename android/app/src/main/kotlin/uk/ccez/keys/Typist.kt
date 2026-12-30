@@ -1367,7 +1367,9 @@ class Typist(private val service: KeysService, private val ui: UiState) : Keyboa
 
     fun openCamera() {
         endWord(correct = false)
-        service.startActivity(android.content.Intent(service, CameraActivity::class.java).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+        service.startActivity(android.content.Intent(service, CameraActivity::class.java)
+            .putExtra("vocabulary", aiField && !ui.password && !ui.privatePreview && !noLearn)
+            .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
     }
 
     /** For the face panel's own bottom row. */

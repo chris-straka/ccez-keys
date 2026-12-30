@@ -132,6 +132,7 @@ object Connect {
                     q.optString("op") == "voice" -> 6000
                     transfer -> 45000
                     q.optString("op") == "apple" -> if (q.optString("action") == "ready") 3500 else 22000
+                    sync && q.optString("action").endsWith("-selection") -> 40000
                     sync -> 15000
                     q.optBoolean("wait") -> 21000
                     q.optString("op") == "next" -> 8000
@@ -197,6 +198,16 @@ object Connect {
         }
     }
 
+    /** Use the same transport for a tap as for its save. Never fall through a failed pairing. */
+    fun previewOccurrence(app: App, lang: String, term: String, line: String, start: UInt): uk.ccez.keys.core.OccurrenceReading? {
+        if (!paired(app)) return app.engine.previewOccurrence(lang, term, line, start)
+        val body = app.engine.previewBody(lang, term, line, start) ?: return null
+        val request = JSONObject().put("op", "sync").put("action", "preview-selection").put("body", body)
+        val reply = link(app)?.request(app, request) ?: return null
+        if (reply.optString("status") != "ok") return null
+        return app.engine.previewReply(body, reply.optString("body"))
+    }
+
     // Internal to Keys. Neither the keyring nor a peer Mac exposes this operation.
     // Capture one link for the round, even if the user pairs again mid-sync.
     fun syncWords(app: App, from: String): JSONObject {
@@ -208,13 +219,16 @@ object Connect {
                 if (since != null) request.put("since", since)
                 if (body != null) request.put("body", body)
                 val r = mac?.request(app, request) ?: return null
+                if (action == "save-selection" && r.optString("status") in setOf("conflict", "rejected")) return r
                 if (r.optString("status") != "ok") return null
                 routes.add(r.getString("via"))
                 r
             }.getOrNull()
 
             fun save(body: String): Boolean {
-                val reply = exchange("save-selection", body = body)?.opt("body") as? String ?: return false
+                val result = exchange("save-selection", body = body) ?: return false
+                if (result.optString("status") != "ok") return app.engine.rejectSelection(body)
+                val reply = result.opt("body") as? String ?: return false
                 return app.engine.confirmSelection(body, reply)
             }
 

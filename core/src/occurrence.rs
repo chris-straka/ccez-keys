@@ -1,29 +1,38 @@
-//! A deliberate tap saves the exact displayed occurrence. Until Words replies
+//! A tap previews the selected occurrence. A separate action saves it. Until Words replies
 //! no provisional status can escape into ordinary sync or reset a review.
 use crate::{Engine, WordStatus};
+use ccez_lang_core::{
+    Status,
+    words_client::{Error, Reading, Selection},
+};
+#[cfg(target_os = "macos")]
 use reqwest::Url;
-use serde::{Deserialize, Serialize};
 use std::{
     collections::VecDeque,
     fs,
     path::Path,
-    time::{Duration, SystemTime, UNIX_EPOCH},
+    time::{SystemTime, UNIX_EPOCH},
 };
 
-#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
-struct Span {
-    lang: String,
-    term: String,
-    sentence: String,
-    start: u32,
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct OccurrenceReading {
+    pub word: String,
+    pub meaning: String,
+    pub status: WordStatus,
 }
 
-#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
-struct Edit {
-    #[serde(flatten)]
-    span: Span,
-    status: String,
-    at: i64,
+impl From<Reading> for OccurrenceReading {
+    fn from(r: Reading) -> Self {
+        Self {
+            word: r.word,
+            meaning: r.meaning,
+            status: r.status.into(),
+        }
+    }
+}
+
+fn same(a: &Selection, b: &Selection) -> bool {
+    a.lang == b.lang && a.term == b.term && a.sentence == b.sentence && a.start == b.start
 }
 
 fn stamp() -> i64 {
@@ -35,7 +44,7 @@ fn stamp() -> i64 {
 
 // Both the Android text and the desktop token offsets count UTF-16 units.
 // Keep just the enclosing sentence, including when an OCR block contains many.
-fn span(lang: String, term: String, line: &str, start: u32) -> Option<Span> {
+fn span(lang: String, term: String, line: &str, start: u32) -> Option<Selection> {
     let lang = lang.split(['-', '_']).next()?.to_owned();
     if !lang.bytes().all(|b| b.is_ascii_lowercase())
         || !(2..=8).contains(&lang.len())
@@ -73,24 +82,19 @@ fn span(lang: String, term: String, line: &str, start: u32) -> Option<Span> {
     if sentence.chars().any(char::is_control) {
         return None;
     }
-    Some(Span {
-        lang,
-        term,
-        sentence,
-        start: left.encode_utf16().count() as u32,
-    })
+    Selection::new(&lang, &term, &sentence, left.encode_utf16().count())
 }
 
 #[derive(Default)]
 pub(crate) struct Queue {
-    edits: Vec<Edit>,
+    edits: Vec<Selection>,
     // In memory only, so subsequent taps can undo a confirmed change.
-    confirmed: VecDeque<(Span, String)>,
+    confirmed: VecDeque<(Selection, String)>,
 }
 
 impl Queue {
     pub fn load(dir: &Path) -> Self {
-        let edits: Vec<Edit> = fs::read(dir.join("selection-queue.json"))
+        let edits: Vec<Selection> = fs::read(dir.join("selection-queue.json"))
             .ok()
             .and_then(|b| serde_json::from_slice(&b).ok())
             .unwrap_or_default();
@@ -104,7 +108,8 @@ impl Queue {
     fn expire(&mut self, dir: &Path) {
         let before = self.edits.len();
         let cutoff = stamp() - 86_400_000;
-        self.edits.retain(|e| e.at > cutoff);
+        self.edits
+            .retain(|e| e.at.is_some_and(|at| at > cutoff) && e.valid());
         if before != self.edits.len() {
             let _ = self.persist(dir);
         }
@@ -130,17 +135,56 @@ impl Queue {
     }
 }
 
-fn status(s: &str) -> Option<WordStatus> {
-    match s {
-        "new" => Some(WordStatus::New),
-        "known" => Some(WordStatus::Known),
-        "learning" => Some(WordStatus::Learning),
-        _ => None,
-    }
-}
-
 #[uniffi::export]
 impl Engine {
+    pub fn words_linked(&self) -> bool {
+        !self.local_vocabulary()
+    }
+
+    pub fn preview_occurrence(
+        &self,
+        lang: String,
+        term: String,
+        line: String,
+        start: u32,
+    ) -> Option<OccurrenceReading> {
+        let server = self
+            .lock()
+            .settings
+            .get("words.server")
+            .and_then(|s| s.as_str())?
+            .trim()
+            .to_owned();
+        if server.is_empty() {
+            return None;
+        }
+        let request = span(lang, term, &line, start)?;
+        let result = self.learn.block_on(request.send(&server)).ok()?;
+        Some(self.display_reading(&request, result))
+    }
+
+    // The paired keyboard uses the exact same request and response as direct HTTPS.
+    pub fn preview_body(
+        &self,
+        lang: String,
+        term: String,
+        line: String,
+        start: u32,
+    ) -> Option<String> {
+        if self.local_vocabulary() {
+            return None;
+        }
+        span(lang, term, &line, start)?.body().ok()
+    }
+
+    pub fn preview_reply(&self, body: String, reply: String) -> Option<OccurrenceReading> {
+        let request = serde_json::from_str::<Selection>(&body).ok()?;
+        if !request.valid() || request.status.is_some() || self.local_vocabulary() {
+            return None;
+        }
+        Some(self.display_reading(&request, request.reading(&reply).ok()?))
+    }
+
     pub fn save_occurrence(
         &self,
         lang: String,
@@ -148,6 +192,18 @@ impl Engine {
         line: String,
         start: u32,
         choice: WordStatus,
+    ) -> bool {
+        self.save_with_preview(lang, term, line, start, choice, None)
+    }
+
+    pub fn save_with_preview(
+        &self,
+        lang: String,
+        term: String,
+        line: String,
+        start: u32,
+        choice: WordStatus,
+        preview: Option<OccurrenceReading>,
     ) -> bool {
         let Some(span) = span(lang, term, &line, start) else {
             return false;
@@ -161,21 +217,21 @@ impl Engine {
         let mut q = self.occurrences.lock().unwrap_or_else(|e| e.into_inner());
         q.expire(&self.dir);
         let previous = q.edits.clone();
-        let at = stamp().max(q.edits.last().map_or(0, |e| e.at + 1));
-        q.edits.retain(|e| e.span != span);
+        let at = stamp().max(q.edits.last().map_or(0, |e| e.at.unwrap_or(0) + 1));
+        let expected = preview.map(|r| Reading {
+            word: r.word,
+            meaning: r.meaning,
+            status: r.status.into(),
+        });
+        let edit = span.save(choice.into(), Some(at), expected.as_ref());
+        if !edit.valid() {
+            return false;
+        }
+        q.edits.retain(|e| !same(e, &edit));
         if q.edits.len() >= 256 {
             return false;
         }
-        let status = match choice {
-            WordStatus::New => "new",
-            WordStatus::Known => "known",
-            WordStatus::Learning => "learning",
-        };
-        q.edits.push(Edit {
-            span,
-            status: status.into(),
-            at,
-        });
+        q.edits.push(edit);
         if q.persist(&self.dir).is_err() {
             q.edits = previous;
             return false;
@@ -197,10 +253,18 @@ impl Engine {
             return self.learn.statuses.status(&span.lang, &span.term).into();
         }
         let q = self.occurrences.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(e) = q.edits.iter().find(|e| e.span == span) {
-            return status(&e.status).unwrap_or(WordStatus::New);
+        if let Some(e) = q.edits.iter().find(|e| same(e, &span)) {
+            return e
+                .status
+                .as_deref()
+                .and_then(Status::parse)
+                .map_or(WordStatus::New, Into::into);
         }
-        let word = q.confirmed.iter().find(|(s, _)| *s == span).map(|(_, w)| w);
+        let word = q
+            .confirmed
+            .iter()
+            .find(|(s, _)| same(s, &span))
+            .map(|(_, w)| w);
         word.map_or(WordStatus::New, |w| {
             self.learn.statuses.status(&span.lang, w).into()
         })
@@ -212,38 +276,29 @@ impl Engine {
         }
         let mut q = self.occurrences.lock().unwrap_or_else(|e| e.into_inner());
         q.expire(&self.dir);
-        q.edits
-            .iter()
-            .filter_map(|e| serde_json::to_string(e).ok())
-            .collect()
+        q.edits.iter().filter_map(|e| e.body().ok()).collect()
     }
 
     pub fn confirm_selection(&self, body: String, reply: String) -> bool {
-        let Ok(edit) = serde_json::from_str::<Edit>(&body) else {
+        let Ok(edit) = serde_json::from_str::<Selection>(&body) else {
             return false;
         };
-        #[derive(Deserialize)]
-        struct Reply {
-            word: String,
-            status: String,
+        match edit.reading(&reply) {
+            Ok(r) => self.finish_edit(edit, Some(r.word)),
+            Err(Error::Conflict) => self.finish_edit(edit, None),
+            Err(_) => false,
         }
-        let Ok(Reply { word, status: s }) = serde_json::from_str(&reply) else {
+    }
+
+    /// A declined selection must not be retried as an unguarded save.
+    pub fn reject_selection(&self, body: String) -> bool {
+        let Ok(edit) = serde_json::from_str::<Selection>(&body) else {
             return false;
         };
-        if word.trim().is_empty() || word.chars().count() > 64 || status(&s).is_none() {
-            return false;
-        }
-        let mut q = self.occurrences.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(i) = q.edits.iter().position(|e| e == &edit) {
-            q.edits.remove(i);
-            q.confirmed.retain(|(s, _)| *s != edit.span);
-            q.confirmed.push_front((edit.span, word));
-            q.confirmed.truncate(64);
-            return q.persist(&self.dir).is_ok();
-        }
-        true
+        self.finish_edit(edit, None)
     }
 }
+#[cfg(target_os = "macos")]
 pub(crate) fn review_endpoint(server: &str, name: &str) -> Option<Url> {
     let url = Url::parse(&format!("{}/review/{name}", server.trim_end_matches('/'))).ok()?;
     let local = matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "[::1]"));
@@ -268,43 +323,56 @@ impl Engine {
             .trim()
             .is_empty()
     }
+    fn display_reading(&self, request: &Selection, result: Reading) -> OccurrenceReading {
+        let mut view = OccurrenceReading::from(result);
+        let q = self.occurrences.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(status) = q
+            .edits
+            .iter()
+            .find(|e| {
+                same(e, request)
+                    && e.expected_word.as_deref() == Some(&view.word)
+                    && e.expected_meaning.as_deref() == Some(&view.meaning)
+            })
+            .and_then(|e| e.status.as_deref())
+            .and_then(Status::parse)
+        {
+            view.status = status.into();
+        }
+        view
+    }
+
+    fn finish_edit(&self, edit: Selection, word: Option<String>) -> bool {
+        let mut q = self.occurrences.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(i) = q.edits.iter().position(|e| e == &edit) {
+            q.edits.remove(i);
+            q.confirmed.retain(|(s, _)| !same(s, &edit));
+            if let Some(word) = word {
+                q.confirmed.push_front((edit, word));
+                q.confirmed.truncate(64);
+            }
+            return q.persist(&self.dir).is_ok();
+        }
+        true
+    }
+
     pub(crate) fn send_selections(&self, server: &str) -> bool {
         let edits = self.pending_selections();
-        if edits.is_empty() {
-            return true;
-        }
-        let Some(url) = review_endpoint(server, "selection") else {
-            return false;
-        };
         self.learn.block_on(async {
-            let Ok(client) = reqwest::Client::builder()
-                .redirect(reqwest::redirect::Policy::none())
-                .timeout(Duration::from_secs(12))
-                .build()
-            else {
-                return false;
-            };
-            let mut done = true;
             for body in edits {
-                let Ok(r) = client
-                    .post(url.clone())
-                    .header("content-type", "application/json")
-                    .body(body.clone())
-                    .send()
-                    .await
-                else {
+                let Ok(edit) = serde_json::from_str::<Selection>(&body) else {
                     return false;
                 };
-                if !r.status().is_success() {
-                    done = false;
-                    continue;
+                let word = match edit.send(server).await {
+                    Ok(r) => Some(r.word),
+                    Err(e) if e.retryable() => return false,
+                    Err(_) => None,
+                };
+                if !self.finish_edit(edit, word) {
+                    return false;
                 }
-                let Ok(reply) = r.text().await else {
-                    return false;
-                };
-                done &= self.confirm_selection(body, reply);
             }
-            done
+            true
         })
     }
 }
@@ -341,6 +409,125 @@ mod tests {
     }
 
     #[test]
+    fn previews_are_private_until_tapped_and_saves_guard_the_exact_reading() {
+        let root = std::env::temp_dir().join(format!("keys-preview-{}", std::process::id()));
+        let path = root.to_string_lossy().to_string();
+        let e = Engine::new(path.clone());
+        let line = "Je sens le sens.";
+        let preview = |text: &str| e.preview_body("fr".into(), "sens".into(), text.into(), 11);
+        e.set_setting("words.server".into(), r#""""#.into())
+            .unwrap();
+        assert!(preview(line).is_none());
+        e.set_setting("words.server".into(), r#""https://example.test""#.into())
+            .unwrap();
+        assert!(preview("Je sens le sens sk-mock-secret-token").is_none());
+        let body = preview(line).unwrap();
+        assert!(!body.contains("status"));
+        let reply = r#"{"word":"sens","meaning":"meaning","status":"new"}"#;
+        assert!(e.preview_reply(body.clone(), "{}".into()).is_none());
+        let view = e.preview_reply(body.clone(), reply.into()).unwrap();
+        assert!(e.pending_selections().is_empty());
+        let save = |status| {
+            e.save_with_preview(
+                "fr".into(),
+                "sens".into(),
+                line.into(),
+                11,
+                status,
+                Some(view.clone()),
+            )
+        };
+        assert!(save(WordStatus::Learning));
+        let first = e.pending_selections().pop().unwrap();
+        assert!(save(WordStatus::Known));
+        assert!(e.reject_selection(first));
+        drop(e);
+        let e = Engine::new(path);
+        let guarded = e.pending_selections().pop().unwrap();
+        let mut v: serde_json::Value = serde_json::from_str(&guarded).unwrap();
+        assert_eq!(v["expectedWord"], "sens");
+        assert_eq!(v["expectedMeaning"], "meaning");
+        for k in ["expectedWord", "expectedMeaning", "at", "status"] {
+            v.as_object_mut().unwrap().remove(k);
+        }
+        assert_eq!(v, serde_json::from_str::<serde_json::Value>(&body).unwrap());
+        assert_eq!(
+            e.preview_reply(body, reply.into()).unwrap().status,
+            WordStatus::Known
+        );
+        assert!(e.reject_selection(guarded));
+        assert!(e.pending_selections().is_empty());
+        assert!(e.learning_words().is_empty());
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn offline_retries_keep_the_preview_and_a_conflict_stops_them() {
+        use std::io::{BufRead, BufReader, Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let server = format!("http://{}", listener.local_addr().unwrap());
+        let mock = std::thread::spawn(move || {
+            let mut received = Vec::new();
+            for code in ["200 OK", "503 Unavailable", "409 Conflict"] {
+                let (mut stream, _) = listener.accept().unwrap();
+                let mut reader = BufReader::new(&stream);
+                let mut line = String::new();
+                reader.read_line(&mut line).unwrap();
+                assert!(line.starts_with("POST /review/selection "));
+                let mut size = 0;
+                loop {
+                    line.clear();
+                    reader.read_line(&mut line).unwrap();
+                    if line.trim().is_empty() {
+                        break;
+                    }
+                    if let Some(n) = line.to_ascii_lowercase().strip_prefix("content-length:") {
+                        size = n.trim().parse().unwrap();
+                    }
+                }
+                let mut bytes = vec![0; size];
+                reader.read_exact(&mut bytes).unwrap();
+                received.push(serde_json::from_slice::<serde_json::Value>(&bytes).unwrap());
+                let reply = r#"{"word":"sentir","meaning":"feel","status":"new"}"#;
+                write!(
+                    stream,
+                    "HTTP/1.1 {code}\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{reply}",
+                    reply.len()
+                )
+                .unwrap();
+            }
+            received
+        });
+        let root = std::env::temp_dir().join(format!("keys-direct-{}", std::process::id()));
+        let e = Engine::new(root.to_string_lossy().into_owned());
+        e.set_setting("words.server".into(), serde_json::json!(server).to_string())
+            .unwrap();
+        let line = "Je sens le sens.";
+        let result = e
+            .preview_occurrence("fr".into(), "sens".into(), line.into(), 3)
+            .unwrap();
+        assert!(e.pending_selections().is_empty());
+        assert!(e.save_with_preview(
+            "fr".into(),
+            "sens".into(),
+            line.into(),
+            3,
+            WordStatus::Known,
+            Some(result)
+        ));
+        assert!(!e.send_selections(&server));
+        assert_eq!(e.pending_selections().len(), 1);
+        assert!(e.send_selections(&server));
+        assert!(e.pending_selections().is_empty());
+        let got = mock.join().unwrap();
+        assert!(got[0].get("status").is_none());
+        assert_eq!(got[1]["expectedWord"], "sentir");
+        assert_eq!(got[1]["expectedMeaning"], "feel");
+        assert_eq!(got[1], got[2]);
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
     fn queues_only_selected_sentence_and_latest_choice_without_a_dictionary() {
         let root = std::env::temp_dir().join(format!("keys-occurrence-{}", std::process::id()));
         let path = root.to_string_lossy().to_string();
@@ -370,7 +557,10 @@ mod tests {
             line[..line.rfind("sens").unwrap()].encode_utf16().count() as u32,
             WordStatus::Learning
         ));
-        assert!(e.confirm_selection(body, r#"{"word":"se sentir","status":"learning"}"#.into()));
+        assert!(e.confirm_selection(
+            body,
+            r#"{"word":"se sentir","meaning":"feel","status":"learning"}"#.into()
+        ));
         drop(e);
         let e = Engine::new(path);
         let edits = e.pending_selections();
@@ -378,7 +568,10 @@ mod tests {
         assert!(edits[0].contains("known"));
         assert!(!e.confirm_selection(edits[0].clone(), "{}".into()));
         for body in edits {
-            assert!(e.confirm_selection(body, r#"{"word":"sens","status":"known"}"#.into()))
+            assert!(e.confirm_selection(
+                body,
+                r#"{"word":"sens","meaning":"meaning","status":"known"}"#.into()
+            ))
         }
         assert!(!root.join("selection-queue.json").exists());
         let _ = fs::remove_dir_all(root);

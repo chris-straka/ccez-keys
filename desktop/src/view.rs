@@ -1393,7 +1393,6 @@ impl View {
     }
 
     fn build_card(&self, mtm: MainThreadMarker, head: &str, form: CardForm<'_>, meaning: &str, status: u8) {
-        use objc2_app_kit::NSAccessibility;
         self.copy_until.set(None);
         let Some(content) = self.card_bg.contentView() else { return };
         for v in content.subviews().iter() {
@@ -1406,17 +1405,6 @@ impl View {
 
         for (i, action) in CardAction::ROW.into_iter().enumerate() {
             let x = 8.0 + i as f64 * ACTION_W;
-            let selected = (action.tag == CardAction::LEARNING.tag && status == 1) || (action.tag == CardAction::KNOWN.tag && status == 2);
-            if selected {
-                let mark = NSBox::new(mtm);
-                mark.setBoxType(NSBoxType::Custom);
-                mark.setTitlePosition(NSTitlePosition::NoTitle);
-                mark.setBorderWidth(0.0);
-                mark.setCornerRadius(1.0);
-                mark.setFillColor(&rgb(0.98, 0.55, 0.45));
-                mark.setFrame(rect(x + (ACTION_W - 14.0) / 2.0, ACTION_Y, 14.0, 2.0));
-                labels.actions.addSubview(&mark);
-            }
             let b = line_button(mtm, "", &self.clicker);
             b.setBordered(false);
             b.setTag(action.tag);
@@ -1427,11 +1415,41 @@ impl View {
                 layer.setCornerRadius(6.0);
             }
             action.apply(&b);
-            b.setAccessibilitySelected(selected);
             pointer(&b);
             labels.actions.addSubview(&b);
         }
         self.card_labels.replace(Some(labels));
+        self.update_status(mtm, status);
+    }
+
+    pub fn update_status(&self, mtm: MainThreadMarker, status: u8) {
+        use objc2_app_kit::NSAccessibility;
+        let labels = self.card_labels.borrow();
+        let Some(labels) = labels.as_ref() else { return };
+        for view in labels.actions.subviews().iter() {
+            if view.downcast_ref::<NSBox>().is_some() {
+                view.removeFromSuperview();
+            }
+        }
+        for (i, action) in [CardAction::LEARNING, CardAction::KNOWN].into_iter().enumerate() {
+            let x = 8.0 + i as f64 * ACTION_W;
+            let selected = i + 1 == usize::from(status);
+            if let Some(view) = labels.actions.viewWithTag(action.tag)
+                && let Some(button) = view.downcast_ref::<NSButton>()
+            {
+                button.setAccessibilitySelected(selected);
+            }
+            if selected {
+                let mark = NSBox::new(mtm);
+                mark.setBoxType(NSBoxType::Custom);
+                mark.setTitlePosition(NSTitlePosition::NoTitle);
+                mark.setBorderWidth(0.0);
+                mark.setCornerRadius(1.0);
+                mark.setFillColor(&rgb(0.98, 0.55, 0.45));
+                mark.setFrame(rect(x + (ACTION_W - 14.0) / 2.0, ACTION_Y, 14.0, 2.0));
+                labels.actions.addSubview(&mark);
+            }
+        }
     }
 
     fn update_action(&self, action: CardAction) {

@@ -9,6 +9,7 @@ import org.junit.Test
 import uk.ccez.keys.core.Fix
 import uk.ccez.keys.core.FixKind
 import uk.ccez.keys.core.FixPart
+import uk.ccez.keys.core.OccurrenceReading
 import uk.ccez.keys.core.StripWord
 import uk.ccez.keys.core.WordStatus
 import uk.ccez.keys.learn.CardView
@@ -23,6 +24,19 @@ class CardTest {
     private fun w(t: String) = StripWord(t, true, t, emptyList(), WordStatus.NEW)
     private fun card(lang: String, word: String, review: Boolean = false) = CardView(lang, word, word, null, null, review = review)
     private fun face(lang: String, word: String) = Review.Face(lang, word, "", "", "", emptyList(), "", "")
+
+    @Test fun aLinkedCardWaitsForTheExactPreviewBeforeMarking() {
+        val opening = card("fr", "sens").copy(context = "Je sens le sens.", start = 3u, linked = true)
+        assertFalse(opening.canMark)
+        assertFalse(opening.copy(here = "—").canMark)
+        val reading = OccurrenceReading("sentir", "feel", WordStatus.KNOWN)
+        val shown = opening.copy(preview = reading)
+        assertTrue(shown.canMark)
+        assertEquals("sentir", shown.headword)
+        assertSame(opening.opening, shown.opening)
+        assertEquals(3u, shown.start)
+        assertTrue(card("fr", "sens").canMark)
+    }
 
     @Test fun aPartialWordKeepsTheReviewUntilARealPreviewArrives() {
         val ui = UiState()

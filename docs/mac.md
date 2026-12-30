@@ -103,7 +103,7 @@ https://claude.ai/artifact/BMPuXSqMHX8s5msaQwv6NV
     食べた and 食べて already show the ending. The mark appears for the
     voiced endings in 読んだ and 読んで. Clicking any part of 食べました
     opens the same card. Copy and speech use the whole inflected form,
-    while vocabulary actions use 食べる.
+    while Words resolves the saved entry from the displayed sentence.
   - Russian marks the paucal construction after a separate two, three
     or four when the dictionary also reports genitive singular (два часа).
   - Other forms and missing dictionary evidence keep the normal lookup.
@@ -123,33 +123,15 @@ https://claude.ai/artifact/BMPuXSqMHX8s5msaQwv6NV
   In the upper right, one blue figure marks singular and two mint figures mark plural.
   A lavender badge with an outlined second figure says “Singular or plural”
   when the dictionary allows both. Forms without a number tag have no badge.
-- Definitions follow the primary language of the active Mac keyboard.
-  If you switch languages, the open card gets the first lookup in the new
-  language. The sentence preview, pronunciation, Copy and vocabulary
-  status stay the same.
-- Once the completed translation appears, Keys asks Apple’s on-device
-  language model for one meaning per distinct word in that sentence.
-  Two background workers start with new and learning words, then known
-  words. No hover is needed. Clicking a word puts it first in line or
-  joins a lookup already running. If the keyboard language matches the
-  word, Keys asks for a short paraphrase. The card shows “…” while waiting.
-  For a noun, the model includes the target article where applicable.
-  The worker checks a single translated noun against local article data
-  in German, French, Spanish, Italian, Portuguese and Dutch. For example,
-  “le vol” in a sentence about a flight shows “der Flug” on a German
-  keyboard and “the flight” on a U.S. one. Copy still copies “vol”.
-  Dictionary shows up to three entries from the local English dictionary
-  even if the model is unavailable. Back restores the contextual meaning.
-  Neither a model reply nor a keyboard change interrupts Dictionary.
-- Closing a card keeps lookups running for the visible translation.
-  Editing, leaving the field or switching languages cancels obsolete
-  work. Each lookup has a ten-second timeout. Model or connection
-  failures stop the remaining queue for that preview. Only a clicked
-  card shows an error. The next click retries. Warnings record only
-  the failure category. Cancellation is silent.
-  Sentence previews have their own helper. Up to 128 successful meanings
-  stay in memory by word, sentence and language pair.
-  Startup removes the old meanings.json and meanings.tmp cache files.
+- When linked to Words, only clicking a word asks for a reading. Words
+  returns its English meaning and status for that exact place in the
+  translation. The card waits for that reading before enabling a change.
+  Dictionary stays separate. A late answer cannot replace another word's
+  meaning or interrupt Dictionary.
+- With the Words server disabled, Keys uses Apple’s on-device model for
+  definitions in the active keyboard language. It preloads meanings for the
+  visible translation, prioritizing clicks. Successful local lookups stay
+  in memory. Editing or leaving the field cancels obsolete work.
 - Words show their status as on the phone (a Learning word underlined in coral, a known one dimmed; owner, 2026-11-13: language colours are for the screen words); clicking one opens a card
   (meaning, Learning / Known) without taking focus. Statuses sync with
   ccez-words every 5 minutes; the server comes from
@@ -235,8 +217,10 @@ Learning** in the [keyboard menu](layout.html#mac-menu). Both save at once
 for one clear language match. Otherwise, choose a language. The menu bar
 shows the selection and its flag for two seconds.
 
-For a word clicked in a translation, changing its status sends Words that
-spelling, its position and the displayed sentence. For a selection from
+Clicking a translated word sends Words its spelling, position and up to
+360 characters of the displayed sentence. A status change repeats that
+selection with the word and meaning shown. A mismatch cancels the change.
+For a selection from
 another app, Keys has only the selected text. It sends up to six words
 and 64 characters as one entry. Words chooses the base form and meaning.
 Pending changes retry on sync for up to 24 hours. With the words server

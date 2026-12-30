@@ -18,6 +18,7 @@ pub mod review;
 pub mod ruby;
 mod selection;
 mod occurrence;
+pub use occurrence::OccurrenceReading;
 pub mod settings;
 pub mod swipe;
 pub mod telex;
