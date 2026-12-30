@@ -43,7 +43,6 @@ fn span(lang: String, term: String, line: &str, start: u32) -> Option<Span> {
         || term.chars().count() > 64
         || !term.chars().any(char::is_alphabetic)
         || term.chars().any(char::is_control)
-        || line.chars().count() > 8000
         || crate::text::looks_secret(line.into())
     {
         return None;
@@ -62,8 +61,16 @@ fn span(lang: String, term: String, line: &str, start: u32) -> Option<Span> {
         .next()
         .unwrap_or("")
         .trim_end();
-    let sentence = format!("{left}{term}{right}");
-    if sentence.chars().count() > 360 || sentence.chars().any(char::is_control) {
+    // Keep the tap centered, giving spare space to the longer side. Clip by
+    // Unicode characters, then count UTF-16 units in the retained prefix.
+    let room = 360 - term.chars().count();
+    let keep_left = (room / 2).max(room.saturating_sub(right.chars().count()));
+    let skip = left.chars().count().saturating_sub(keep_left);
+    let prefix: String = left.chars().skip(skip).collect();
+    let left = prefix.trim_start();
+    let suffix: String = right.chars().take(room - left.chars().count()).collect();
+    let sentence = format!("{left}{term}{}", suffix.trim_end());
+    if sentence.chars().any(char::is_control) {
         return None;
     }
     Some(Span {
@@ -311,6 +318,26 @@ mod tests {
         assert_eq!(s.lang, "zh");
         assert_eq!(s.term, "火車");
         assert_eq!(s.sentence, "坐火車。");
+    }
+
+    #[test]
+    fn a_long_line_keeps_the_tapped_occurrence_and_borrows_space_at_the_edges() {
+        let side = "🌿".repeat(4100);
+        let text = format!("Avant. {side} Le sens que je sens {side}. Fin.");
+        let pick = |text: &str| {
+            let at = text[..text.rfind("sens").unwrap()].encode_utf16().count();
+            span("fr".into(), "sens".into(), text, at as u32).unwrap()
+        };
+        let s = pick(&text);
+        assert_eq!(s.sentence.chars().count(), 360);
+        assert!(s.sentence.contains("Le sens que je sens"));
+        let prefix = &s.sentence[..s.sentence.rfind("sens").unwrap()];
+        assert_eq!(s.start as usize, prefix.encode_utf16().count());
+        assert_eq!(
+            pick(&format!("sens {side}")).sentence,
+            format!("sens {}", "🌿".repeat(355))
+        );
+        assert_eq!(pick(&format!("{side} sens")).start, 711);
     }
 
     #[test]

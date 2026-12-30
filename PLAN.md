@@ -21,8 +21,9 @@
 # Learning in context
 
 When you mark a displayed word Learning or Known, send Words the exact
-spelling, enclosing sentence and position of the tap. Words chooses the
-entry and meaning. Keep pending changes separate from ordinary sync and
+spelling, enclosing sentence and position of the tap. For long sentences,
+keep up to 360 characters around the selection and adjust its position.
+Words chooses the entry and meaning. Keep pending changes separate from ordinary sync and
 retry them for up to 24 hours. Raw drafts and private fields stay out.
 For a selection shared without context, send just the selection.
 

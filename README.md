@@ -10,9 +10,10 @@ learning, skips words you already know, and
 lets you mark words Learning or Known in the same list ccez-tube,
 ccez-lang and ccez-llm use (ccez-words).
 
-When you choose Learning on a translated word or camera line, the selected
-form and short displayed line can go to Words and its AI to prioritize
-that meaning with a new example. The keyboard excludes private fields,
+When you choose Learning on a translation or camera line, Keys sends Words
+the exact word you tapped and its position in the displayed sentence. Long
+sentences share up to 360 characters around your tap. Words can use that
+context to teach the intended meaning first. The keyboard excludes private fields,
 AI-disabled fields and the original text being typed.
 
 The [review line](docs/layout.html#review-typing) shows due words first.
