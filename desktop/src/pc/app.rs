@@ -29,7 +29,7 @@ const BG: Color32 = Color32::from_rgba_premultiplied(30, 30, 33, 248);
 
 struct Card {
     lang: String,
-    key: String,
+    start: u32,
     text: String,
     sentence: String,
     head: String,
@@ -218,39 +218,29 @@ impl App {
         let mut tok = row.toks[ti].clone();
         // Japanese and Chinese: a piece clicked is its whole word.
         if tok.key != tok.text && !tok.key.is_empty() && (row.lang.starts_with("ja") || row.lang.starts_with("zh")) {
-            let (mut a, mut b) = (ti, ti);
-            while a > 0 && row.toks[a - 1].key == tok.key {
-                a -= 1;
-            }
-            while b + 1 < row.toks.len() && row.toks[b + 1].key == tok.key {
-                b += 1;
-            }
-            let reading = row.toks[a..=b].iter().map(|t| if t.reading.is_empty() { t.text.clone() } else { t.reading.clone() }).collect::<String>();
-            tok = crate::model::Tok { text: tok.key.clone(), reading, ..tok };
+            let pieces = crate::model::pieces(&row.toks, ti, row.lang.starts_with("zh"));
+            tok.reading = pieces.iter().map(|t| if t.reading.is_empty() { &t.text } else { &t.reading }).map(String::as_str).collect();
+            tok.text = pieces.iter().map(|t| t.text.as_str()).collect();
         }
         say(&row.lang, &tok.text);
         let card = self.engine.word_card(row.lang.clone(), tok.text.clone(), if tok.key != tok.text { tok.key.clone() } else { String::new() });
         let (head, sub, meaning) = crate::cards::card_face(&self.engine, &row.lang, &tok, card.as_ref());
-        let key = card.as_ref().map(|c| if c.lemma.is_empty() { tok.text.clone() } else { c.lemma.clone() }).unwrap_or_else(|| tok.key.clone());
-        let status = match self.engine.word_status(row.lang.clone(), key.clone()) {
+        let (text, start) = crate::model::selected(row, ti, &tok.text);
+        let sentence = row.toks.iter().map(|t| t.text.as_str()).collect::<String>();
+        let status = match self.engine.occurrence_status(row.lang.clone(), text.clone(), sentence.clone(), start) {
             ccez_keys_core::WordStatus::Learning => 1,
             ccez_keys_core::WordStatus::Known => 2,
             _ => 0,
         };
-        let sentence = row.toks.iter().map(|t| t.text.as_str()).collect();
-        self.card = Some(Card { lang: row.lang.clone(), key, sentence, text: tok.text.clone(), head, sub, meaning, status });
+        self.card = Some(Card { lang: row.lang.clone(), start, sentence, text, head, sub, meaning, status });
         self.preview.touch(Instant::now());
     }
 
     fn set_status(&mut self, want: ccez_keys_core::WordStatus) {
         let Some(c) = self.card.take() else { return };
-        let now = self.engine.word_status(c.lang.clone(), c.key.clone());
+        let now = self.engine.occurrence_status(c.lang.clone(), c.text.clone(), c.sentence.clone(), c.start);
         let next = if now == want { ccez_keys_core::WordStatus::New } else { want };
-        if next == ccez_keys_core::WordStatus::Learning {
-            self.engine.learn_usage(c.lang, c.key, c.text, c.sentence);
-        } else {
-            self.engine.set_word_status(c.lang, c.key, next);
-        }
+        if !self.engine.save_occurrence(c.lang, c.text, c.sentence, c.start, next) { return; }
         let e = self.engine.clone();
         std::thread::spawn(move || {
             let _ = e.sync_words("ccez-keys-desktop".into());

@@ -89,6 +89,8 @@ impl Learn {
     /// form met (from before the move; ccez-words sends it on to the
     /// headword) is found too.
     pub(crate) fn status_of(&self, lang: &str, word: &str, lemma: &str) -> WordStatus {
+        let exact = self.statuses.status(lang, word);
+        if exact != Status::New { return exact.into(); }
         if let Some(head) = self.words.headword(lang, word, if lemma.is_empty() { None } else { Some(lemma) }) {
             let by_head = self.statuses.status(lang, &head);
             if by_head != Status::New {
@@ -99,21 +101,12 @@ impl Learn {
         if by_lemma != Status::New { by_lemma.into() } else { self.statuses.status(lang, word).into() }
     }
 
-    /// Sets a word's status under its headword, as every app saves it.
-    /// None (a number, a name, a fragment): nothing to save. New clears
-    /// the word under the form met and its headword alike.
+    /// Reviews and explicit manual edits already identify their entry. Even a
+    /// spelling that is also a conjugated form must keep that exact identity.
     pub fn set_status(&self, lang: &str, word: &str, status: Status) {
-        match status {
-            Status::New => {
-                self.statuses.set(lang, word, Status::New);
-                if let Some(head) = self.words.headword(lang, word, None) {
-                    self.statuses.set(lang, &head, Status::New);
-                }
-            }
-            s => {
-                let Some(head) = self.words.headword(lang, word, None) else { return };
-                self.statuses.set(lang, &head, s);
-            }
+        if word.chars().any(char::is_alphabetic) && word.chars().count() <= 64
+            && !word.chars().any(char::is_control) {
+            self.statuses.set(lang, word, status);
         }
     }
 
@@ -254,51 +247,19 @@ mod tests {
     }
 
     #[test]
-    fn statuses_go_through_the_headword() {
+    fn exact_edits_never_change_the_dictionary_suggestion() {
         let (learn, dir) = learn_with_dicts();
-        // Saved by its form, kept under its headword; the headword's
-        // status covers every form.
-        learn.set_status("fr", "freinent", Status::Learning);
-        assert_eq!(learn.statuses.words("fr", Status::Learning), ["freiner"]);
-        assert_eq!(learn.status_of("fr", "freinent", ""), WordStatus::Learning);
-        assert_eq!(learn.status_of("fr", "freiner", ""), WordStatus::Learning);
         learn.set_status("fr", "freiner", Status::Known);
         assert_eq!(learn.status_of("fr", "freinent", ""), WordStatus::Known);
-        // A German noun in lower case is its noun; a plural its word.
-        learn.set_status("de", "wasser", Status::Learning);
-        learn.set_status("de", "Häuser", Status::Known);
-        assert_eq!(learn.statuses.words("de", Status::Learning), ["Wasser"]);
-        assert_eq!(learn.status_of("de", "häuser", ""), WordStatus::Known);
-        assert_eq!(learn.status_of("de", "Haus", ""), WordStatus::Known);
-        // The strip sees it too: a form in a sentence takes its headword's status.
-        let toks = learn.tokens("fr", "ils freinent");
-        assert!(
-            toks.iter()
-                .any(|t| t.text == "freinent" && t.status == WordStatus::Known),
-            "{toks:?}"
-        );
-        // New clears it, asked by either form.
-        learn.set_status("fr", "freinent", Status::New);
-        assert_eq!(learn.status_of("fr", "freiner", ""), WordStatus::New);
-        let _ = std::fs::remove_dir_all(dir);
-    }
-
-    #[test]
-    fn a_word_with_no_headword_saves_nothing() {
-        let (learn, dir) = learn_with_dicts();
-        learn.set_status("fr", "2024", Status::Learning);
-        learn.set_status("fr", "fre", Status::Known);
-        learn.set_status("de", "Trump", Status::Learning);
-        assert!(learn.statuses.words("fr", Status::Learning).is_empty());
-        assert!(learn.statuses.words("fr", Status::Known).is_empty());
-        assert!(learn.statuses.words("de", Status::Learning).is_empty());
-        assert_eq!(learn.status_of("fr", "maison", ""), WordStatus::New);
-        // Still kept from before the move, under its form: found, and
-        // clearing by the form takes it out.
-        learn.statuses.set("fr", "freinent", Status::Learning);
+        learn.set_status("fr", "freinent", Status::Learning);
+        assert_eq!(learn.statuses.words("fr", Status::Learning), ["freinent"]);
         assert_eq!(learn.status_of("fr", "freinent", ""), WordStatus::Learning);
         learn.set_status("fr", "freinent", Status::New);
-        assert_eq!(learn.status_of("fr", "freinent", ""), WordStatus::New);
+        assert_eq!(learn.statuses.status("fr", "freiner"), Status::Known);
+        learn.set_status("fr", "2024", Status::Learning);
+        assert!(learn.statuses.words("fr", Status::Learning).is_empty());
+        learn.set_status("fr", "Zéphyrine", Status::Learning);
+        assert_eq!(learn.statuses.words("fr", Status::Learning), ["Zéphyrine"]);
         let _ = std::fs::remove_dir_all(dir);
     }
 }

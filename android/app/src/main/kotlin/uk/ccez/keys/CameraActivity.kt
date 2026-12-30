@@ -160,7 +160,7 @@ class CameraActivity : ComponentActivity() {
             Column(Modifier.fillMaxWidth().height(170.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 r.lines.forEach { line ->
                     FlowRow {
-                        line.forEach { w ->
+                        line.forEachIndexed { index, w ->
                             if (!w.word && w.text.isBlank()) {
                                 Spacer(Modifier.width(5.dp))
                             } else {
@@ -172,9 +172,12 @@ class CameraActivity : ComponentActivity() {
                                     modifier = if (!w.word) Modifier else Modifier.combinedClickable(
                                         onClick = { meaningOf(r.lang, w) },
                                         onLongClick = {
-                                            App.instance.engine.learnUsage(r.lang, w.lemma.ifEmpty { w.text }, w.text,
-                                                line.joinToString("") { it.text })
-                                            reRead()
+                                            val sentence = line.joinToString("") { it.text }
+                                            val start = line.take(index).sumOf { it.text.length }.toUInt()
+                                            if (App.instance.engine.saveOccurrence(r.lang, w.text, sentence, start, WordStatus.LEARNING)) {
+                                                uk.ccez.keys.learn.WordSync.soon(0)
+                                                reRead()
+                                            }
                                         },
                                     ),
                                 )

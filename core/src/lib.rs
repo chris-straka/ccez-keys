@@ -17,6 +17,7 @@ mod phrase;
 pub mod review;
 pub mod ruby;
 mod selection;
+mod occurrence;
 pub mod settings;
 pub mod swipe;
 pub mod telex;
@@ -88,6 +89,7 @@ pub struct Engine {
     layouts: layout::Layouts,
     log: log::Log,
     learn: learn::Learn,
+    occurrences: Mutex<occurrence::Queue>,
     /// When each screen word comes back (screen-words.json in `dir`).
     review: Mutex<review::Review>,
     senses: std::sync::OnceLock<Mutex<senses::Senses>>,
@@ -255,6 +257,7 @@ impl Engine {
         let engine = Engine {
             log: log::Log::new(&dir),
             learn: learn::Learn::new(&dir),
+            occurrences: Mutex::new(occurrence::Queue::load(&dir)),
             review: Mutex::new(review::Review::load(&dir)),
             senses: std::sync::OnceLock::new(),
             screen_seed: std::sync::atomic::AtomicU64::new(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() % 997).unwrap_or(0)),
@@ -651,8 +654,8 @@ impl Engine {
         self.learn.status_of(&lang, &word, "")
     }
 
-    /// Saved under its headword; a word with none (a number, a name, a
-    /// fragment) saves nothing.
+    /// Set an existing review or manual entry by its exact spelling.
+    /// For a selected occurrence use save_occurrence instead.
     pub fn set_word_status(&self, lang: String, word: String, status: WordStatus) {
         self.learn.set_status(&lang, &word, status.into());
     }
@@ -665,11 +668,13 @@ impl Engine {
         if server.is_empty() {
             return Err(KeysError::Bad("no words.server set".into()));
         }
+        let saved = self.send_selections(&server);
         let came = self.learn.sync(&server, &from).map_err(KeysError::Bad)?;
         match self.learn.block_on(review::sync(&server, &self.review)) {
             Ok(n) => self.log.write("info", "review-sync", &serde_json::json!({"came": n}).to_string()),
             Err(e) => self.log.write("warn", "review-sync-failed", &serde_json::json!({"error": e}).to_string()),
         }
+        if !saved { return Err(KeysError::Bad("selection pending".into())); }
         Ok(came)
     }
 

@@ -1,4 +1,4 @@
-//! Resolve explicit selections locally. Only the save step changes vocabulary.
+//! Validate explicit selections. Only Words chooses a base form for sync.
 use crate::{Engine, WordStatus};
 use unicode_normalization::{UnicodeNormalization, char::is_combining_mark};
 
@@ -8,9 +8,9 @@ const PHRASE_WORDS: usize = 6;
 #[derive(uniffi::Record)]
 pub struct SelectedWord {
     pub word: String,
-    /// Languages with a matching dictionary entry, in learning order.
+    /// Likely languages in learning order.
     pub matches: Vec<String>,
-    /// Languages without a dictionary or with only a partial phrase match.
+    /// All other learning languages remain available.
     pub unchecked: Vec<String>,
 }
 
@@ -67,29 +67,7 @@ impl Engine {
     }
 
     pub fn learn_selection(&self, lang: String, text: String) -> bool {
-        self.save_selection(lang, &text, 1, None).is_some()
-    }
-
-    /// A deliberate save from a displayed example. The selected form stays
-    /// separate from the dictionary headword when it goes to Words.
-    pub fn learn_sentence_word(&self, lang: String, text: String, sentence: String) -> bool {
-        self.save_selection(lang, &text, 1, Some(sentence))
-            .is_some()
-    }
-
-    pub fn learn_usage(&self, lang: String, word: String, term: String, sentence: String) {
-        if crate::text::looks_secret(sentence.clone()) {
-            self.set_word_status(lang, word, WordStatus::Learning);
-        } else if let Some(head) = self.learn.words.headword(&lang, &word, None) {
-            if self
-                .learn
-                .statuses
-                .learn_in(&lang, &head, &term, &sentence)
-                .is_err()
-            {
-                self.set_word_status(lang, word, WordStatus::Learning);
-            }
-        }
+        self.save_selection(lang, &text, 1).is_some()
     }
 }
 
@@ -108,55 +86,27 @@ impl Engine {
 
     /// Return the saved form so an early translation matches the later review.
     pub fn learn_phrase(&self, lang: String, text: &str) -> Option<String> {
-        self.save_selection(lang, text, PHRASE_WORDS, None)
+        self.save_selection(lang, text, PHRASE_WORDS)
     }
 
     fn resolve_selection(&self, text: &str, limit: usize) -> Option<SelectedWord> {
         let word = clean(text, limit)?;
         let mut matches = Vec::new();
         let mut unchecked = Vec::new();
-        let mut partial = Vec::new();
-        let dict = &self.learn.words;
+        // The language picker can rank suggestions using typing word lists.
+        // It must never filter a selection or rewrite its spelling.
         for lang in self.setting_strings("languages.learning".into()) {
             if lang == "en" {
                 continue;
             }
-            if !dict.ready(&lang) {
-                if word
-                    .split(' ')
-                    .all(|w| self.knows_word(lang.clone(), w.to_lowercase()))
-                {
-                    matches.push(lang);
-                } else {
-                    unchecked.push(lang);
-                }
-            } else if dict.headword(&lang, &word, None).is_some() {
-                // headword can inflect just the first word. "se" alone would
-                // make "se vantent" look like a match in a dozen languages.
-                if let Some((_, rest)) = word.split_once(' ')
-                    && dict.lookup(&lang, &word, None).is_none()
-                    && rest
-                        .split(' ')
-                        .any(|w| dict.headword(&lang, w, None).is_none())
-                {
-                    partial.push(lang);
-                } else {
-                    matches.push(lang);
-                }
+            if word
+                .split(' ')
+                .all(|w| self.knows_word(lang.clone(), w.to_lowercase()))
+            {
+                matches.push(lang);
+            } else {
+                unchecked.push(lang);
             }
-        }
-        if matches.is_empty() {
-            unchecked.extend(partial);
-        }
-        // An English homograph can still be a real match (le pain).
-        if !unchecked.is_empty()
-            && word.split(' ').all(|part| {
-                include_str!("../../data/words/en.txt")
-                    .lines()
-                    .any(|w| w.eq_ignore_ascii_case(part))
-            })
-        {
-            unchecked.clear();
         }
         Some(SelectedWord {
             word,
@@ -166,13 +116,7 @@ impl Engine {
     }
 
     /// Saving twice never toggles a word off or resets a review.
-    fn save_selection(
-        &self,
-        lang: String,
-        text: &str,
-        limit: usize,
-        sentence: Option<String>,
-    ) -> Option<String> {
+    fn save_selection(&self, lang: String, text: &str, limit: usize) -> Option<String> {
         let word = clean(text, limit)?;
         if lang == "en"
             || !self
@@ -181,22 +125,8 @@ impl Engine {
         {
             return None;
         }
-        if self.word_status(lang.clone(), word.clone()) != WordStatus::Learning {
-            if let Some(sentence) = sentence {
-                self.learn_usage(lang.clone(), word.clone(), word.clone(), sentence);
-            } else {
-                self.set_word_status(lang.clone(), word.clone(), WordStatus::Learning);
-            }
-        }
-        if self.word_status(lang.clone(), word.clone()) != WordStatus::Learning {
-            return None;
-        }
-        Some(
-            self.learn
-                .words
-                .headword(&lang, &word, None)
-                .unwrap_or(word),
-        )
+        self.save_occurrence(lang, word.clone(), word.clone(), 0, WordStatus::Learning)
+            .then_some(word)
     }
 }
 
@@ -264,7 +194,7 @@ mod tests {
     }
 
     #[test]
-    fn a_phrase_has_one_dictionary_form_and_leaves_its_words_alone() {
+    fn a_phrase_keeps_its_spelling_and_leaves_its_words_alone() {
         use std::io::Write;
         let root = std::env::temp_dir().join(format!("keys-phrase-{}", std::process::id()));
         let engine = Engine::new(root.to_string_lossy().into_owned());
@@ -290,11 +220,23 @@ mod tests {
         let phrase = "régimes de retraite";
         assert!(engine.selected_word(phrase.into()).is_none());
         let selected = engine.selected_phrase(phrase).unwrap();
-        assert_eq!(selected.matches, ["fr"]);
-        assert!(selected.unchecked.is_empty());
+        assert_eq!(
+            selected
+                .matches
+                .iter()
+                .chain(&selected.unchecked)
+                .collect::<Vec<_>>(),
+            ["fr"]
+        );
         let partial = engine.selected_phrase("régimes ohne").unwrap();
-        assert!(partial.matches.is_empty());
-        assert_eq!(partial.unchecked, ["fr"]);
+        assert_eq!(
+            partial
+                .matches
+                .iter()
+                .chain(&partial.unchecked)
+                .collect::<Vec<_>>(),
+            ["fr"]
+        );
         assert!(engine.learn_phrase("en".into(), phrase).is_none());
         assert!(
             engine
@@ -302,31 +244,14 @@ mod tests {
                 .is_none()
         );
         assert!(engine.learning_words().is_empty());
-        for text in [
-            selected.word.as_str(),
-            "régime de retraite",
-            "régimes\u{a0}de  retraite",
-        ] {
-            assert_eq!(
-                engine.learn_phrase("fr".into(), text).as_deref(),
-                Some("régime de retraite")
-            );
-        }
+        // With no sentence or server a chosen phrase stays exactly as selected.
+        assert_eq!(
+            engine.learn_phrase("fr".into(), phrase).as_deref(),
+            Some(phrase)
+        );
         let words = engine.learning_words();
         assert_eq!(words.len(), 1);
-        assert_eq!(words[0].word, "régime de retraite");
-        assert_eq!(engine.word_face("fr", &words[0].word).1, "pension plan");
-        // The dictionary knows "régime" alone. It cannot define this phrase.
-        assert!(!engine.word_face("fr", "régime").1.is_empty());
-        assert!(
-            engine
-                .card_meaning("fr".into(), "régime de travail".into())
-                .is_empty()
-        );
-        assert_eq!(
-            engine.word_status("fr".into(), phrase.into()),
-            WordStatus::Learning
-        );
+        assert_eq!(words[0].word, phrase);
         for part in phrase.split(' ') {
             assert_eq!(
                 engine.word_status("fr".into(), part.into()),
@@ -350,14 +275,6 @@ mod tests {
         assert!(!engine.learn_selection("en".into(), selected.word.clone()));
         assert!(!engine.learn_selection("xxx".into(), selected.word.clone()));
         assert!(!engine.learn_selection("fr".into(), "deux mots".into()));
-        assert!(engine.learn_sentence_word(
-            "fr".into(),
-            selected.word.clone(),
-            "Avant. Voici une épingle. Après.".into()
-        ));
-        let usage = std::fs::read_to_string(root.join("statuses/pending-usage.json")).unwrap();
-        assert!(usage.contains("Voici une épingle."));
-        assert!(!usage.contains("Avant") && !usage.contains("Après"));
         for _ in 0..2 {
             assert!(engine.learn_selection("fr".into(), selected.word.clone()));
         }

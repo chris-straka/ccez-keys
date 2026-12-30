@@ -235,14 +235,15 @@ Learning** in the [keyboard menu](layout.html#mac-menu). Both save at once
 for one clear language match. Otherwise, choose a language. The menu bar
 shows the selection and its flag for two seconds.
 
-Keys keeps a phrase of up to six words and 64 characters on one line as a
-single review entry. For example, *régimes de retraite* saves as *régime de
-retraite*. The individual words keep their own statuses.
+For a word clicked in a translation, changing its status sends Words that
+spelling, its position and the displayed sentence. For a selection from
+another app, Keys has only the selected text. It sends up to six words
+and 64 characters as one entry. Words chooses the base form and meaning.
+Pending changes retry on sync for up to 24 hours. With the words server
+disabled, Keys keeps the exact selection locally.
 
-Keys checks custom meanings and dictionary entries for the whole
-phrase first, then looks for a saved translation into your default
-language. This happens when you save a phrase and when a synced
-phrase comes up for review.
+For review, Keys checks custom meanings and dictionary entries for the
+saved phrase, then looks for a saved translation into your default language.
 
 For a missing translation, Keys sends the saved phrase and language
 codes to the configured words server (`POST /review/phrase`). The server
@@ -264,15 +265,13 @@ shows the suggested language. Choose a language in the picker to override
 it. Your choice holds through edits. Choose **Automatic** or clear the
 field to resume detection.
 
-Keys checks local dictionaries after a short pause. For a word with
-multiple matches, macOS language recognition helps decide between them.
-Close calls follow your learning order. If Keys has no suggestion, choose
+Keys uses local typing word lists and macOS language recognition to
+suggest a language. Close calls follow your learning order. If Keys has no suggestion, choose
 a language yourself.
 
 Press Return or click **Save**. A quick Return waits for detection.
 Escape or clicking outside discards the draft. Only a successful save
-starts word sync. Inflected forms share an entry, so French *étouffé*
-appears under *étouffer*. Saving it again keeps its review schedule.
+starts word sync. Words receives the spelling you selected.
 
 ## Translate as I type
 

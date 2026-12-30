@@ -265,9 +265,15 @@ the new version. Android may ask you to allow installs from Keys. The
 keyboard checks the package, version, checksum and signing key before
 installing with the keyboard closed. Store builds use their store for updates.
 
+When you mark a word Learning or Known in a translation or a camera
+result, Keys sends the selected text, its sentence and its position to
+Words. This lets Words distinguish *je me sens* from *le sens*. Keys
+keeps pending changes on the device for up to 24 hours and retries on
+sync. Private fields and typing drafts stay out of these requests.
+
 On Mac, select a word or short phrase, right-click and choose **Services →
-Add to Learning**. Keys saves up to six words as one entry. Look for
-*régimes de retraite* under *régime de retraite*. When a saved phrase
+Add to Learning**. Keys sends just your selection (up to six words) to
+Words as one entry. When a saved phrase
 has no custom, dictionary or cached meaning, Keys asks DeepSeek Flash
 through Command Code via the configured words server. Apple translates
 locally if that fails. Keys [keeps the result](docs/mac.md#add-word-to-learning)

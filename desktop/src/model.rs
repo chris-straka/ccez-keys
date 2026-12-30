@@ -86,9 +86,52 @@ pub fn estimate_caret(frame: Rect, before: &str, width: impl Fn(&str) -> f64, li
     Rect { x, y, w: 2.0, h: line_h }
 }
 
+/// The separate reading labels for a single displayed Chinese or Japanese word.
+/// Adjacent repeats can share a lookup key. Keep the one containing the click.
+pub fn pieces(toks: &[Tok], i: usize, chinese: bool) -> &[Tok] {
+    let (mut a, mut b) = (i, i);
+    while a > 0 && toks[a - 1].key == toks[i].key {
+        a -= 1;
+    }
+    while b + 1 < toks.len() && toks[b + 1].key == toks[i].key {
+        b += 1;
+    }
+    let group = &toks[a..=b];
+    if chinese && !toks[i].key.is_empty() && group.iter().all(|t| t.text.chars().count() == 1) {
+        let n = toks[i].key.chars().count();
+        let start = (i - a) / n * n;
+        return &group[start..(start + n).min(group.len())];
+    }
+    group
+}
+
+/// Find the displayed span containing the click. If a display lookup proposed
+/// a spelling absent from this line, use the actual tapped piece instead.
+pub fn selected(row: &Row, index: usize, displayed: &str) -> (String, u32) {
+    let line = row.toks.iter().map(|t| t.text.as_str()).collect::<String>();
+    let pos = row.toks[..index].iter().map(|t| t.text.len()).sum::<usize>();
+    if !displayed.is_empty() && let Some((start, _)) = line.match_indices(displayed)
+        .find(|(start, _)| *start <= pos && pos < *start + displayed.len())
+    {
+        return (displayed.into(), line[..start].encode_utf16().count() as u32);
+    }
+    (row.toks[index].text.clone(), line[..pos].encode_utf16().count() as u32)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_clicked_repeat_keeps_its_displayed_script_and_utf16_position() {
+        let toks = ["🌿", "火", "車", "火", "車"].into_iter().enumerate().map(|(i, text)| Tok {
+            text: text.into(), reading: String::new(), word: i > 0, key: if i == 0 { "".into() } else { "火车".into() }, status: 0,
+        }).collect();
+        let row = Row { lang: "zh-Hant".into(), flag: String::new(), toks };
+        let word: String = pieces(&row.toks, 4, true).iter().map(|t| t.text.as_str()).collect();
+        assert_eq!(selected(&row, 4, &word), ("火車".into(), 4));
+        assert_eq!(selected(&row, 2, &word), ("火車".into(), 2));
+    }
 
     #[test]
     fn the_cursor_is_guessed_at_the_end_of_the_wrapped_text() {

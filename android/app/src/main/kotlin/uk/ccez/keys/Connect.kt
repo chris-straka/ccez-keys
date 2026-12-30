@@ -213,12 +213,20 @@ object Connect {
                 r
             }.getOrNull()
 
+            fun save(body: String): Boolean {
+                val reply = exchange("save-selection", body = body)?.opt("body") as? String ?: return false
+                return app.engine.confirmSelection(body, reply)
+            }
+
             override fun pullWords(since: Long) = exchange("pull-words", since)?.opt("body") as? String
             override fun pushWords(body: String) = exchange("push-words", body = body) != null
             override fun pullReview() = exchange("pull-review")?.opt("body") as? String
             override fun pushReview(body: String) = exchange("push-review", body = body) != null
         }
+        val pending = app.engine.pendingSelections()
+        val done = pending.map { transport.save(it) }.all { it }
         val counts = app.engine.syncWordsVia(from, transport)
+        check(done) { "Selection pending" }
         return JSONObject().put("via", routes.joinToString("+")).put("words", counts.words.toLong())
             .put("cards", counts.cards.toLong())
     }

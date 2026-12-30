@@ -92,6 +92,8 @@ data class CardView(
     val opening: Any = Any(),
     /** Keep the reading tied to this sentence. Copy and vocabulary always use the original spelling. */
     val context: String? = null,
+    val start: UInt? = null,
+    val selectedStatus: WordStatus? = null,
     val marked: String? = null,
     val furigana: List<Ruby> = emptyList(),
 ) {
@@ -112,7 +114,7 @@ internal fun cardCurrent(c: CardView, strip: StripView?, review: Review.Face?): 
         review != null && review.lang == c.lang && review.word == c.word
     } else {
         strip?.segment(c.lang)?.let { segment ->
-            (c.lang != "ar" || c.context == null || segment.text == c.context) && segment.words.any { it.text == c.word }
+            (c.context == null || segment.text == c.context) && segment.words.any { it.text == c.word }
         } == true
     }
 
@@ -643,10 +645,18 @@ class Strip(private val ui: UiState) {
 
     fun open(lang: String, w: StripWord) {
         if (ui.privatePreview || ui.password) return
-        // The same word again: its card closes.
-        ui.card?.let { c -> if (c.lang == lang && c.word == w.text) { ui.card = null; return } }
-        val segment = ui.strip?.segment(lang) ?: return
+        val segment = ui.strip?.takeUnless { it.localOnly }?.segment(lang) ?: return
+        val at = segment.words.indexOfFirst { it === w }
+        if (at < 0) return
+        val start = segment.words.take(at).sumOf { it.text.length }
         val context = segment.text
+        if (!context.startsWith(w.text, start)) return
+        ui.card?.let { c ->
+            if (c.lang == lang && c.word == w.text && c.context == context && c.start == start.toUInt()) {
+                ui.card = null
+                return
+            }
+        }
         val key = glossKey(lang, w.text, context)
         val known = synchronized(refined) { refined[key] }
         // Older Arabic glosses still work offline while the new format fills in.
@@ -663,11 +673,11 @@ class Strip(private val ui: UiState) {
             val aiKey = if (known == null && canAsk && openedIn == field) Secrets.get(app) else null
             // The word before it in the line, for its article.
             val line = segment.words
-            val at = line.indexOfFirst { it === w }
             val before = (at - 1 downTo 0).map { line[it] }.firstOrNull { it.word }?.text.orEmpty()
             val article = articleFrom(lang, before, card?.lemma?.ifEmpty { null } ?: w.text)
             val view = CardView(lang, w.text, w.lemma, card, null, reading, cached.here, cached.note,
-                asking = aiKey != null, article = article, context = context, marked = cached.marked)
+                asking = aiKey != null, article = article, context = context, marked = cached.marked,
+                start = start.toUInt(), selectedStatus = engine.occurrenceStatus(lang, w.text, context, start.toUInt()))
                 .withFurigana { app.assets.open("furigana.bin") }
             // Only if the word is still on the line (typing may have moved it on meanwhile).
             val shown = withContext(Dispatchers.Main) { (openedIn == field && cardCurrent(view, ui.strip, null)).also { if (it) ui.card = view } }
@@ -682,7 +692,7 @@ class Strip(private val ui: UiState) {
                 }.getOrNull()?.takeIf { it.isNotBlank() }?.also { remember(key, it) }
             } finally { asking.remove(key) }
             withContext(Dispatchers.Main) {
-                ui.card?.takeIf { it.lang == lang && it.word == w.text && it.context == context }?.let { c ->
+                ui.card?.takeIf { it.lang == lang && it.word == w.text && it.context == context && it.start == start.toUInt() }?.let { c ->
                     val gloss = if (got == null) cached else wordGloss(lang, w.text, got)
                     ui.card = c.copy(here = gloss.here, note = gloss.note, marked = gloss.marked, asking = false)
                 }
@@ -691,13 +701,17 @@ class Strip(private val ui: UiState) {
     }
 
 
-    fun setStatus(lang: String, word: String, status: WordStatus, card: CardView?) {
-        val line = card?.context
-        if (status == WordStatus.LEARNING && card != null && card.lang == lang && card.headword == word &&
-            !card.review && !line.isNullOrBlank() && ui.strip?.segment(lang)?.text == line) {
-            engine.learnUsage(lang, word, card.word, line)
-        } else engine.setWordStatus(lang, word, status)
-        WordSync.soon()
+    fun setStatus(card: CardView, status: WordStatus) {
+        val lang = card.lang
+        if (card.review) {
+            engine.setWordStatus(lang, card.word, status)
+        } else {
+            val line = card.context ?: return
+            val start = card.start ?: return
+            if (ui.strip?.takeUnless { it.localOnly }?.segment(lang)?.text != line) return
+            if (!engine.saveOccurrence(lang, card.word, line, start, status)) return
+        }
+        WordSync.soon(0)
         if (status == WordStatus.KNOWN && ui.strip?.lang == lang) {
             // Worked out again: everything shown now known, the next language leads.
             job?.cancel()

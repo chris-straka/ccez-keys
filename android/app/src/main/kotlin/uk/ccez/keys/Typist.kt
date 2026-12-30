@@ -1706,10 +1706,11 @@ class Typist(private val service: KeysService, private val ui: UiState) : Keyboa
     /** The buzz of a hold. */
     fun holdBuzz() = buzz(HapticFeedbackConstants.LONG_PRESS)
 
-    fun setStatus(lang: String, word: String, status: uk.ccez.keys.core.WordStatus) {
-        if (noLearn) return
-        strip.setStatus(lang, word, status, if (aiField) ui.card else null)
-        if (status != uk.ccez.keys.core.WordStatus.LEARNING) ui.removeFromReview(lang, word)
+    fun setStatus(card: uk.ccez.keys.learn.CardView, status: uk.ccez.keys.core.WordStatus) {
+        if (noLearn || ui.password || ui.privatePreview || ui.card?.opening !== card.opening) return
+        if (!card.review && !aiField) return
+        strip.setStatus(card, status)
+        if (card.review && status != uk.ccez.keys.core.WordStatus.LEARNING) ui.removeFromReview(card.lang, card.word)
     }
 
     fun engineStatus(lang: String, word: String) = engine.wordStatus(lang, word)

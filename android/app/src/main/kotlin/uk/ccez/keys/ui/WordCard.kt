@@ -204,7 +204,7 @@ fun BoxScope.CardOverlay(c: CardView, ui: UiState, typist: Typist) = key(c.openi
                 }
                 Box(Modifier.fillMaxWidth().height(1.dp).background(Edge))
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    val status = card?.status ?: typist.engineStatus(c.lang, lemma)
+                    val status = c.selectedStatus ?: card?.status ?: typist.engineStatus(c.lang, c.word)
                     for (choice in listOf(WordStatus.LEARNING, WordStatus.KNOWN)) {
                         val active = choice == status
                         val learning = choice == WordStatus.LEARNING
@@ -214,7 +214,7 @@ fun BoxScope.CardOverlay(c: CardView, ui: UiState, typist: Typist) = key(c.openi
                                     selected = active
                                     contentDescription = if (learning) "Learning" else "Known"
                                 }.clickable(role = Role.Button) {
-                                    typist.setStatus(c.lang, lemma, if (active) WordStatus.NEW else choice)
+                                    typist.setStatus(c, if (active) WordStatus.NEW else choice)
                                     ui.card = null
                                 },
                             contentAlignment = Alignment.Center,

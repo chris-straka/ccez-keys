@@ -100,7 +100,7 @@ mod app {
     ];
 
     struct OpenCard {
-        vocab_key: String,
+        start: u32,
         lookup: crate::meaning::Lookup,
         meaning: String,
         dictionary: String,
@@ -134,7 +134,7 @@ mod app {
     #[test]
     fn dictionary_stays_put_through_late_meanings_and_keyboard_switches() {
         let mut card = OpenCard {
-            vocab_key: "vol".into(),
+            start: 3,
             lookup: crate::meaning::Lookup { lang: "fr".into(), word: "vol".into(), noun: Some("le vol".into()), sentence: "Le vol décolle.".into(), target: "de".into() },
             meaning: "…".into(),
             dictionary: "flight\ntheft".into(),
@@ -939,7 +939,7 @@ mod app {
         let pb = objc2_app_kit::NSPasteboard::pasteboardWithUniqueName();
         assert!(put(&pb, "駅"));
         let mut card = OpenCard {
-            vocab_key: "quelque".into(),
+            start: 9,
             lookup: crate::meaning::Lookup { lang: "fr".into(), word: "quelques".into(), noun: None, sentence: "Il reste quelques places.".into(), target: "de".into() },
             meaning: "…".into(),
             dictionary: "some".into(),
@@ -1559,23 +1559,23 @@ mod app {
                 }
             }
             Click::Control(tag @ (-2 | -3)) => {
-                let Some(OpenCard { vocab_key: key, lookup, .. }) = app.card.take() else {
+                let Some(OpenCard { start, lookup, .. }) = app.card.take() else {
                     return;
                 };
                 let lang = lookup.lang;
                 let want = if tag == -2 { ccez_keys_core::WordStatus::Learning } else { ccez_keys_core::WordStatus::Known };
-                let now = app.engine.word_status(lang.clone(), key.clone());
+                let now = app.engine.occurrence_status(lang.clone(), lookup.word.clone(), lookup.sentence.clone(), start);
                 let next = if now == want { ccez_keys_core::WordStatus::New } else { want };
-                if next == ccez_keys_core::WordStatus::Learning {
-                    app.engine.learn_usage(lang.clone(), key, lookup.word, lookup.sentence);
-                } else {
-                    app.engine.set_word_status(lang.clone(), key, next);
+                if !app.engine.save_occurrence(lang.clone(), lookup.word, lookup.sentence, start, next) {
+                    app.view.toast(mtm, "Couldn’t save");
+                    close_card(app);
+                    return;
                 }
                 let e = app.engine.clone();
                 std::thread::spawn(move || {
                     let _ = e.sync_words("ccez-keys-mac".into());
                 });
-                log("info", &format!("status {lang} set"));
+                log("info", &format!("status {lang} queued"));
                 close_card(app);
                 // Asked again: the cached translation comes back with the new status.
                 app.preview.borrow_mut().redo();
@@ -1596,9 +1596,11 @@ mod app {
                 let Some(row) = rows.get(ri) else { return };
                 let lang = row.lang.clone();
                 let Some(clicked) = crate::grammar::click(&app.engine, &lang, &row.toks, ti) else { return };
-                let lookup = crate::meaning::Lookup::for_word(row, &clicked, &app.keyboard_language.borrow());
-                let crate::grammar::Clicked { word, key, head, sub, dictionary, verb, hints, .. } = clicked;
-                let st = match app.engine.word_status(lang.clone(), key.clone()) {
+                let mut lookup = crate::meaning::Lookup::for_word(row, &clicked, &app.keyboard_language.borrow());
+                let (term, start) = crate::model::selected(row, ti, &lookup.word);
+                lookup.word = term;
+                let crate::grammar::Clicked { word, head, sub, dictionary, verb, hints, .. } = clicked;
+                let st = match app.engine.occurrence_status(lang.clone(), lookup.word.clone(), lookup.sentence.clone(), start) {
                     ccez_keys_core::WordStatus::Learning => 1,
                     ccez_keys_core::WordStatus::Known => 2,
                     _ => 0,
@@ -1611,7 +1613,7 @@ mod app {
                 app.view.anchor_card(t);
                 let form = crate::view::CardForm { sub: &sub, verb, hints: &hints, lang: &row.lang, readings: app.prefs.borrow().readings };
                 app.view.open_card(mtm, &head, form, &meaning, st);
-                *app.card.borrow_mut() = Some(OpenCard { vocab_key: key, lookup, meaning, dictionary, show_dictionary: false });
+                *app.card.borrow_mut() = Some(OpenCard { start, lookup, meaning, dictionary, show_dictionary: false });
                 // The card stays as long as the preview, counted from the click.
                 app.preview.borrow_mut().touch(Instant::now());
             }

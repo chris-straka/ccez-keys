@@ -32,8 +32,8 @@ pub fn click(engine: &Engine, lang: &str, toks: &[Tok], i: usize) -> Option<Clic
         && let Some(base) = engine.word_card(lang.into(), form.lemma.clone(), String::new())
         && base.pos.first().is_some_and(|pos| is_verb(pos))
     {
-        // Keep Copy and pronunciation on the inflected word. Dictionary and
-        // Learning/Known use the verb, even when the surface also names a noun.
+        // Keep Copy and pronunciation on the inflected word. Only the
+        // optional dictionary display uses the suggested verb.
         let mut sub = String::new();
         if !form.reading.is_empty() && form.reading != form.word {
             sub.push_str(&form.reading);
@@ -46,13 +46,8 @@ pub fn click(engine: &Engine, lang: &str, toks: &[Tok], i: usize) -> Option<Clic
     let mut tok = original.clone();
     // A single kanji or hanzi clicked stands for its whole word.
     if (lang.starts_with("ja") || lang.starts_with("zh")) && tok.key != tok.text && !tok.key.is_empty() {
-        let (a, b) = run(toks, i);
-        let pieces = &toks[a..=b];
         let chinese = lang.starts_with("zh");
-        // Adjacent repeats share a lookup key. Use a single occurrence.
-        let n = if chinese && pieces.iter().all(|t| t.text.chars().count() == 1) { tok.key.chars().count().min(pieces.len()) } else { pieces.len() };
-        let start = (i - a) / n * n;
-        let pieces = &pieces[start..(start + n).min(pieces.len())];
+        let pieces = crate::model::pieces(toks, i, chinese);
         tok.reading = reading(pieces, if chinese { " " } else { "" });
         tok.text = pieces.iter().map(|t| t.text.as_str()).collect();
     }

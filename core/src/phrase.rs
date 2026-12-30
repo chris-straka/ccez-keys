@@ -28,17 +28,7 @@ impl Engine {
 }
 
 fn endpoint(server: &str) -> Option<Url> {
-    let url = Url::parse(&format!("{}/review/phrase", server.trim_end_matches('/'))).ok()?;
-    let local = matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "[::1]"));
-    if (url.scheme() != "https" && !(local && url.scheme() == "http"))
-        || url.query().is_some()
-        || url.fragment().is_some()
-        || !url.username().is_empty()
-        || url.password().is_some()
-    {
-        return None;
-    }
-    Some(url)
+    crate::occurrence::review_endpoint(server, "phrase")
 }
 
 async fn request(url: Url, data: Value) -> Option<String> {
