@@ -24,6 +24,16 @@ an eligible field the keyboard checks for items, then waits for arrivals
 while visible. The phone's clipboard stays untouched until a tap. Pictures
 use the existing screenshot preview and insertion behaviour.
 
+## Email suggestions
+
+On entering an eligible field, Keys checks for sender addresses at most
+once every six hours while running, retrying a failed check after a minute.
+The encrypted request carries only a timestamp and the operation name.
+The Mac returns Gmail and Outlook senders and aliases configured in Mail.
+Keys caches them in app-private preferences outside backups, clears them on
+pairing and matches locally, even offline. A tap inserts the address as
+written in Mail. The address is never learned as a word or sent for preview.
+
 ## Vocabulary and review progress
 
 For a paired keyboard with sync enabled, Keys exchanges word statuses and

@@ -36,6 +36,7 @@ sealed interface Bar {
     data class Words(
         val left: String?, val mid: String?, val right: String?,
         val typed: String? = null, val emoji: String? = null, val byName: Boolean = false,
+        val emailPrefix: String? = null,
     ) : Bar {
         fun visible(face: String?): List<String> =
             listOfNotNull(left, mid, emoji ?: face ?: right).distinct()
@@ -209,6 +210,8 @@ class Typist(private val service: KeysService, private val ui: UiState) : Keyboa
     private var password = false
     /** The field is one sentences are written in: they start with a capital (the core decides). */
     private var sentenceCaps = false
+    private var emailMinimum: Int? = null
+    private var addressToken = false
     private var noLearn = false
     /** What's typed here may go to the AI (the core decides: never passwords,
      * no-learning fields, addresses, numbers or codes). */
@@ -259,6 +262,8 @@ class Typist(private val service: KeysService, private val ui: UiState) : Keyboa
         password = (cls == InputType.TYPE_CLASS_TEXT && variation in PASSWORDS) ||
             (cls == InputType.TYPE_CLASS_NUMBER && variation == InputType.TYPE_NUMBER_VARIATION_PASSWORD)
         noLearn = password || info.imeOptions and EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING != 0
+        emailMinimum = emailThreshold(info.inputType, noLearn)
+        addressToken = false
         ui.privatePreview = noLearn && !password &&
             uk.ccez.keys.core.privatePreview(info.inputType, info.imeOptions, info.hintText?.toString().orEmpty())
         aiField = !noLearn && uk.ccez.keys.core.aiAllowed(info.inputType, info.imeOptions)
@@ -294,6 +299,13 @@ class Typist(private val service: KeysService, private val ui: UiState) : Keyboa
         refresh()
         updateShift()
         updateBar()
+        if (emailMinimum != null) app.scope.launch {
+            val previous = Connect.senders
+            Connect.refreshSenders(app)
+            if (previous != Connect.senders) withContext(Dispatchers.Main) {
+                if (editor === info && service.isInputViewShown && ui.panel == Panel.KEYS && ui.ask == null) updateBar()
+            }
+        }
         if (!noLearn && !rawKeys && !numeric && app.flag("buttons.clipboard")) {
             inbox = Incoming.listen(app) { ui.inboxVersion++ }
         }
@@ -388,6 +400,7 @@ class Typist(private val service: KeysService, private val ui: UiState) : Keyboa
         runCatching { if (conv.isNotEmpty() || romaji.isNotEmpty()) commitConv() else if (word.isNotEmpty()) ic?.finishComposingText() }
         clearWord()
         cached?.forget()
+        emailMinimum = null
         recent.clear()
         ui.bar = Bar.Buttons
         fix = null
@@ -721,10 +734,13 @@ class Typist(private val service: KeysService, private val ui: UiState) : Keyboa
             updateBar()
             return
         }
-        endWord(correct = true)
+        // A separator within a sender address must not correct the first
+        // part of the name or add a space after a dot.
+        val joining = text.length == 1 && text[0] in "._+@" && currentEmail(ic, text) != null
+        endWord(correct = !joining, joiningEmail = joining)
         val t = if (caps && text.length == 1) text.uppercase() else text
         // A space after . , ! ? and what closes ) ] } " (not in addresses, numbers, or scripts without spaces).
-        val spaced = text.length == 1 && !noCorrect && !numeric && !noSpaces() &&
+        val spaced = !joining && text.length == 1 && !noCorrect && !numeric && !noSpaces() &&
             uk.ccez.keys.core.spaceAfterMark(ic.getTextBeforeCursor(CachedInput.READ, 0)?.toString().orEmpty() + t)
         ic.commitText(if (spaced) "$t " else t, 1)
         if (shift == Shift.ONCE) setShift(Shift.OFF)
@@ -769,12 +785,19 @@ class Typist(private val service: KeysService, private val ui: UiState) : Keyboa
     }
 
     /** Commits the composing word, corrected when `correct`. Returns it. */
-    private fun endWord(correct: Boolean): String? {
+    private fun endWord(correct: Boolean, joiningEmail: Boolean = false): String? {
         // Kana or pinyin not yet converted goes in as typed.
         if (conv.isNotEmpty() || romaji.isNotEmpty()) { commitConv(); return null }
         if (word.isEmpty()) return null
         val ic = ic ?: return null
         val resumedWord = resumed
+        if (joiningEmail || addressToken) {
+            val literal = word.toString()
+            ic.commitText(literal, 1)
+            clearWord()
+            fix = null
+            return literal
+        }
         // Letters after the cursor: the word goes on there, and isn't corrected as if it ended here.
         val inside = ic.getTextAfterCursor(1, 0)?.toString().orEmpty().let { it.isNotEmpty() && isWordChar(it[0]) }
         @Suppress("NAME_SHADOWING") val correct = correct && !inside
@@ -890,7 +913,7 @@ class Typist(private val service: KeysService, private val ui: UiState) : Keyboa
             return
         }
         val now = SystemClock.uptimeMillis()
-        if (word.isNotEmpty() && !noCorrect && !password) {
+        if (word.isNotEmpty() && !noCorrect && !password && !addressToken) {
             engine.romajiWord(lang, word.toString())?.let { kana -> toJapanese(kana, word.toString()); return }
         }
         if (word.isNotEmpty()) {
@@ -1032,6 +1055,47 @@ class Typist(private val service: KeysService, private val ui: UiState) : Keyboa
 
     // --- the bar ---
 
+    private fun currentEmail(input: CachedInput, extra: String = ""): EmailMatch? {
+        val minimum = emailMinimum ?: return null
+        val senders = Connect.senders
+        if (senders.isEmpty()) return null
+        val before = input.getTextBeforeCursor(CachedInput.READ, 0)?.toString() ?: return null
+        val after = input.getTextAfterCursor(2, 0)?.toString() ?: return null
+        return emailMatch(before + extra, after, senders, if (extra.isEmpty()) minimum else 1)
+    }
+
+    /** Re-read the editor on tap. Never send an address through the word
+     * picker, which learns words and appends a space. */
+    fun pickEmail(bar: Bar.Words, address: String) {
+        val input = ic ?: return
+        if (bar != ui.bar || editor !== service.currentInputEditorInfo || noLearn) return
+        input.forget()
+        val match = currentEmail(input)
+        if (match == null || match.prefix != bar.emailPrefix || address !in match.choices ||
+            !input.getSelectedText(0).isNullOrEmpty()) {
+            updateBar()
+            return
+        }
+        acted()
+        lastFace = null
+        fix = null
+        autoSpace = false
+        swiped = null
+        input.beginBatchEdit()
+        try {
+            input.finishComposingText()
+            clearWord()
+            if (input.deleteSurroundingText(match.prefix.length, 0)) {
+                if (input.commitText(address, 1)) Stats.picks.incrementAndGet()
+                else input.commitText(match.prefix, 1)
+            }
+        } finally {
+            input.endBatchEdit()
+        }
+        updateShift()
+        updateBar()
+    }
+
     /** A cell tapped: that word, then a space. */
     fun pick(text: String, isTyped: Boolean) {
         val ic = ic ?: return
@@ -1126,7 +1190,7 @@ class Typist(private val service: KeysService, private val ui: UiState) : Keyboa
 
     fun holdWord(text: String) {
         val bar = ui.bar as? Bar.Words ?: return
-        if (!learnsHere() || bar.byName || text == bar.emoji || text !in bar.visible(ui.face)) return
+        if (!learnsHere() || bar.emailPrefix != null || bar.byName || text == bar.emoji || text !in bar.visible(ui.face)) return
         holdBuzz()
         if (!engine.removeWord(lang, text)) {
             ui.suggestionNotice = UiState.SuggestionNotice("Can’t delete this word")
@@ -1299,7 +1363,9 @@ class Typist(private val service: KeysService, private val ui: UiState) : Keyboa
             ic?.readForSuggestions(word.toString())
         }
         val sentence = if (password || newLine) "" else sentence()
-        val plain = stripHere(sentence)
+        val email = if (!newLine && !inConversion) ic?.let { currentEmail(it) } else null
+        addressToken = email?.prefix?.any { it in "._+@" } == true
+        val plain = email == null && stripHere(sentence)
         ui.allowReview(plain && !noLearn && !numeric && !rawKeys)
         if (inConversion) {
             // Kana or pinyin not yet converted: the AI waits for the words.
@@ -1316,6 +1382,18 @@ class Typist(private val service: KeysService, private val ui: UiState) : Keyboa
         strip.update(sentence, lang, allowed = plain, polite = polite(), ai = aiField, settled = settled, midWord = midWord)
         tips.update(if (aiField) sentence else "", lang, allowed = plain && aiField, ended = sentence.trimEnd().lastOrNull()?.let { it in ".!?。！？" } == true, settled = settled, midWord = midWord)
         if (password) { ui.bar = Bar.Buttons; return }
+        if (email != null) {
+            around = null
+            colon = null
+            runsInto = null
+            ui.face = null
+            val choices = email.choices
+            if (choices.isEmpty()) { ui.bar = Bar.Buttons; return }
+            val typed = email.prefix.takeIf { !noCorrect && it == word.toString() && choices.size == 1 }
+            ui.bar = Bar.Words(typed ?: choices.getOrNull(1), choices.first(), choices.getOrNull(2),
+                typed = typed, emailPrefix = email.prefix)
+            return
+        }
         updateWords(newLine)
         ui.face = if (ui.chatApp && !noLearn && colon == null && (ui.bar as? Bar.Words)?.emoji == null && app.flag("buttons.face")) {
             uk.ccez.keys.learn.Kaomoji.suggest(service, sentence)

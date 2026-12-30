@@ -1,3 +1,9 @@
+# Android email suggestions
+
+- In the existing row, complete sender addresses from the paired Mac.
+  Match without regard to case across dots, underscores, plus signs and @.
+  Keep it local. Skip private fields and leave surrounding text untouched.
+
 # Learning in context
 
 A deliberate Learning tap can queue the displayed translation for Words.

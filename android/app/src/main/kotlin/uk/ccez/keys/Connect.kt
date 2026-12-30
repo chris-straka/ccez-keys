@@ -57,6 +57,7 @@ object Connect {
         // AtomicFile can report a failed rename only through its log.
         // Never acknowledge a pairing that would vanish on restart.
         check(f.readFully().contentEquals(blob))
+        senderPrefs(ctx).edit().clear().apply()
         cached = link
     }
 
@@ -93,6 +94,9 @@ object Connect {
         }.socketFactory
         @Volatile private var lastLan = ""
         @Volatile private var tryAfter = 0L
+
+        @Volatile var senders: List<String> = emptyList()
+        var nextSenderCheck = 0L
 
         fun request(ctx: Context, q: JSONObject): JSONObject? {
             val cm = ctx.getSystemService(ConnectivityManager::class.java)
@@ -162,6 +166,37 @@ object Connect {
             } finally { conn.disconnect() }
         }
     }
+    // Separate from learned words, settings, app backups and the keyring.
+    private fun senderPrefs(ctx: Context) = ctx.getSharedPreferences("senders", Context.MODE_PRIVATE)
+    internal val senders get() = cached?.senders.orEmpty()
+
+    /** Called off the main thread on field entry. No editor data goes into the request. */
+    internal fun refreshSenders(ctx: Context) {
+        val mac = link(ctx) ?: return
+        val prefs = senderPrefs(ctx)
+        synchronized(this) {
+            val now = SystemClock.elapsedRealtime()
+            if (cached !== mac || now < mac.nextSenderCheck) return
+            if (mac.nextSenderCheck == 0L && prefs.getString("receipt", null) == mac.receipt) {
+                mac.senders = prefs.getString("addresses", null)?.lines().orEmpty()
+            }
+            mac.nextSenderCheck = now + 60_000
+        }
+        val reply = mac.request(ctx, JSONObject().put("op", "sender-addresses")) ?: return
+        if (reply.optString("status") != "ok") return
+        val array = reply.optJSONArray("addresses") ?: return
+        val addresses = List(minOf(array.length(), 64)) { array.optString(it) }
+            .filter { it.length in 3..254 && it.count { c -> c == '@' } == 1 && it.none(Char::isWhitespace) }
+            .distinctBy { it.lowercase() }
+        synchronized(this) {
+            if (cached !== mac) return
+            mac.senders = addresses
+            mac.nextSenderCheck = SystemClock.elapsedRealtime() + 6 * 3600_000L
+            prefs.edit().putString("receipt", mac.receipt)
+                .putString("addresses", addresses.joinToString("\n")).apply()
+        }
+    }
+
     // Internal to Keys. Neither the keyring nor a peer Mac exposes this operation.
     // Capture one link for the round, even if the user pairs again mid-sync.
     fun syncWords(app: App, from: String): JSONObject {

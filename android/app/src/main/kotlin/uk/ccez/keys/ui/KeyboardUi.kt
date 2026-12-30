@@ -432,11 +432,19 @@ private data object SuggestionSize : TextAutoSize {
 @Composable
 private fun RowScope.Cell(text: String, bar: Bar.Words, typist: Typist, weight: Float) {
     val emoji = bar.byName || text == bar.emoji
+    val email = bar.emailPrefix != null && text != bar.typed
+    val removable = !emoji && bar.emailPrefix == null
     Box(
         Modifier.weight(weight).fillMaxHeight().combinedClickable(
-            onClick = { if (text == bar.emoji) typist.pickEmoji(bar) else typist.pick(text, text == bar.typed) },
-            onLongClick = if (emoji) null else ({ typist.holdWord(text) }),
-            onLongClickLabel = if (emoji) null else "Remove suggestion",
+            onClick = {
+                when {
+                    email -> typist.pickEmail(bar, text)
+                    text == bar.emoji -> typist.pickEmoji(bar)
+                    else -> typist.pick(text, text == bar.typed)
+                }
+            },
+            onLongClick = if (removable) ({ typist.holdWord(text) }) else null,
+            onLongClickLabel = if (removable) "Remove suggestion" else null,
         ).padding(horizontal = 3.dp),
         contentAlignment = Alignment.Center,
     ) {

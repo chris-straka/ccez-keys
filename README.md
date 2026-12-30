@@ -117,6 +117,12 @@ ten minutes. Retry keeps the same mic. Retrying a hold uses a tap and
 keeps auto-send off. Hold the plain mic to make a single recording until you
 let go. Open Whisper once to download its multilingual model.
 
+With [Connect](docs/connect.md) paired, start typing one of your Gmail or
+Outlook addresses from Mail. Tap the address in the suggestion row to
+complete it without a trailing space. Keys matches from the first character
+in email fields and the third in ordinary text. It skips passwords and
+fields that disable personalized learning.
+
 The middle suggests sentence starters on a new line and after a sentence. Over
 time, words you often start with move up the list.
 
