@@ -353,8 +353,11 @@ mod tests {
         assert!(engine.learn_sentence_word(
             "fr".into(),
             selected.word.clone(),
-            "Voici une épingle.".into()
+            "Avant. Voici une épingle. Après.".into()
         ));
+        let usage = std::fs::read_to_string(root.join("statuses/pending-usage.json")).unwrap();
+        assert!(usage.contains("Voici une épingle."));
+        assert!(!usage.contains("Avant") && !usage.contains("Après"));
         for _ in 0..2 {
             assert!(engine.learn_selection("fr".into(), selected.word.clone()));
         }
