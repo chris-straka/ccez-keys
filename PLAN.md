@@ -1,9 +1,14 @@
-# Android contact autofill
+# Android contact suggestions
 
-- Show the selected Android Autofill service’s views in the suggestion row
-  only for explicit phone or postal address fields. No local contact data,
-  typed-prefix matching, learning or previews for these fields. Clear stale
-  suggestions on a field change, an empty response or keyboard dismissal.
+- Keep one optional phone number and mailing address encrypted in the
+  app’s no-backup directory. Provision over the existing shell control.
+  No contact permission, vault access, personal data in builds or readback.
+- Complete a matching prefix in the email suggestion row. Offer the
+  street and full address separately and recognize postal codes. Recheck
+  the editor and prefix on tap. Keep personal completions out of learning,
+  backups, sync, translation and AI tips.
+- On explicit phone and postal fields keep Android Autofill available
+  before a local match. Skip private and locked inputs.
 
 # Android email suggestions
 

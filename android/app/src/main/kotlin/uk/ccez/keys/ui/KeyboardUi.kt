@@ -353,7 +353,7 @@ private fun BarRow(ui: UiState, typist: Typist, version: Int, picker: FacePicker
             Text(notice, color = Colors.fg, fontSize = 13.sp, textAlign = TextAlign.Center, modifier = Modifier.weight(1f))
         } else if (ui.panel == Panel.FACE) {
             FaceTabs(picker, Modifier.weight(1f).fillMaxHeight().faceSwipes(typist))
-        } else if (ui.panel == Panel.KEYS && !ui.password && fills.isNotEmpty()) {
+        } else if (ui.panel == Panel.KEYS && !ui.password && fills.isNotEmpty() && (bar as? Bar.Words)?.contactPrefix == null) {
             // Android owns these views and their taps. Keep the two end
             // buttons fixed while more choices scroll between them.
             val scroll = rememberScrollState()
@@ -451,13 +451,13 @@ private data object SuggestionSize : TextAutoSize {
 @Composable
 private fun RowScope.Cell(text: String, bar: Bar.Words, typist: Typist, weight: Float) {
     val emoji = bar.byName || text == bar.emoji
-    val email = bar.emailPrefix != null && text != bar.typed
-    val removable = !emoji && bar.emailPrefix == null
+    val completion = bar.contactPrefix != null || (bar.emailPrefix != null && text != bar.typed)
+    val removable = !emoji && bar.emailPrefix == null && bar.contactPrefix == null
     Box(
         Modifier.weight(weight).fillMaxHeight().combinedClickable(
             onClick = {
                 when {
-                    email -> typist.pickEmail(bar, text)
+                    completion -> typist.pickCompletion(bar, text)
                     text == bar.emoji -> typist.pickEmoji(bar)
                     else -> typist.pick(text, text == bar.typed)
                 }

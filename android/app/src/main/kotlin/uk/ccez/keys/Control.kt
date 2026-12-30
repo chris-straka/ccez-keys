@@ -38,6 +38,24 @@ class Control : ContentProvider() {
         val app = App.instance
         val (read, write) = android.os.ParcelFileDescriptor.createPipe()
         when (uri.path) {
+            "/local-contact" -> {
+                Thread {
+                    runCatching {
+                        android.os.ParcelFileDescriptor.AutoCloseInputStream(read).use { input ->
+                            val bytes = ByteArray(4097)
+                            var n = 0
+                            while (n < bytes.size) {
+                                val count = input.read(bytes, n, bytes.size - n)
+                                if (count < 0) break
+                                n += count
+                            }
+                            require(n in 1..4096)
+                            ContactStore.replace(app, bytes.copyOf(n))
+                        }
+                    }.onFailure { app.log("error", "contact-write", "error" to it.javaClass.simpleName) }
+                }.start()
+                return write
+            }
             "/connect" -> {
                 Thread {
                     runCatching {
@@ -84,6 +102,10 @@ class Control : ContentProvider() {
         try {
             val result = when (method) {
                 "status" -> status(app)
+                "local-contact" -> when (arg) {
+                    "clear" -> ContactStore.clear(app)
+                    else -> ContactStore.status(app)
+                }
                 "sync" -> kotlinx.coroutines.runBlocking(kotlinx.coroutines.Dispatchers.IO) {
                     uk.ccez.keys.learn.WordSync.syncNow().toString()
                 }

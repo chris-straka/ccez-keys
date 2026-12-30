@@ -46,6 +46,7 @@ class App : Application() {
         }
         log("info", "start", "version" to BuildConfig.VERSION_NAME)
         keepMainThreadAlive()
+        scope.launch { ContactStore.load(this@App) }
         loadLanguages()
         scope.launch { uk.ccez.keys.learn.CohereModel.prepare(this@App) }
         scope.launch { uk.ccez.keys.learn.Emoji.prepare() }

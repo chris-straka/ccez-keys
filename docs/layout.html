@@ -693,6 +693,34 @@ svg.i.dictation { width: 24px; height: 24px; }
       <figcaption><b>Emoji and text faces</b>Tap the text field to return to typing. Tap the smiley to reopen the picker.</figcaption>
     </figure>
 
+    <figure id="local-phone">
+      <div class="ph">
+        <div class="app">
+          <div class="appbar">Téléphone</div>
+          <div class="field"><span class="t">514<span class="caret"></span></span></div>
+        </div>
+        <div class="kb">
+          <div class="sugg single"><div class="mid">5145550123</div></div>
+          <div class="keys" data-space="Français"></div>
+        </div>
+      </div>
+      <figcaption><b>On this device · Phone</b>Start with the local digits or the country code. Tap to complete.</figcaption>
+    </figure>
+
+    <figure id="local-address">
+      <div class="ph">
+        <div class="app">
+          <div class="appbar">Adresse postale</div>
+          <div class="field"><span class="t">125 r<span class="caret"></span></span></div>
+        </div>
+        <div class="kb">
+          <div class="sugg pair"><div class="mid">125 rue des Lilas</div><div data-value="125 rue des Lilas, Montréal, QC H2X 1Y4, Canada">Full address</div></div>
+          <div class="keys" data-space="Français"></div>
+        </div>
+      </div>
+      <figcaption><b>On this device · Address</b>Choose the street or the full mailing address. Start a postal code to complete it separately.</figcaption>
+    </figure>
+
     <figure id="autofill-phone">
       <div class="ph">
         <div class="app">
@@ -1751,11 +1779,15 @@ function bottom(space, auto, abc) {
   return `<div class="row bottom"><span class="key mod">?123</span>${face}<span class="key mod">,</span><span class="key space">${language}</span><span class="key mod">.</span><span class="key enter">↵</span></div>`;
 }
 document.querySelectorAll('.kbottom').forEach(k => { k.innerHTML = bottom('', false, true); });
+document.querySelectorAll('#local-phone .sugg > div, #local-address .sugg > div').forEach(cell => {
+  cell.style.cursor = 'pointer';
+  cell.onclick = () => { cell.closest('figure').querySelector('.t').textContent = cell.dataset.value || cell.textContent; };
+});
 document.querySelectorAll('.fills button').forEach(button => {
   button.onclick = () => { button.closest('figure').querySelector('.t').textContent = button.textContent; };
 });
 document.querySelectorAll('.keys').forEach(k => {
-  if (k.closest('#autofill-phone')) {
+  if (k.closest('#autofill-phone, #local-phone')) {
     const rows = ['1234567890', '@#€_&-+()/', `*"':;!?`];
     k.innerHTML = rows.map((row, i) => '<div class="row">' +
       (i === 2 ? '<span class="key mod">=\\&lt;</span>' : '') +

@@ -123,13 +123,31 @@ complete it without a trailing space. Keys matches from the first character
 in email fields and the third in ordinary text. It skips passwords and
 fields that disable personalized learning.
 
+Set up one optional [phone number](docs/layout.html#local-phone) and
+[home address](docs/layout.html#local-address) on the device. In ordinary
+text, including web forms, type three matching characters. In a dedicated
+phone or postal field, type the first matching digit or letter. Start a
+phone number with the national digits, country code or + and country code.
+Start an address with the house number. Tap the street or **Full address**.
+Type the start of your postal code for the code alone. Only a tap inserts
+text. Matching ignores case and common phone punctuation.
+
+On an authorized computer with `KEYS_SERIAL` set, run
+`scripts/local-contact.py set` to add or replace the details. The prompts
+hide input. Use `status` to check for a profile or `clear` to remove it.
+The command never reads back the details. Keys encrypts them with Android
+Keystore on that device and excludes them from backup, Connect and word
+sync. Matching stays local. The receiving app gets what you choose to
+insert. The keyboard skips passwords, numeric codes, locked screens and
+fields that opt out of learning.
+
 On Android 11 and later, tap a [phone number](docs/layout.html#autofill-phone)
 or [postal address](docs/layout.html#autofill-postal) from Android Autofill
 between Paste and the mic. Swipe sideways for more choices. The app must
 identify the field and your Autofill provider must offer inline suggestions.
-The provider draws the choices and fills the form. Keys keeps no contact
-list, skips fields that opt out of personalization and disables learning
-and translation previews in phone and postal fields.
+The provider draws the choices and fills the form. A matching typed
+prefix takes priority in the same row. Keys disables learning and
+translation previews in phone and postal fields.
 
 The middle suggests sentence starters on a new line and after a sentence. Over
 time, words you often start with move up the list.
