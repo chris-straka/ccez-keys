@@ -132,18 +132,7 @@ for t in \
   theWholeReadingOverTheWholeWordIsCentred \
   theListsMustMatch; do
   # A passing JUnit case is a <testcase .../> or <testcase ...></testcase> with no <failure>, <error> or <skipped> in it.
-  case_xml=$(python3 - "$xml" "$t" <<'PY'
-import sys, xml.etree.ElementTree as ET
-try:
-    root = ET.parse(sys.argv[1]).getroot()
-except Exception:
-    print("missing"); sys.exit()
-for c in root.iter("testcase"):
-    if c.get("name") == sys.argv[2]:
-        print("bad" if any(k.tag in ("failure", "error", "skipped") for k in c) else "ok"); sys.exit()
-print("missing")
-PY
-)
+  case_xml=$(scripts/tools testcase "$xml" "$t")
   if [ "$case_xml" = ok ]; then
     pass "placement test $t"
   else

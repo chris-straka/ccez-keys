@@ -435,7 +435,7 @@ panel, egui on Linux and Windows. What it does and when is shared code
 
 - Translation: Mozilla's Firefox Translations models through fxtranslate
   (pure Rust), ~35-50 MB a language, fetched once from this repo's
-  `models-firefox-1` release (`scripts/desktop-models.py`), then offline.
+  `models-firefox-1` release (`scripts/tools desktop-models`), then offline.
   A question typed without its "?" gets one first (the models drop the verb).
 - Readings: the core's own Japanese and Chinese dictionaries.
 - Linux: the field through AT-SPI (focus and caret events, a tree walk at

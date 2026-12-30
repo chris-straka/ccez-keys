@@ -29,7 +29,7 @@ from [Tatoeba](https://tatoeba.org)'s sentences (CC BY 2.0 FR).
 
 - Translation models: Mozilla's [Firefox Translations](https://github.com/mozilla/firefox-translations-models)
   models (MPL-2.0), unchanged, served from this repo's `models-firefox-1`
-  release (`scripts/desktop-models.py`), run by
+  release (`scripts/tools desktop-models`), run by
   [fxtranslate](https://github.com/gregtatum/translations) (MPL-2.0).
 - Flags in `desktop/assets/flags/`: [Twemoji](https://github.com/jdecked/twemoji)
   graphics (CC-BY 4.0), copyright Twitter, Inc. and other contributors.
@@ -42,7 +42,7 @@ from [Tatoeba](https://tatoeba.org)'s sentences (CC BY 2.0 FR).
 
 ## Japanese word cards
 
-`scripts/card-furigana.py` groups the multi-part readings from
+`scripts/tools card-furigana` groups the multi-part readings from
 [JmdictFurigana](https://github.com/Doublevil/JmdictFurigana) by Doublevil
 into pages for offline lookup. The data come from JMdict, copyright
 the Electronic Dictionary Research and Development Group, via Launcher.
@@ -51,7 +51,7 @@ includes the source revision and CC BY-SA 4.0 licence.
 
 ## Android Inspect
 
-`scripts/inspect-data.py` builds the tables under `android/app/src/main/assets/inspect/`.
+`scripts/tools inspect-data` builds the tables under `android/app/src/main/assets/inspect/`.
 Each data set keeps its own licence. The app includes the licence texts there.
 
 - Readings and stroke counts include [Unihan 17](https://www.unicode.org/Public/17.0.0/ucd/Unihan.zip),

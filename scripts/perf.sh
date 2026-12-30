@@ -7,6 +7,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 S="${KEYS_SERIAL:?set KEYS_SERIAL}"
+cargo build -q --locked --manifest-path scripts/Cargo.toml
 TEXT="${1:-i think we should meet at the cafe tomorrow morning. the weather looks good and i want to try the new bakery near the station. let me know if that works for you.}"
 a() { adb -s "$S" shell "$@"; }
 a am start -n uk.ccez.keys/.MainActivity >/dev/null 2>&1; sleep 2
@@ -16,7 +17,7 @@ PID=$(a pidof uk.ccez.keys | tr -d '\r')
 ticks() { a cat /proc/$PID/stat | awk '{print $14+$15}'; }
 a dumpsys gfxinfo uk.ccez.keys reset >/dev/null
 T0=$(ticks); START=$(date +%s)
-python3 scripts/phone-type.py "$TEXT"
+scripts/tools phone-type "$TEXT"
 sleep 4  # the strip's and the AI's work after the last key
 T1=$(ticks); END=$(date +%s)
 a input keyevent 123; for _ in $(seq 1 ${#TEXT}); do :; done

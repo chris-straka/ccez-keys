@@ -22,7 +22,7 @@ internal fun CardView.withFurigana(open: () -> InputStream): CardView {
     return copy(furigana = parts)
 }
 
-/** scripts/card-furigana.py prefixes the gzip pages with their byte offsets. */
+/** scripts/tools card-furigana prefixes the gzip pages with their byte offsets. */
 internal fun compoundRuby(word: String, reading: String, open: () -> InputStream): List<Ruby>? {
     val index = (word.codePointAt(0) and 255) * 4
     val key = "$word\t$reading\t"

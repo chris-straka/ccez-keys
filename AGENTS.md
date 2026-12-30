@@ -38,7 +38,7 @@ Read `~/AGENTS.md` and `~/SWE/AGENTS.md` first, then `PLAN.md`.
   android/; on the emulator, `KEYS_SERIAL=emulator-5554 scripts/typing-check.sh`
   types real keys in every script and checks the field; `scripts/perf.sh` for
   CPU and dropped frames.
-- `scripts/type.py "deja "` taps the selected emulator's keys. Use the
+- `scripts/tools type "deja "` taps the selected emulator's keys. Use the
   test field in `uk.ccez.keys/.MainActivity`. Check its bounds and focus
   before typing. The Choose button above opens the keyboard picker.
 - An emulator can reach the owner's real word list. Check

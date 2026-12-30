@@ -254,7 +254,7 @@ example through the same offline sync.
 - Preview taps, holds and review cards speak once on a quiet phone. Check
   for playback again when the paired or Android voice is ready. Only a
   speaker button overrides playback. Skipped words never queue.
-- Hanzi tables are built by `scripts/inspect-data.py`. Other scripts split
+- Hanzi tables are built by `scripts/tools inspect-data`. Other scripts split
   on the device. No lookup sends typed text to another service.
 - Hindi keeps each consonant group and its signs together on the word.
   Tap for audio, slide silently, hold for a reading. Tap the parts below

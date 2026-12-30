@@ -133,7 +133,7 @@ Type the start of your postal code for the code alone. Only a tap inserts
 text. Matching ignores case and common phone punctuation.
 
 On an authorized computer with `KEYS_SERIAL` set, run
-`scripts/local-contact.py set` to add or replace the details. The prompts
+`scripts/tools local-contact set` to add or replace the details. The prompts
 hide input. Use `status` to check for a profile or `clear` to remove it.
 The command never reads back the details. Keys encrypts them with Android
 Keystore on that device and excludes them from backup, Connect and word
@@ -370,3 +370,24 @@ The phone: the one adb sees; the same phone over USB and wireless
 debugging is picked by itself, USB first. When adb sees none, `keys` looks
 for a paired phone on the Wi-Fi itself (Bonjour) and connects adb to it. `scripts/key-test.sh` runs it
 all against stand-ins with fake keys.
+
+## Host tools
+
+Run `scripts/tools --help` for the Rust data generators, device helpers and
+offline checks. Their separate Cargo workspace keeps their dependencies out
+of the apps and the shipping CLI. Run `cargo test --locked --manifest-path
+scripts/Cargo.toml` for offline tests with a simulated adb interface.
+
+- `scripts/tools card-furigana ../ccez-launcher/app/src/main/assets/letter-readings.tsv.gz`
+  builds the Japanese reading index. Append an output file to compare a
+  new index without replacing the shipped one.
+- `scripts/tools inspect-data CACHE_DIR` fetches the pinned Chinese data
+  with curl, checks each SHA-256 and builds the character and stroke pages.
+  Append an output directory to stage the pages separately.
+- `scripts/tools desktop-models OUT_DIR [LANG ...]` downloads complete
+  Firefox translation models with matching vocabularies and writes
+  `SHA256SUMS`. See [CREDITS.md](CREDITS.md) for source and licence details.
+- With `KEYS_SERIAL` set to the test emulator and its test field focused,
+  `scripts/tools type "deja "` taps the visible layout. Use ⌫ for Backspace,
+  ⏎ for Enter and ‖ for a pause. The performance fixture uses
+  `scripts/tools phone-type` with QWERTY coordinates.

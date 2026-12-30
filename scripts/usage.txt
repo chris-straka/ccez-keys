@@ -1,0 +1,16 @@
+Usage: scripts/tools COMMAND [arguments]
+
+Build offline data
+  card-furigana READINGS.tsv.gz [OUT.bin]   Generate the keyboard's paged index
+  inspect-data CACHE_DIR [OUT_DIR]         Build Chinese character and stroke tables
+  desktop-models OUT_DIR [LANG ...]         Fetch matched Mozilla models and checksums
+
+Requires KEYS_SERIAL for an authorized device
+  local-contact status|set|clear           Manage the optional local contact
+  type TEXT                                Tap the active layout (⌫, ⏎, ‖)
+  phone-type TEXT                          Tap the QWERTY layout (<, ~, !, ^)
+
+Offline checks
+  field                                    Read the first EditText from a UI dump on stdin
+  current                                  Read the current language from status JSON on stdin
+  testcase REPORT.xml NAME                 Read a JUnit case result
