@@ -325,7 +325,11 @@ private fun BarRow(ui: UiState, typist: Typist, version: Int, picker: FacePicker
                 bar.words.forEachIndexed { i, c ->
                     if (i > 0) Divider()
                     Column(
-                        Modifier.fillMaxHeight().widthIn(min = 64.dp).combinedClickable(onClick = { typist.pickConversion(c) }).padding(horizontal = 12.dp),
+                        Modifier.fillMaxHeight().widthIn(min = 64.dp).combinedClickable(onClick = {
+                            // Space also picks a conversion and already gives key feedback.
+                            typist.tick()
+                            typist.pickConversion(c)
+                        }).padding(horizontal = 12.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.Center,
                     ) {

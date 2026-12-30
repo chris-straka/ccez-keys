@@ -1,5 +1,7 @@
 # Android contact suggestions
 
+- Give one keyboard tick on a suggestion tap when Vibrate is enabled.
+  Passive suggestions stay silent. Keep provider-owned taps with Android.
 - Keep one optional phone number and mailing address encrypted in the
   app’s no-backup directory. Provision over the existing shell control.
   No contact permission, vault access, personal data in builds or readback.

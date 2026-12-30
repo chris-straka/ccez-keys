@@ -152,6 +152,7 @@ translation previews in phone and postal fields.
 The middle suggests sentence starters on a new line and after a sentence. Over
 time, words you often start with move up the list.
 
+Tapping a Keys suggestion gives one keyboard tick when **Vibrate** is on.
 One or two suggestions use the whole space between the two buttons.
 Hold a typo to remove it from suggestions. A [Deleted toast](docs/layout.html#deleted)
 confirms the change. Built-in words stay. Tap your spelling to keep it. Type `pizza`

@@ -1118,8 +1118,10 @@ class Typist(private val service: KeysService, private val ui: UiState) : Keyboa
             input.finishComposingText()
             clearWord()
             if (input.deleteSurroundingText(prefix.length, 0)) {
-                if (input.commitText(address, 1)) Stats.picks.incrementAndGet()
-                else input.commitText(prefix, 1)
+                if (input.commitText(address, 1)) {
+                    tick()
+                    Stats.picks.incrementAndGet()
+                } else input.commitText(prefix, 1)
             }
         } finally {
             input.endBatchEdit()
@@ -1131,6 +1133,7 @@ class Typist(private val service: KeysService, private val ui: UiState) : Keyboa
     /** A cell tapped: that word, then a space. */
     fun pick(text: String, isTyped: Boolean) {
         val ic = ic ?: return
+        tick()
         Stats.picks.incrementAndGet()
         acted()
         lastFace = null
@@ -1143,7 +1146,6 @@ class Typist(private val service: KeysService, private val ui: UiState) : Keyboa
                 ic.commitText(text, 1)
                 ic.endBatchEdit()
                 clearWord()
-                buzz(HapticFeedbackConstants.KEYBOARD_TAP)
                 updateShift()
                 updateBar()
                 return
