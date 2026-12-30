@@ -26,7 +26,7 @@ pub fn home_card_with_senses(face: ScreenWord, id: u64, rows: Vec<HomeSense>) ->
     let active = rows.iter().filter(|s| !s.known);
     let sense = active.clone().find(|s| s.id == id).or_else(|| active.clone().next()).cloned();
     let other_meanings = active.count() > 1;
-    let prompt_page = sense.as_ref().filter(|_| rows.len() > 1).and_then(|s| {
+    let prompt_page = sense.as_ref().filter(|_| rows.len() > 1 && face.lang != "en").and_then(|s| {
         // Words uses the illustrated example first, then the first sentence.
         let usable = s.examples.iter().enumerate().filter(|(_, e)| {
             let form = if e.form.is_empty() { &face.word } else { &e.form };
@@ -554,19 +554,7 @@ mod tests {
     use crate::WordStatus;
 
     #[test]
-    fn prompt_and_answer_follow_the_selected_sense_even_in_the_gloss_language() {
-        let face = ScreenWord {
-            lang: "en".into(), word: "bank".into(), shown: "bank".into(), meaning: String::new(), tags: vec![],
-        };
-        let row = |id, line: &str, meaning: &str| HomeSense {
-            id, meaning: meaning.into(), known: false, suggest_picture: false,
-            examples: vec![HomeExample { line: line.into(), ..Default::default() }],
-        };
-        let rows = vec![row(0, "I left the bank.", "financial institution"),
-                        row(7, "They sat on the river bank.", "shore")];
-        let card = home_card_with_senses(face, 7, rows);
-        assert_eq!(card.prompt_page, Some(0));
-        assert_eq!(card.sense.unwrap().id, 7);
+    fn answer_uses_the_example_label_or_the_first_synonym() {
         let answer = |focus: &str| home_sense_answer("to hand in, to submit".into(), focus.into());
         assert_eq!(answer("to hand in"), "to hand in");
         assert_eq!(answer("to submit"), "to submit");
@@ -765,6 +753,8 @@ mod tests {
         assert!(first.other_meanings);
         assert_eq!(first.prompt_page, Some(0));
         let mut saved = e.home_senses(l(), w());
+        let mislabeled = ScreenWord { lang: "en".into(), ..first.face.clone() };
+        assert_eq!(home_card_with_senses(mislabeled, 0, saved.clone()).prompt_page, None);
         let illustrated = saved[0].examples[0].clone();
         saved[0].examples[0].picture = None;
         saved[0].examples.push(illustrated);

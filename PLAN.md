@@ -13,8 +13,8 @@ example through the same offline sync.
 # Launcher review storage, 2026-12-29
 
 - Each saved example supplies one answer. An older example without a
-  focus uses the first saved label. Multiple senses need a sentence
-  prompt in every source language.
+  focus uses the first saved label. Multiple senses use a sentence
+  prompt when the source language differs from the English answer.
 
 - The shared core maps existing offline sense IDs to Words IDs. Launcher
   exchanges saved cards and newer secondary schedules with Words. The
