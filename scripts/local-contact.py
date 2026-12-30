@@ -36,7 +36,7 @@ def main():
         command = adb + ["shell", "content", "call", "--uri", URI, "--method", "local-contact"]
         if clear:
             command.extend(["--arg", "clear"])
-        result = subprocess.run(command, capture_output=True, check=True).stdout
+        result = subprocess.run(command, stdin=subprocess.DEVNULL, capture_output=True, check=True).stdout
         value = re.search(rb"out=([a-zA-Z0-9+/=]+)", result)
         if not value:
             sys.exit("Could not reach Keys local contact control")
