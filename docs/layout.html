@@ -71,6 +71,8 @@ figure, section { scroll-margin-top: 80px; }
 .sugg .mid { font-weight: 600; }
 .sugg small { font-size: 10px; color: var(--k-mut); font-weight: 400; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
 .sugg.single { grid-template-columns: 44px 1fr 44px; }
+.sugg .fills { flex-direction: row; justify-content: flex-start; gap: 6px; overflow-x: auto; scrollbar-width: none; }
+.fills button { flex: none; background: var(--k-key); color: var(--k-fg); border: 0; border-radius: 10px; padding: 0 12px; height: 38px; font-size: 14px; cursor: pointer; }
 .toast { position: absolute; bottom: 12px; left: 50%; transform: translateX(-50%); background: #444448; color: var(--k-fg); padding: 6px 16px; border-radius: 20px; font-size: 14px; box-shadow: 0 2px 5px #0006; }
 /* toolbar */
 .tools { display: flex; align-items: center; height: 46px; border-bottom: 1px solid #1c1c1c; color: var(--k-mut); }
@@ -689,6 +691,34 @@ svg.i.dictation { width: 24px; height: 24px; }
         </div>
       </div>
       <figcaption><b>Emoji and text faces</b>Tap the text field to return to typing. Tap the smiley to reopen the picker.</figcaption>
+    </figure>
+
+    <figure id="autofill-phone">
+      <div class="ph">
+        <div class="app">
+          <div class="appbar">Téléphone</div>
+          <div class="field"><span class="t"><span class="caret"></span></span></div>
+        </div>
+        <div class="kb">
+          <div class="sugg single"><div class="fills"><button>514 555 0101</button><button>514 555 0123</button></div></div>
+          <div class="keys" data-space="Français"></div>
+        </div>
+      </div>
+      <figcaption><b>Android Autofill · Phone number</b>Tap a suggestion to fill the field. Your Autofill provider controls the choices.</figcaption>
+    </figure>
+
+    <figure id="autofill-postal">
+      <div class="ph">
+        <div class="app">
+          <div class="appbar">Adresse postale</div>
+          <div class="field"><span class="t"><span class="caret"></span></span></div>
+        </div>
+        <div class="kb">
+          <div class="sugg single"><div class="fills"><button>15 rue des Lilas</button><button>42 avenue des Roses</button></div></div>
+          <div class="keys" data-space="Français"></div>
+        </div>
+      </div>
+      <figcaption><b>Android Autofill · Postal address</b>Tap a suggestion to fill the field. Your Autofill provider controls the choices.</figcaption>
     </figure>
 
     <figure id="two-words">
@@ -1721,7 +1751,19 @@ function bottom(space, auto, abc) {
   return `<div class="row bottom"><span class="key mod">?123</span>${face}<span class="key mod">,</span><span class="key space">${language}</span><span class="key mod">.</span><span class="key enter">↵</span></div>`;
 }
 document.querySelectorAll('.kbottom').forEach(k => { k.innerHTML = bottom('', false, true); });
+document.querySelectorAll('.fills button').forEach(button => {
+  button.onclick = () => { button.closest('figure').querySelector('.t').textContent = button.textContent; };
+});
 document.querySelectorAll('.keys').forEach(k => {
+  if (k.closest('#autofill-phone')) {
+    const rows = ['1234567890', '@#€_&-+()/', `*"':;!?`];
+    k.innerHTML = rows.map((row, i) => '<div class="row">' +
+      (i === 2 ? '<span class="key mod">=\\&lt;</span>' : '') +
+      [...row].map(c => `<span class="key">${c}</span>`).join('') +
+      (i === 2 ? '<span class="key mod">⌫</span>' : '') + '</div>').join('') +
+      bottom(k.dataset.space, false, false).replace('?123', 'ABC');
+    return;
+  }
   if (k.dataset.space === 'العربية') {
     k.innerHTML = ['ضصثقفغعهخحج', 'شسيبلاتنمكط', 'ئءؤرىةوزظد'].map((row, i) =>
       '<div class="row">' + [...row].map(c => `<span class="key">${c}</span>`).join('') +

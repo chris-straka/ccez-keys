@@ -64,6 +64,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.foundation.layout.heightIn
@@ -288,6 +289,7 @@ internal fun barMic(enabled: Boolean, password: Boolean, panel: Panel, tools: Bo
 @Composable
 private fun BarRow(ui: UiState, typist: Typist, version: Int, picker: FacePickerState) {
     val bar = ui.bar
+    val fills = ui.autofill
     // The buttons switched on or off in settings show at once (owner, 2026-11-15:
     // Dictation on, no mic): the flags come from the core, which Compose can't watch.
     val clipOn = remember(version) { App.instance.flag("buttons.clipboard") }
@@ -305,8 +307,8 @@ private fun BarRow(ui: UiState, typist: Typist, version: Int, picker: FacePicker
     }
     var drag by remember { mutableFloatStateOf(0f) }
     Row(
-        Modifier.fillMaxWidth().height(BAR_H).pointerInput(hasTools, ui.panel) {
-            if (!hasTools || ui.panel != Panel.KEYS) return@pointerInput
+        Modifier.fillMaxWidth().height(BAR_H).pointerInput(hasTools, ui.panel, fills.isNotEmpty()) {
+            if (!hasTools || ui.panel != Panel.KEYS || fills.isNotEmpty()) return@pointerInput
             // A swipe either way: the buttons in place of the words, or back.
             detectHorizontalDragGestures(
                 onDragEnd = {
@@ -351,6 +353,23 @@ private fun BarRow(ui: UiState, typist: Typist, version: Int, picker: FacePicker
             Text(notice, color = Colors.fg, fontSize = 13.sp, textAlign = TextAlign.Center, modifier = Modifier.weight(1f))
         } else if (ui.panel == Panel.FACE) {
             FaceTabs(picker, Modifier.weight(1f).fillMaxHeight().faceSwipes(typist))
+        } else if (ui.panel == Panel.KEYS && !ui.password && fills.isNotEmpty()) {
+            // Android owns these views and their taps. Keep the two end
+            // buttons fixed while more choices scroll between them.
+            val scroll = rememberScrollState()
+            LaunchedEffect(fills.first()) { scroll.scrollTo(0) }
+            Row(
+                Modifier.weight(1f).fillMaxHeight().horizontalScroll(scroll),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                for (chip in fills) key(chip) {
+                    AndroidView(factory = {
+                        (chip.parent as? ViewGroup)?.removeView(chip)
+                        chip
+                    })
+                }
+            }
         } else if (bar is Bar.Words && !tools) {
             val face = ui.face
             val choices = bar.visible(face)

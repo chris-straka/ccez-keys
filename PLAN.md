@@ -1,3 +1,10 @@
+# Android contact autofill
+
+- Show the selected Android Autofill service’s views in the suggestion row
+  only for explicit phone or postal address fields. No local contact data,
+  typed-prefix matching, learning or previews for these fields. Clear stale
+  suggestions on a field change, an empty response or keyboard dismissal.
+
 # Android email suggestions
 
 - In the existing row, complete sender addresses from the paired Mac.

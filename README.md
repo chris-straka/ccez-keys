@@ -123,6 +123,14 @@ complete it without a trailing space. Keys matches from the first character
 in email fields and the third in ordinary text. It skips passwords and
 fields that disable personalized learning.
 
+On Android 11 and later, tap a [phone number](docs/layout.html#autofill-phone)
+or [postal address](docs/layout.html#autofill-postal) from Android Autofill
+between Paste and the mic. Swipe sideways for more choices. The app must
+identify the field and your Autofill provider must offer inline suggestions.
+The provider draws the choices and fills the form. Keys keeps no contact
+list, skips fields that opt out of personalization and disables learning
+and translation previews in phone and postal fields.
+
 The middle suggests sentence starters on a new line and after a sentence. Over
 time, words you often start with move up the list.
 

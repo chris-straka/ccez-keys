@@ -123,6 +123,7 @@ tasks.named("preBuild") { dependsOn(generateUniffiBindings) }
 
 dependencies {
     implementation(libs.androidx.core.ktx)
+    implementation(libs.androidx.autofill)
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.lifecycle.runtime)
     implementation(libs.androidx.savedstate)

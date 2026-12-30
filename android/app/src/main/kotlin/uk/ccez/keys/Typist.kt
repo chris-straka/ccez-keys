@@ -261,13 +261,16 @@ class Typist(private val service: KeysService, private val ui: UiState) : Keyboa
         val variation = info.inputType and InputType.TYPE_MASK_VARIATION
         password = (cls == InputType.TYPE_CLASS_TEXT && variation in PASSWORDS) ||
             (cls == InputType.TYPE_CLASS_NUMBER && variation == InputType.TYPE_NUMBER_VARIATION_PASSWORD)
-        noLearn = password || info.imeOptions and EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING != 0
+        // An autofill service can insert a whole address in one edit. Keep
+        // these fields out of word learning and previews even without a provider.
+        val contact = contactField(info.inputType)
+        noLearn = password || contact || info.imeOptions and EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING != 0
         emailMinimum = emailThreshold(info.inputType, noLearn)
         addressToken = false
         ui.privatePreview = noLearn && !password &&
             uk.ccez.keys.core.privatePreview(info.inputType, info.imeOptions, info.hintText?.toString().orEmpty())
         aiField = !noLearn && uk.ccez.keys.core.aiAllowed(info.inputType, info.imeOptions)
-        noCorrect = password || variation in ADDRESSES || info.inputType and InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS != 0
+        noCorrect = password || contact || variation in ADDRESSES || info.inputType and InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS != 0
         numeric = cls == InputType.TYPE_CLASS_NUMBER || cls == InputType.TYPE_CLASS_PHONE || cls == InputType.TYPE_CLASS_DATETIME
         rawKeys = info.inputType == InputType.TYPE_NULL
         sentenceCaps = uk.ccez.keys.core.sentenceCapitals(info.inputType, info.imeOptions, info.hintText?.toString().orEmpty())

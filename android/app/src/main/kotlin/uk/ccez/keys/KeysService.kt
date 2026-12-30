@@ -4,8 +4,12 @@ import android.content.ClipDescription
 import android.content.ClipboardManager
 import android.inputmethodservice.InputMethodService
 import android.os.Build
+import android.os.Bundle
 import android.view.View
 import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InlineSuggestionsRequest
+import android.view.inputmethod.InlineSuggestionsResponse
+import androidx.annotation.RequiresApi
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -29,6 +33,7 @@ class UiState {
     var panel by mutableStateOf(Panel.KEYS)
     var inboxVersion by mutableStateOf(0)
     var bar by mutableStateOf<Bar>(Bar.Buttons)
+    internal var autofill by mutableStateOf<List<View>>(emptyList())
     var popup by mutableStateOf<Popup?>(null)
     var pictureNotice by mutableStateOf<String?>(null)
     /** A new hold restarts the timeout even when the message stays the same. */
@@ -144,6 +149,35 @@ class KeysService : InputMethodService(), LifecycleOwner, SavedStateRegistryOwne
         }
     }
 
+    private val fills = AutofillRow<View> { ui.autofill = it }
+
+    override fun onStartInput(attribute: EditorInfo, restarting: Boolean) {
+        fills.clear()
+        super.onStartInput(attribute, restarting)
+    }
+
+    @RequiresApi(30)
+    override fun onCreateInlineSuggestionsRequest(uiExtras: Bundle): InlineSuggestionsRequest? {
+        if (!currentInputEditorInfo.acceptsContactAutofill()) return null
+        return contactRequest(this)
+    }
+
+    @RequiresApi(30)
+    override fun onInlineSuggestionsResponse(response: InlineSuggestionsResponse): Boolean {
+        val editor = currentInputEditorInfo
+        if (!editor.acceptsContactAutofill()) {
+            fills.clear()
+            return false
+        }
+        showContactSuggestions(this, editor, response, fills)
+        return true
+    }
+
+    override fun onFinishInput() {
+        fills.clear()
+        super.onFinishInput()
+    }
+
     override fun onStartInputView(info: EditorInfo, restarting: Boolean) {
         super.onStartInputView(info, restarting)
         Updater.typing()
@@ -157,6 +191,7 @@ class KeysService : InputMethodService(), LifecycleOwner, SavedStateRegistryOwne
     }
 
     override fun onFinishInputView(finishingInput: Boolean) {
+        fills.clear()
         super.onFinishInputView(finishingInput)
         // The keyboard just closed: a good moment for an update.
         Updater.closed(this) { !isInputViewShown }
@@ -171,6 +206,7 @@ class KeysService : InputMethodService(), LifecycleOwner, SavedStateRegistryOwne
     }
 
     override fun onDestroy() {
+        fills.clear()
         clipboard?.removePrimaryClipChangedListener(onClip)
         runCatching { contentResolver.unregisterContentObserver(onMedia) }
         // Android finishes the input view inside super.onDestroy (a pause): destroyed after that.
