@@ -24,3 +24,5 @@ add_library(keys_cohere SHARED cohere.cpp)
 target_compile_features(keys_cohere PRIVATE cxx_std_17)
 target_link_libraries(keys_cohere PRIVATE transcribe log)
 target_link_options(keys_cohere PRIVATE -Wl,--gc-sections -Wl,--exclude-libs,ALL)
+
+add_subdirectory(privacy)

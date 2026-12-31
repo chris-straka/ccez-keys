@@ -67,7 +67,7 @@ android {
         ndk { abiFilters += abis }
         externalNativeBuild.cmake {
             arguments += "-DANDROID_STL=c++_static"
-            targets += "keys_cohere"
+            targets += listOf("keys_cohere", "translation_privacy")
         }
         // A Play Store build (CCEZ_KEYS_STORE=1) shows Donate (CCEZ_KEYS_DONATE_URL); the owner's own build doesn't.
         buildConfigField("boolean", "STORE", (System.getenv("CCEZ_KEYS_STORE") == "1").toString())

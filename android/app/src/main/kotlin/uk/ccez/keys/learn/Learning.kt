@@ -31,6 +31,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import uk.ccez.whisper.ModelsTranslation
 import uk.ccez.keys.App
 import uk.ccez.keys.Connect
 import uk.ccez.words.client.OfflineWords
@@ -88,7 +89,14 @@ object Translator {
         if (warming.isNotEmpty() || !warming.add(to)) return
         App.instance.scope.launch {
             try {
-                if (runCatching { models(true, from, to, wifi = true) }.getOrDefault(false)) done()
+                val ready = ModelsTranslation.use(App.instance, from, to, download = true, wifiOnly = true,
+                    localReady = { models(false, from, to) }, shared = { true },
+                    local = { models(it, from, to) })
+                if (ready == true) done()
+            } catch (cancel: kotlinx.coroutines.CancellationException) {
+                throw cancel
+            } catch (_: Exception) {
+                // A future explicit request may retry an unavailable pack.
             } finally {
                 warming.remove(to)
             }
@@ -103,14 +111,15 @@ object Translator {
         val key = if (useCache) "$from|$to|$text" else null
         fun cached() = if (key == null) null else synchronized(cache) { cache[key] }
         cached()?.let { return it }
-        return runCatching {
-            if (!models(download, from, to)) return null
+        suspend fun local(allowDownload: Boolean): String? {
+            if (!models(allowDownload, from, to)) return null
             // Never cancelled halfway: a cancelled call let the lock go while ML Kit
             // was still at work, and two translators at once abort the process.
-            kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
+            return kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
                 ONE.withLock {
                     // Done meanwhile by another caller (a prefetch)?
                     cached() ?: run {
+                        ModelsTranslation.beforeLocalTranslation()
                         val client = Translation.getClient(TranslatorOptions.Builder().setSourceLanguage(source).setTargetLanguage(target).build())
                         try {
                             uk.ccez.keys.Stats.translations.incrementAndGet()
@@ -121,6 +130,18 @@ object Translator {
                     }
                 }
             }
+        }
+        return runCatching {
+            // No-learning previews never leave the keyboard process, even
+            // for another signed app. They may require a private local pair.
+            if (!useCache) local(download)
+            else ModelsTranslation.use(App.instance, source, target, download, wifiOnly = true,
+                localReady = { models(false, source, target) },
+                shared = { api ->
+                    uk.ccez.keys.Stats.translations.incrementAndGet()
+                    api.translate(text, source, target)
+                },
+                local = { local(it) })
         }.onFailure { if (it is kotlinx.coroutines.CancellationException) throw it; App.instance.log("warn", "translate-failed", "from" to from, "to" to to, "error" to it.javaClass.simpleName) }
             .getOrNull()
             ?.also { if (key != null) synchronized(cache) { cache[key] = it } }

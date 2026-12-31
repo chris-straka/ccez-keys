@@ -257,6 +257,9 @@ For a selection shared without context, send just the selection.
   The magnifying glass opens Inspect. 🌱 and 🧠 mark Learning and Known,
   as on the Mac. Arabic cards and English previews of Arabic align right.
   Punctuation uses the same grey as known words.
+- Ordinary Android previews prefer the signed Models app on this device.
+  It shares language downloads. A standalone keyboard can still translate
+  locally. Private previews always stay inside Keys and may need a local model.
 - Browser fields marked for no learning can show a read-only translation
   on the phone. Skip translation caches, voice warmup, AI, Mac translation,
   review and learning. Passwords and secret-looking text still get no line.
