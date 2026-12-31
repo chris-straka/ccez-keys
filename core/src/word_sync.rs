@@ -107,6 +107,32 @@ mod tests {
     }
 
     #[test]
+    fn device_models_drive_requests_and_replies_without_rewriting_the_sync_snapshot() {
+        use crate::{DeepSeekModels, Engine};
+        let dir = std::env::temp_dir().join(format!("keys-device-models-{}", std::process::id()));
+        let engine = Engine::new(dir.to_string_lossy().into_owned());
+        let old = engine.synced_deepseek_models();
+        engine.set_device_models(Some(DeepSeekModels {
+            flash: "deepseek-phone-flash".into(), pro: "deepseek-phone-pro".into()
+        }));
+        assert_eq!(engine.ai("").model, "deepseek-phone-flash");
+        assert_eq!(engine.deepseek_models().pro, "deepseek-phone-pro");
+        assert_eq!(engine.synced_deepseek_models(), old);
+        engine.set_device_models(Some(DeepSeekModels {
+            flash: "https://invalid.example".into(), pro: "deepseek-phone-pro".into()
+        }));
+        assert_eq!(engine.deepseek_models().flash, "deepseek-phone-flash");
+        engine.set_setting("ai.model".into(), json!("chosen").to_string()).unwrap();
+        assert_eq!(engine.ai("").model, "chosen");
+        engine.set_setting("ai.model".into(), json!("deepseek-flash").to_string()).unwrap();
+        engine.set_setting("ai.url".into(), json!("https://provider.invalid").to_string()).unwrap();
+        assert_eq!(engine.ai("").model, "deepseek-flash");
+        engine.set_device_models(None);
+        assert_eq!(engine.deepseek_models(), old);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
     fn later_reviews_win_and_a_lost_ack_does_not_grade_again() {
         let mut local = Review::default();
         local.grade("fr", "maison", Grade::Again, 80).unwrap();

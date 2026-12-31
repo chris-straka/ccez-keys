@@ -92,6 +92,9 @@ pub struct Engine {
     log: log::Log,
     learn: learn::Learn,
     occurrences: Mutex<occurrence::Queue>,
+    /// Optional in-memory pair from the device's Models app. The regular
+    /// sync snapshot remains available to standalone and older clients.
+    device_models: Mutex<Option<ccez_lang_core::ai::DeepSeekModels>>,
     /// When each screen word comes back (screen-words.json in `dir`).
     review: Mutex<review::Review>,
     senses: std::sync::OnceLock<Mutex<senses::Senses>>,
@@ -224,6 +227,11 @@ impl Engine {
         out
     }
 
+    fn model_defaults(&self) -> ccez_lang_core::ai::DeepSeekModels {
+        self.device_models.lock().unwrap_or_else(|p| p.into_inner()).clone()
+            .unwrap_or_else(|| self.learn.statuses.deepseek_models())
+    }
+
     /// The AI with `key`, where the settings say it is (DeepSeek by default).
     fn ai(&self, key: &str) -> ccez_lang_core::ai::Ai {
         let mut ai = {
@@ -231,7 +239,7 @@ impl Engine {
             let text = |k: &str| s.get(k).and_then(|v| v.as_str()).unwrap_or("");
             ccez_lang_core::ai::Ai::new(text("ai.url"), text("ai.model"), key)
         };
-        ai.model = self.learn.statuses.deepseek_models().resolve(&ai.url, &ai.model);
+        ai.model = self.model_defaults().resolve(&ai.url, &ai.model);
         ai
     }
 
@@ -264,6 +272,7 @@ impl Engine {
             log: log::Log::new(&dir),
             learn: learn::Learn::new(&dir),
             occurrences: Mutex::new(occurrence::Queue::load(&dir)),
+            device_models: Mutex::new(None),
             review: Mutex::new(review::Review::load(&dir)),
             senses: std::sync::OnceLock::new(),
             screen_seed: std::sync::atomic::AtomicU64::new(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() % 997).unwrap_or(0)),
@@ -843,10 +852,27 @@ impl Engine {
 
     // --- AI ---
 
-    /// The current provider IDs for authorized keyring replies and the fixed
-    /// Words relay. This is an in-memory snapshot, even before the first sync.
-    pub fn deepseek_models(&self) -> DeepSeekModels {
+    /// The host forwards only the two provider names from a regular sync.
+    pub fn synced_deepseek_models(&self) -> DeepSeekModels {
         let m = self.learn.statuses.deepseek_models();
+        DeepSeekModels { flash: m.flash, pro: m.pro }
+    }
+
+    /// Device Models supplies IDs, never credentials or a URL. Keep them in
+    /// memory so activation and word taps do no cross-process or disk work.
+    pub fn set_device_models(&self, models: Option<DeepSeekModels>) {
+        let next = models.map(|m| ccez_lang_core::ai::DeepSeekModels { flash: m.flash, pro: m.pro });
+        if let Some(m) = next.as_ref() {
+            // An invalid pair leaves a blank direct alias unresolved.
+            if m.resolve("", "").is_empty() { return; }
+        }
+        *self.device_models.lock().unwrap_or_else(|p| p.into_inner()) = next;
+    }
+
+    /// The same IDs are used for direct typing, approved clients and the
+    /// fixed Words relay. Explicit models and custom URLs are unchanged.
+    pub fn deepseek_models(&self) -> DeepSeekModels {
+        let m = self.model_defaults();
         DeepSeekModels { flash: m.flash, pro: m.pro }
     }
 

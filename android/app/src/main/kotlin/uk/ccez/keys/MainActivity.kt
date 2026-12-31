@@ -46,6 +46,20 @@ class MainActivity : ComponentActivity() {
         if (packageManager.canRequestPackageInstalls() && Updater.state.value.release != null) Updater.manual()
     }
 
+    private val wordChanges = uk.ccez.words.client.WordChanges({
+        App.instance.engine.setting("words.server").trim('"')
+    }) { uk.ccez.keys.learn.WordSync.soon(0) }
+
+    override fun onStart() {
+        super.onStart()
+        wordChanges.start()
+    }
+
+    override fun onStop() {
+        wordChanges.stop()
+        super.onStop()
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         val bars = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
         enableEdgeToEdge(statusBarStyle = bars, navigationBarStyle = bars)

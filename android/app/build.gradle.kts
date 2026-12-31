@@ -132,7 +132,7 @@ dependencies {
     implementation(libs.compose.foundation)
     implementation(libs.compose.material3)
     implementation(libs.kotlinx.coroutines.android)
-    implementation("uk.ccez:words-client:0.3.1")
+    implementation("uk.ccez:words-client:0.3.6")
     implementation("uk.ccez:words-offline:0.3.26")
     implementation("androidx.work:work-runtime:2.10.3")
     implementation("${libs.jna.get()}@aar")

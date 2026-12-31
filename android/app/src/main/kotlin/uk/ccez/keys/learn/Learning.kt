@@ -343,14 +343,19 @@ object WordSync {
         val app = App.instance
         if (!enabled(app)) return@withLock org.json.JSONObject().put("via", "disabled")
         Connect.syncProofs(app)
+        val previous = app.engine.syncedDeepseekModels()
+        var completed = false
         val result = try {
             if (Connect.paired(app)) {
                 Connect.syncWords(app, from(app))
             } else {
                 val n = app.engine.syncWords(from(app))
                 org.json.JSONObject().put("via", "direct").put("words", n.toLong())
-            }
+            }.also { completed = true }
         } finally {
+            // A pull can commit even when a later upload or review fails.
+            if (completed || previous != app.engine.syncedDeepseekModels())
+                uk.ccez.keys.keyring.DeviceModels.refresh(app, publish = true)
             Connect.invalidateConflicts(app)
         }
         check(app.engine.pendingProofs().isEmpty()) { "Selection pending" }

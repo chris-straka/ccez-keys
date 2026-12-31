@@ -100,6 +100,10 @@ internal class CohereSession(private val app: Context) : AutoCloseable {
         if (shared()) return true
         // An older or unavailable Models app can still use the verified private file.
         close()
+        if (!CohereModel.file(app).isFile) {
+            CohereModel.prepare(App.instance)
+            return false
+        }
         val binder = connect(Intent(app, CohereService::class.java)) ?: return false
         val local = ICohere.Stub.asInterface(binder) ?: return false
         if (!runCatching { local.prepare() }.getOrDefault(false)) return false

@@ -63,12 +63,14 @@ Keys suggests a period in the draft. A lowercase continuation keeps the space.
 Leaving the field cancels the draft.
 
 The main mic prefers [Cohere Transcribe 2 Nano](https://huggingface.co/CohereLabs/cohere-transcribe-2.0-nano)
-on Android 9 and later. Keys downloads the [528 MB model](https://huggingface.co/handy-computer/cohere-transcribe-2.0-nano-gguf)
-once on an unmetered connection when the keyboard or app starts with
-dictation enabled. Interrupted downloads resume. Keys checks the model's
-SHA-256 before use. The signed Models app can open the same file read-only,
-verify it and decode the recording offline. Without that service, Keys uses
-its own decoder for the same file. Audio stays on the device. Check `cohere_ready` in
+on Android 9 and later. When dictation is enabled, Keys requests the
+[528 MB model](https://huggingface.co/handy-computer/cohere-transcribe-2.0-nano-gguf)
+from the signed Models app on an unmetered connection. Models owns the
+file and decodes speech offline. On upgrade it imports an existing
+download from Keys without network access. Keys keeps the original until
+Models confirms the exact size and SHA-256. Interrupted transfers can
+retry. Standalone keyboards use the private downloader and decoder.
+Audio stays on the device. Check `cohere_ready` in
 `keys status` and `keys get dictation.cohere` for the preference (default on).
 Use `keys set dictation.cohere false` to prefer Android speech packs.
 
@@ -376,9 +378,10 @@ never prints the key or puts it on a command line.
   app's latest release; Command Code's fails if DeepSeek had to answer), and the Cloudflare secrets checked.
 - `keys ai-key [--test]` still works: it's `keys key add|test deepseek`.
 
-The keyboard's direct DeepSeek default follows the Flash model ID from
-Words. The regular vocabulary sync refreshes it and the Pro ID for
-[authorized apps](docs/keyring.md). These lookups work offline. Custom
+Models holds the phone’s DeepSeek Flash and Pro IDs. Keys forwards the
+names from the regular vocabulary sync, keeps the active pair in memory
+and includes them in [authorized replies](docs/keyring.md). Older and
+standalone installations retain their last validated sync snapshot. Custom
 endpoints and explicit models keep their settings. The phone's key test
 uses the same model as the keyboard. The Mac test sends the stable
 Flash alias through Words.

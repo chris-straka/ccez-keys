@@ -20,8 +20,10 @@
 
 # DeepSeek defaults
 
-Use the cached Flash ID from the regular Words sync for direct default
-keyboard requests and the approved Words selection relay. Preserve the
+Forward the two validated direct IDs from the regular Words sync to signed
+Models. Only seed an empty cache at startup. Use the returned Flash ID for
+direct default keyboard requests and the approved Words selection relay.
+Keep the previous sync cache as a standalone fallback. Preserve the
 signed receipt, explicit model choices and custom endpoints. Include the
 Flash and Pro IDs only in successful DeepSeek key replies.
 
@@ -117,9 +119,11 @@ For a selection shared without context, send just the selection.
   full phrase at a pause or Done. Discard unconfirmed previews on an empty
   final result. Only completed phrases can arm auto-send. Reduce stumbles
   without a separate rewrite or shortening step. Keep model names off the panel.
-- Have the signed Models app read the verified Nano file held by Keys.
-  Prepare one decoder per recording session. If Models is missing or cannot
-  prepare Nano, bind the private decoder instead. Never race the two.
+- Models owns Nano. Offer the existing read-only file on upgrade and wait
+  for a verified receipt before retiring it. Resume an existing partial
+  transfer before migrating. An enabled keyboard can request an unmetered
+  download through Models. Keep the private downloader and decoder
+  available to standalone installations and older apps. Never race them.
 - When Cohere is unavailable at startup, try Android's on-device recognizer,
   then ccez-whisper. A failed Cohere decode retries the same recording
   with ccez-whisper. The Tools mic chooses ccez-whisper directly.

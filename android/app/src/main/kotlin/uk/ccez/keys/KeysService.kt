@@ -178,11 +178,16 @@ class KeysService : InputMethodService(), LifecycleOwner, SavedStateRegistryOwne
         super.onFinishInput()
     }
 
+    private val wordChanges = uk.ccez.words.client.WordChanges({
+        App.instance.engine.setting("words.server").trim('"')
+    }) { uk.ccez.keys.learn.WordSync.soon(0) }
+
     override fun onStartInputView(info: EditorInfo, restarting: Boolean) {
         super.onStartInputView(info, restarting)
         Updater.typing()
         if (lifecycleRegistry.currentState != Lifecycle.State.DESTROYED) lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_RESUME)
         typist.start(info)
+        if (ui.password || ui.privatePreview) wordChanges.stop() else wordChanges.start()
         uk.ccez.keys.learn.WordSync.maybe()
         App.instance.pendingInsert?.let { t ->
             App.instance.pendingInsert = null
@@ -191,6 +196,7 @@ class KeysService : InputMethodService(), LifecycleOwner, SavedStateRegistryOwne
     }
 
     override fun onFinishInputView(finishingInput: Boolean) {
+        wordChanges.stop()
         fills.clear()
         super.onFinishInputView(finishingInput)
         // The keyboard just closed: a good moment for an update.
@@ -206,6 +212,7 @@ class KeysService : InputMethodService(), LifecycleOwner, SavedStateRegistryOwne
     }
 
     override fun onDestroy() {
+        wordChanges.stop()
         fills.clear()
         clipboard?.removePrimaryClipChangedListener(onClip)
         runCatching { contentResolver.unregisterContentObserver(onMedia) }

@@ -48,6 +48,7 @@ class App : Application() {
         keepMainThreadAlive()
         scope.launch { ContactStore.load(this@App) }
         loadLanguages()
+        scope.launch { uk.ccez.keys.keyring.DeviceModels.refresh(this@App, publish = false) }
         scope.launch { uk.ccez.keys.learn.CohereModel.prepare(this@App) }
         scope.launch { uk.ccez.keys.learn.Emoji.prepare() }
         scope.launch { Pronunciations.discardLegacy(cacheDir) }

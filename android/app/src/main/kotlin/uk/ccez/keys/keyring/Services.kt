@@ -36,7 +36,10 @@ internal fun approvalMessage(pkg: String, digest: String?): String? = when {
  * The downloader publishes only a verified final file. Models verifies its own descriptor. */
 internal fun nanoWeights(ctx: Context): Bundle {
     val model = CohereModel.file(ctx)
-    if (!model.isFile || !CohereModel.ready(ctx)) return Bundle.EMPTY
+    if (!model.isFile || model.length() != CohereModel.SIZE) return Bundle().apply {
+        // Models may offer a fresh download unless an earlier Keys transfer still needs to finish.
+        putBoolean("managed", !CohereModel.partial(ctx).exists())
+    }
     val fd = ParcelFileDescriptor.open(model, ParcelFileDescriptor.MODE_READ_ONLY)
     if (fd.statSize != CohereModel.SIZE) {
         fd.close()
@@ -48,7 +51,7 @@ internal fun nanoWeights(ctx: Context): Bundle {
 private val pending = Semaphore(2)
 
 // The signed receipt still identifies SelectionPrompt.MODEL. Only the
-// outbound request takes the Flash ID from the last Words sync.
+// outbound request uses the current Flash ID from Models.
 internal fun directSelectionBody(selection: Selection, models: DeepSeekModels): String =
     SelectionPrompt(selection).request().put("model", models.flash).toString()
 

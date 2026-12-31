@@ -14,6 +14,7 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.security.MessageDigest
 import uk.ccez.keys.App
+import uk.ccez.keys.keyring.DeviceModels
 
 /** The pinned Nano Q8_0 weights are the only download. No audio, text or language in the request. */
 internal object CohereModel {
@@ -25,15 +26,56 @@ internal object CohereModel {
     private val languages = setOf("en", "fr", "de", "it", "es", "pt", "el", "nl", "pl", "zh", "ja", "ko", "vi", "ar")
     fun supports(lang: String) = lang in languages
     fun file(ctx: Context) = File(ctx.noBackupFilesDir, "cohere-nano-2-q8.gguf")
-    fun ready(ctx: Context) = file(ctx).length() == SIZE
+    @Volatile private var sharedReady = false
+    fun ready(ctx: Context) = sharedReady || file(ctx).length() == SIZE
+    fun partial(ctx: Context) = File(file(ctx).path + ".part")
+
+    /** Android cannot rename a file between apps. Only retire the old copy
+     * when the pinned provider has durably installed and verified its bytes.
+     * Keep completed and partial files on any failure or interrupted handoff. */
+    @Synchronized
+    fun route(app: App, allowDownload: Boolean): NanoRoute {
+        val local = file(app)
+        val partial = partial(app)
+        return try {
+            val shared = DeviceModels.installed(app)
+            val state = when {
+                !shared -> null
+                local.length() == SIZE -> {
+                    if (DeviceModels.adopt(app, local)) {
+                        sharedReady = true
+                        local.delete()
+                        return NanoRoute.READY
+                    }
+                    return NanoRoute.RETRY
+                }
+                else -> DeviceModels.nano(app, allowDownload && !partial.exists())
+            }
+            sharedReady = state == 0
+            // A legacy partial finishes in the original downloader, then
+            // migrates. Never launch two transfers of the same model.
+            nanoRoute(state, local.length() == SIZE, partial.exists())
+        } catch (_: Exception) { NanoRoute.RETRY }
+    }
 
     fun prepare(app: App) {
-        if (android.os.Build.VERSION.SDK_INT < 28 || !app.flag(KEY) || !app.flag("buttons.mic") || ready(app)) return
+        if (android.os.Build.VERSION.SDK_INT < 28) return
+        val enabled = app.flag(KEY) && app.flag("buttons.mic")
+        if (!enabled && file(app).length() != SIZE) return
+        if (route(app, allowDownload = false) == NanoRoute.READY || !enabled) return
         val constraints = Constraints.Builder().setRequiredNetworkType(NetworkType.UNMETERED)
             .setRequiresStorageNotLow(true).build()
         WorkManager.getInstance(app).enqueueUniqueWork("cohere-nano-2-q8", ExistingWorkPolicy.KEEP,
             OneTimeWorkRequestBuilder<CohereDownload>().setConstraints(constraints).build())
     }
+}
+
+internal enum class NanoRoute { READY, LOCAL, RETRY }
+
+internal fun nanoRoute(state: Int?, complete: Boolean, partial: Boolean): NanoRoute = when {
+    complete || state == 0 -> NanoRoute.READY
+    state == null || (state == 1 && partial) -> NanoRoute.LOCAL
+    else -> NanoRoute.RETRY
 }
 
 internal fun matchesModel(file: File, size: Long, sha: String): Boolean {
@@ -54,9 +96,14 @@ internal fun matchesModel(file: File, size: Long, sha: String): Boolean {
 class CohereDownload(ctx: Context, params: WorkerParameters) : Worker(ctx, params) {
     override fun doWork(): Result {
         val app = applicationContext as App
-        if (!app.flag(CohereModel.KEY) || !app.flag("buttons.mic") || CohereModel.ready(app)) return Result.success()
+        if (!app.flag(CohereModel.KEY) || !app.flag("buttons.mic")) return Result.success()
+        when (CohereModel.route(app, allowDownload = true)) {
+            NanoRoute.READY -> return Result.success()
+            NanoRoute.RETRY -> return if (runAttemptCount < 8) Result.retry() else Result.failure()
+            NanoRoute.LOCAL -> Unit
+        }
         val model = CohereModel.file(app)
-        val part = File(model.path + ".part")
+        val part = CohereModel.partial(app)
         try {
             if (part.length() > CohereModel.SIZE) part.delete()
             if (part.length() < CohereModel.SIZE) download(part)
@@ -66,7 +113,8 @@ class CohereDownload(ctx: Context, params: WorkerParameters) : Worker(ctx, param
             }
             if (!part.renameTo(model)) throw IOException("rename")
             app.log("info", "cohere-ready")
-            return Result.success()
+            return if (CohereModel.route(app, allowDownload = false) == NanoRoute.RETRY) Result.retry()
+                else Result.success()
         } catch (e: IOException) {
             app.log("warn", "cohere-download", "error" to e.javaClass.simpleName)
             return if (runAttemptCount < 5) Result.retry() else Result.failure()

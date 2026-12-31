@@ -29,9 +29,11 @@ approval. Never request access automatically on startup or after an error.
 The Mac command is `keys keyring allow uk.ccez.words`. Revoke access with
 `keys keyring deny uk.ccez.words` or Remove under Settings → AI.
 
-The signed Models service can call `v1.nano` with no arguments to open a fresh
-read-only descriptor for Keys' published Cohere Nano weights. Models verifies
-the checksum. This operation grants no access to credentials or user data.
+For older installations, the signed Models app can call `v1.nano` with no
+arguments to borrow the keyboard’s read-only Cohere Nano descriptor. The
+current keyboard transfers that file to signed Models on upgrade, retaining
+it until a successful SHA-256 receipt. These calls grant no access to
+credentials or user data.
 
 ## Asking (the app's side)
 
@@ -47,9 +49,11 @@ for direct DeepSeek requests. Request the key again for each use, since
 model updates can arrive without a key version change. Older Keys releases
 omit both fields. Other providers and failed requests have neither field.
 
-The regular Words vocabulary sync refreshes both names, including on an
-empty update. Keys uses the last valid pair offline and built-in names
-before the first sync. Only the provider model ID changes for the signed
+The regular Words vocabulary sync forwards both names to signed Models,
+including on an empty update. Models holds the last valid pair offline.
+Keys can seed an empty Models installation from its standalone snapshot.
+Only the pair of IDs crosses this boundary. Before any sync, the keyboard
+uses the built-in defaults. Only the provider model ID changes for the signed
 Words relay. The receipt continues to use `SelectionPrompt.MODEL`, and
 Words still receives only the selection response.
 
