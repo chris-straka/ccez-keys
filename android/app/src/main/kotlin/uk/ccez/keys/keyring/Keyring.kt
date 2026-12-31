@@ -178,6 +178,7 @@ object Keyring {
     /** Allows (or, with [allow] false, refuses) [pkg] as it's signed now. */
     fun decide(ctx: Context, pkg: String, allow: Boolean): Boolean {
         val d = digest(ctx, pkg) ?: return false
+        if (pkg == WORDS && allow && !verifiedWords(pkg, d)) return false
         prefs(ctx).edit().remove("allow:$pkg").remove("deny:$pkg").putString(if (allow) "allow:$pkg" else "deny:$pkg", d).apply()
         log("keyring-decided", "app" to pkg, "allow" to allow)
         return true
@@ -220,7 +221,8 @@ class Approve : Activity() {
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         val pkg = callingPackage
         val digest = pkg?.let { Keyring.digest(this, it) }
-        if (pkg == null || pkg == packageName || digest == null) {
+        val message = pkg?.let { approvalMessage(it, digest) }
+        if (pkg == null || pkg == packageName || digest == null || message == null) {
             setResult(RESULT_CANCELED)
             finish()
             return
@@ -255,7 +257,7 @@ class Approve : Activity() {
             gravity = Gravity.CENTER_HORIZONTAL
             filterTouchesWhenObscured = true
             addView(text(name, 22f, Colors.FG))
-            addView(text("wants your keys", 15f, Colors.MUTED))
+            addView(text(message, 15f, Colors.MUTED))
             addView(text(pkg + "\n" + digest.take(16).chunked(4).joinToString(" "), 12f, Colors.DIM).apply { typeface = android.graphics.Typeface.MONOSPACE })
             addView(LinearLayout(this@Approve).apply {
                 orientation = LinearLayout.HORIZONTAL

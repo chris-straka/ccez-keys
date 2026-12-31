@@ -19,8 +19,17 @@ private const val MODELS_CERT = "ab1fc83b71bc0740ca41d31f65e35675ee38ff9550b45e8
 private const val WORDS_CERT = "68197af00801574d4f0aba3eaa8e9649c2ad3bc5f6070e718b096e80acfa9c08"
 
 internal fun trustedModels(pkg: String, digest: String?) = pkg == MODELS && digest == MODELS_CERT
+internal fun verifiedWords(pkg: String, digest: String?) = pkg == WORDS && digest == WORDS_CERT
 internal fun trustedWords(pkg: String, digest: String?, allowed: Boolean) =
-    allowed && pkg == WORDS && digest == WORDS_CERT
+    allowed && verifiedWords(pkg, digest)
+
+internal fun approvalMessage(pkg: String, digest: String?): String? = when {
+    digest == null -> null
+    verifiedWords(pkg, digest) ->
+        "Allow Keys to send selected words and their context to DeepSeek? Words won’t receive your API key."
+    pkg == WORDS -> null
+    else -> "wants your keys"
+}
 
 /** No names, paths, network requests or model verification on the Binder thread.
  * The downloader publishes only a verified final file. Models verifies its own descriptor. */

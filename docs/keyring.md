@@ -22,6 +22,13 @@ Words selection prompt and sends it to DeepSeek. The asynchronous reply
 contains only the completed assistant content. A caller cannot supply an
 endpoint, API key name, prompt or model. Words cannot request raw keys.
 
+From an explicit user action, the verified Words app can open
+`uk.ccez.keys/uk.ccez.keys.keyring.Approve` for a result. The existing
+approval screen explains what goes to DeepSeek. Only `RESULT_OK` indicates
+approval. Never request access automatically on startup or after an error.
+The Mac command is `keys keyring allow uk.ccez.words`. Revoke access with
+`keys keyring deny uk.ccez.words` or Remove under Settings → AI.
+
 The signed Models service can call `v1.nano` with no arguments to open a fresh
 read-only descriptor for Keys' published Cohere Nano weights. Models verifies
 the checksum. This operation grants no access to credentials or user data.

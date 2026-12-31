@@ -10,6 +10,15 @@ class ProviderTest {
     private val models = "ab1fc83b71bc0740ca41d31f65e35675ee38ff9550b45e8c2ecd1b423e229d57"
     private val words = "68197af00801574d4f0aba3eaa8e9649c2ad3bc5f6070e718b096e80acfa9c08"
 
+    @Test fun approvalDescribesOnlyTheVerifiedWordsRelay() {
+        val text = requireNotNull(approvalMessage("uk.ccez.words", words))
+        assertTrue(text.contains("DeepSeek"))
+        assertTrue(text.contains("won’t receive your API key"))
+        assertNull(approvalMessage("uk.ccez.words", models))
+        assertNull(approvalMessage("uk.ccez.words", null))
+        assertEquals("wants your keys", approvalMessage("uk.ccez.tube", models))
+    }
+
     @Test fun exactCallerAndOwnerGrant() {
         assertTrue(trustedModels("uk.ccez.whisper", models))
         assertFalse(trustedModels("uk.ccez.words", models))
