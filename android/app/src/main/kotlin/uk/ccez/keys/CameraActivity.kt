@@ -110,6 +110,15 @@ class CameraActivity : ComponentActivity() {
             requestPermissions(arrayOf(Manifest.permission.CAMERA), 1)
         }
         setContent { Screen() }
+        scope.launch {
+            Dictionaries.changes.collect { lang ->
+                val shown = read ?: return@collect
+                // A new split must never change an in-flight tap or its guard.
+                if (shown.lang != lang || tap != null) return@collect
+                val lines = tokenize(lang, shown.text)
+                if (read === shown && tap == null) read = shown.copy(lines = lines)
+            }
+        }
     }
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<String>, grantResults: IntArray) {
@@ -318,14 +327,18 @@ class CameraActivity : ComponentActivity() {
 
     private fun reRead() = scope.launch { show() }
 
+    private suspend fun tokenize(lang: String, text: String) = withContext(Dispatchers.IO) {
+        text.lines().map { App.instance.engine.stripWords(lang, it) }
+    }
+
     private suspend fun show() {
         val e = App.instance.engine
         val lang = lastLang
         val text = lastText
         withContext(Dispatchers.IO) { Dictionaries.ensure(lang) }
-        val lines = text.lines().map { e.stripWords(lang, it) }
         val def = e.setting("languages.default").trim('"')
         val translation = if (lang != def) Translator.translate(text.replace('\n', ' '), lang, def) else null
+        val lines = tokenize(lang, text)
         tap = null
         preview = null
         fallback = null

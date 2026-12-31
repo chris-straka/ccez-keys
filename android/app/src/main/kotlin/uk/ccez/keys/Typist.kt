@@ -128,7 +128,7 @@ class Typist(private val service: KeysService, private val ui: UiState) : Keyboa
         service.lifecycleScope.launch {
             uk.ccez.keys.learn.Dictionaries.changes.collect { changed ->
                 strip.dictionaryChanged(changed)
-                if (lang == changed && conv.isNotEmpty() && engine.hasConverter(lang)) showConv()
+                if (lang == changed && conv.isNotEmpty() && engine.hasConverter(lang)) updateConversions()
             }
         }
     }
@@ -148,6 +148,11 @@ class Typist(private val service: KeysService, private val ui: UiState) : Keyboa
         ic.setComposingText(shown, 1)
         // No converter yet (or an old one): fetch and build it; kana meanwhile.
         if (!engine.hasConverter(lang)) lang.let { code -> app.scope.launch { uk.ccez.keys.learn.Dictionaries.ensure(code) } }
+        updateConversions()
+    }
+
+    // A pack notification can refresh candidates, never rewrite the editor.
+    private fun updateConversions() {
         val words = engine.convert(lang, convInput())
         ui.bar = if (words.isEmpty()) Bar.Buttons else Bar.Convert(words)
     }
@@ -354,7 +359,10 @@ class Typist(private val service: KeysService, private val ui: UiState) : Keyboa
         if (slot.face == null) {
             val pick = withContext(Dispatchers.IO) {
                 runCatching {
-                    Review.next(service, slot.previous, slot.swiped)?.let { (lang, word) -> Review.face(service, lang, word) }
+                    Review.next(service, slot.previous, slot.swiped)?.let { (lang, word) ->
+                        uk.ccez.keys.learn.Dictionaries.openInstalled(lang)
+                        Review.face(service, lang, word)
+                    }
                 }.getOrNull()
             } ?: return
             if (ui.activeReview !== slot) return

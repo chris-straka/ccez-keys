@@ -205,6 +205,23 @@ internal class DictionaryPacks(
         }
     }
 
+    /** A review may be the first lookup after restarting without the private
+     * duplicate. Never start preparation or wait behind a file download. */
+    suspend fun openInstalled(tag: String) {
+        val lang = dictionaryLanguage(tag) ?: return
+        withContext(Dispatchers.IO) {
+            if (engine.dictionaryReady(lang) || !lock.tryLock()) return@withContext
+            try {
+                val request = requests.getOrPut(lang) { PackRequest() }
+                if (request.stamp != null || SystemClock.elapsedRealtime() < request.nextCheck) return@withContext
+                if (shared(lang, request, readOnly = true, buildConverter = false) == PackSource.SHARED) changed(lang)
+            } catch (e: Exception) {
+                if (e is CancellationException) throw e
+                failed(lang, e)
+            } finally { lock.unlock() }
+        }
+    }
+
     suspend fun ensure(tag: String, retry: Boolean = false): Boolean {
         val lang = dictionaryLanguage(tag) ?: return false
         return withContext(Dispatchers.IO) {

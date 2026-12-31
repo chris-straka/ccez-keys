@@ -151,6 +151,7 @@ object Dictionaries {
             failed = { lang, error -> app.log("warn", "dictionary-failed", "lang" to lang, "error" to error.javaClass.simpleName) })
     }
 
+    suspend fun openInstalled(lang: String) = packs.openInstalled(lang)
     suspend fun ensure(lang: String) = packs.ensure(lang)
 }
 
