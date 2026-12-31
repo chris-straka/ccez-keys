@@ -22,6 +22,7 @@ import java.security.MessageDigest
 import uk.ccez.keys.App
 import uk.ccez.keys.Colors
 import uk.ccez.keys.PhoneSpeech
+import uk.ccez.keys.core.DeepSeekModels
 import uk.ccez.keys.learn.Secrets
 
 /**
@@ -124,6 +125,14 @@ internal fun transferOperation(pkg: String, allowed: Boolean): String? = when {
     else -> null
 }
 
+/** Added only to a successful key reply. Other providers need no model lookup. */
+internal fun includeModels(provider: String, read: () -> DeepSeekModels, put: (String, String) -> Unit) {
+    if (provider != Keyring.PROVIDER) return
+    val names = read()
+    put("model", names.flash)
+    put("proModel", names.pro)
+}
+
 object Keyring {
     /** The key an app gets when it names none: DeepSeek's. Any name
      * ccez-keys holds is lent the same way (`keys key add <name>`). */
@@ -172,6 +181,7 @@ object Keyring {
         val key = Secrets.get(ctx, provider) ?: return "none"
         out.putString("key", key)
         out.putInt("version", Secrets.version(ctx))
+        includeModels(provider, { App.instance.engine.deepseekModels() }, out::putString)
         return "ok"
     }
 

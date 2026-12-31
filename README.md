@@ -369,6 +369,13 @@ never prints the key or puts it on a command line.
   app's latest release; Command Code's fails if DeepSeek had to answer), and the Cloudflare secrets checked.
 - `keys ai-key [--test]` still works: it's `keys key add|test deepseek`.
 
+The keyboard's direct DeepSeek default follows the Flash model ID from
+Words. The regular vocabulary sync refreshes it and the Pro ID for
+[authorized apps](docs/keyring.md). These lookups work offline. Custom
+endpoints and explicit models keep their settings. The phone's key test
+uses the same model as the keyboard. The Mac test sends the stable
+Flash alias through Words.
+
 ### The apps' updates (owner, 2026-11-18)
 
 The owner's phone apps whose repos are private (ccez-tube, ccez-calc,

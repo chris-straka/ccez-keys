@@ -69,6 +69,44 @@ mod tests {
     use serde_json::{Value, json};
 
     #[test]
+    fn empty_words_pull_updates_the_keyring_and_default_direct_model_offline() {
+        use super::{Engine, WordTransport};
+        struct Paired;
+        impl WordTransport for Paired {
+            fn pull_words(&self, _: i64) -> Option<String> {
+                Some(json!({"words":[], "seq":0, "modelDefaults":{
+                    "flash":"deepseek-test-flash", "pro":"deepseek-test-pro"
+                }}).to_string())
+            }
+            fn push_words(&self, _: String) -> bool { true }
+            fn pull_review(&self) -> Option<String> { Some(r#"{"cards":{}}"#.into()) }
+            fn push_review(&self, _: String) -> bool { true }
+        }
+        let dir = std::env::temp_dir().join(format!("keys-models-{}", std::process::id()));
+        let new = || Engine::new(dir.to_string_lossy().into_owned());
+        let e = new();
+        assert_eq!(e.ai("").model, "deepseek-flash");
+        e.sync_words_via("test".into(), Box::new(Paired)).unwrap();
+        let ids = e.deepseek_models();
+        assert_eq!(ids.flash, "deepseek-test-flash");
+        assert_eq!(ids.pro, "deepseek-test-pro");
+        assert_eq!(e.ai("").model, ids.flash);
+        drop(e);
+        let e = new();
+        assert_eq!(e.deepseek_models(), ids);
+        assert_eq!(e.ai("").model, ids.flash);
+        for model in ["deepseek-v4-pro", "custom-model"] {
+            e.set_setting("ai.model".into(), json!(model).to_string()).unwrap();
+            assert_eq!(e.ai("").model, model);
+        }
+        e.set_setting("ai.url".into(), json!("https://provider.invalid").to_string()).unwrap();
+        e.set_setting("ai.model".into(), json!("deepseek-flash").to_string()).unwrap();
+        assert_eq!(e.ai("").model, "deepseek-flash");
+        assert_eq!(e.deepseek_models(), ids);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
     fn later_reviews_win_and_a_lost_ack_does_not_grade_again() {
         let mut local = Review::default();
         local.grade("fr", "maison", Grade::Again, 80).unwrap();

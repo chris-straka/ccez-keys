@@ -39,7 +39,19 @@ the checksum. This operation grants no access to credentials or user data.
 contentResolver.call(Uri.parse("content://uk.ccez.keys.keyring"), "key", "deepseek", null)
 ```
 
-The third argument is the key's name; none is `deepseek`.
+The third argument names the key and defaults to `deepseek`.
+
+On an authorized, successful `deepseek` request the bundle also includes
+two strings, `model` for Flash and `proModel` for Pro. Use these provider IDs
+for direct DeepSeek requests. Request the key again for each use, since
+model updates can arrive without a key version change. Older Keys releases
+omit both fields. Other providers and failed requests have neither field.
+
+The regular Words vocabulary sync refreshes both names, including on an
+empty update. Keys uses the last valid pair offline and built-in names
+before the first sync. Only the provider model ID changes for the signed
+Words relay. The receipt continues to use `SelectionPrompt.MODEL`, and
+Words still receives only the selection response.
 
 Off the main thread. The answer's `status`:
 

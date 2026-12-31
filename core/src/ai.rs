@@ -8,6 +8,12 @@
 use ccez_lang_core::ai::{self, Message};
 use ccez_lang_core::correction::{self, Op};
 
+#[derive(Debug, PartialEq, Eq, uniffi::Record)]
+pub struct DeepSeekModels {
+    pub flash: String,
+    pub pro: String,
+}
+
 #[derive(Debug, Clone, PartialEq, uniffi::Enum)]
 pub enum FixKind {
     Same,

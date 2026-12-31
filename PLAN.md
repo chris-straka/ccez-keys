@@ -18,6 +18,13 @@
   Match without regard to case across dots, underscores, plus signs and @.
   Keep it local. Skip private fields and leave surrounding text untouched.
 
+# DeepSeek defaults
+
+Use the cached Flash ID from the regular Words sync for direct default
+keyboard requests and the approved Words selection relay. Preserve the
+signed receipt, explicit model choices and custom endpoints. Include the
+Flash and Pro IDs only in successful DeepSeek key replies.
+
 # Learning in context
 
 When linked, wait for an explicit tap to ask Words for a meaning. Send the exact

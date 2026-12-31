@@ -701,7 +701,7 @@ dependencies = [
 [[package]]
 name = "ccez-lang-core"
 version = "0.1.0"
-source = "git+https://github.com/chris-straka/ccez-lang-core?tag=v0.3.3#14634143851ba52e1ab16d2bee61cce20494b933"
+source = "git+https://github.com/chris-straka/ccez-lang-core?tag=v0.3.5#51980b6cfdfef1f7930fbafba83cb48483d2a528"
 dependencies = [
  "ccez-lexicon",
  "flate2",
@@ -717,7 +717,7 @@ dependencies = [
 [[package]]
 name = "ccez-lexicon"
 version = "0.1.0"
-source = "git+https://github.com/chris-straka/ccez-lang-core?tag=v0.3.3#14634143851ba52e1ab16d2bee61cce20494b933"
+source = "git+https://github.com/chris-straka/ccez-lang-core?tag=v0.3.5#51980b6cfdfef1f7930fbafba83cb48483d2a528"
 dependencies = [
  "serde_json",
 ]

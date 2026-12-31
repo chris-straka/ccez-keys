@@ -7,6 +7,7 @@ import android.os.ResultReceiver
 import java.util.concurrent.Semaphore
 import kotlinx.coroutines.launch
 import uk.ccez.keys.App
+import uk.ccez.keys.core.DeepSeekModels
 import uk.ccez.keys.core.looksSecret
 import uk.ccez.keys.learn.CohereModel
 import uk.ccez.keys.learn.Secrets
@@ -46,13 +47,10 @@ internal fun nanoWeights(ctx: Context): Bundle {
 
 private val pending = Semaphore(2)
 
-// The signed selection receipt identifies the model version. The direct
-// DeepSeek endpoint accepts the Flash API name for this version.
-internal fun directSelectionBody(selection: Selection): String {
-    val body = SelectionPrompt(selection).request()
-    if (body.getString("model") == "deepseek-v4.1-flash") body.put("model", "deepseek-flash")
-    return body.toString()
-}
+// The signed receipt still identifies SelectionPrompt.MODEL. Only the
+// outbound request takes the Flash ID from the last Words sync.
+internal fun directSelectionBody(selection: Selection, models: DeepSeekModels): String =
+    SelectionPrompt(selection).request().put("model", models.flash).toString()
 
 /** Called exclusively by the authorized Words provider. Never relay a client-supplied
  * prompt, key name or destination. The signed provider validates and owns the reading. */
@@ -63,12 +61,12 @@ internal fun relaySelection(ctx: Context, lang: String, extras: Bundle): Bundle 
         extras.getString("sentence") ?: return Bundle.EMPTY, extras.getInt("start", -1),
         extras.getString("translation"))
     if (looksSecret(selection.sentence) || selection.translation?.let(::looksSecret) == true) return Bundle.EMPTY
-    val body = directSelectionBody(selection)
     if (!pending.tryAcquire()) return Bundle.EMPTY
     App.instance.scope.launch {
         val content = try {
             if (!Keyring.allowed(ctx, WORDS)) null else Secrets.get(ctx)?.let { key ->
-                App.instance.engine.relaySelection(body, key)
+                val engine = App.instance.engine
+                engine.relaySelection(directSelectionBody(selection, engine.deepseekModels()), key)
             }
         } catch (_: Exception) { null }
         finally { pending.release() }

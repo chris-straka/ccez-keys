@@ -33,7 +33,7 @@ use std::fs;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard};
 
-pub use ai::{AnswerSink, AskReply, AskSource, ChatMessage, Fix, FixKind, FixPart};
+pub use ai::{AnswerSink, AskReply, AskSource, ChatMessage, DeepSeekModels, Fix, FixKind, FixPart};
 pub use convert::Conversion;
 pub use layout::{Key, KeyKind, Layout, Page, Row};
 pub use learn::{Card, Ruby, StripWord, WordStatus};
@@ -226,9 +226,13 @@ impl Engine {
 
     /// The AI with `key`, where the settings say it is (DeepSeek by default).
     fn ai(&self, key: &str) -> ccez_lang_core::ai::Ai {
-        let s = &self.lock().settings;
-        let text = |k: &str| s.get(k).and_then(|v| v.as_str()).unwrap_or("").to_string();
-        ccez_lang_core::ai::Ai::new(&text("ai.url"), &text("ai.model"), key)
+        let mut ai = {
+            let s = &self.lock().settings;
+            let text = |k: &str| s.get(k).and_then(|v| v.as_str()).unwrap_or("");
+            ccez_lang_core::ai::Ai::new(text("ai.url"), text("ai.model"), key)
+        };
+        ai.model = self.learn.statuses.deepseek_models().resolve(&ai.url, &ai.model);
+        ai
     }
 
     /// A quick answer (thinking off, no web): corrections, glosses, translations.
@@ -838,6 +842,13 @@ impl Engine {
     }
 
     // --- AI ---
+
+    /// The current provider IDs for authorized keyring replies and the fixed
+    /// Words relay. This is an in-memory snapshot, even before the first sync.
+    pub fn deepseek_models(&self) -> DeepSeekModels {
+        let m = self.learn.statuses.deepseek_models();
+        DeepSeekModels { flash: m.flash, pro: m.pro }
+    }
 
     /// `text`, written in the learning language `lang`, corrected; None when
     /// it needs nothing. Blocks: call off the main thread.
