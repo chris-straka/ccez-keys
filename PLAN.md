@@ -26,7 +26,8 @@ keep up to 360 characters around the selection and adjust its position.
 Use the Words entry, meaning and status. Save the same occurrence and
 displayed pair. Discard conflicts and retry interrupted saves for up to
 24 hours, separately from ordinary sync. Keep taps out of the save queue.
-Raw drafts and private fields stay out.
+Raw drafts and private fields stay out. Only an unavailable service can
+trigger a local Words hint on Android. Never save a hint.
 For a selection shared without context, send just the selection.
 
 # Launcher review storage, 2026-12-29

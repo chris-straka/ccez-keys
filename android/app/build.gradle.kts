@@ -132,6 +132,8 @@ dependencies {
     implementation(libs.compose.foundation)
     implementation(libs.compose.material3)
     implementation(libs.kotlinx.coroutines.android)
+    implementation("uk.ccez:words-client:0.3.0")
+    implementation("uk.ccez:words-offline:0.3.25")
     implementation("androidx.work:work-runtime:2.10.3")
     implementation("${libs.jna.get()}@aar")
     // The learning strip's translation, on the phone (a model per language).

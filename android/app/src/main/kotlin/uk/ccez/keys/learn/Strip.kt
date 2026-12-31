@@ -102,6 +102,7 @@ data class CardView(
     val furigana: List<Ruby> = emptyList(),
 ) {
     val canMark get() = !linked || preview != null
+    val provisional get() = linked && preview == null
     val pronunciation get() = marked ?: word
     val headword get() = preview?.word ?: card?.lemma?.ifEmpty { null } ?: lemma.ifEmpty { word }
     val headReading get() = card?.reading?.takeIf { it.isNotBlank() && it != headword }
@@ -679,11 +680,15 @@ class Strip(private val ui: UiState) {
                 ui.card?.opening === view.opening && ui.strip?.localOnly == false && cardCurrent(view, ui.strip, null)
             app.scope.launch {
                 if (!withContext(Dispatchers.Main) { current() }) return@launch
-                val result = Connect.previewOccurrence(app, lang, w.text, context, start.toUInt())
+                val reply = Connect.previewOccurrence(app, lang, w.text, context, start.toUInt())
+                val result = reply.reading
+                val hint = if (reply.unavailable && result == null && withContext(Dispatchers.Main) { current() }) {
+                    Connect.offlineHint(app, lang, w.text, context, start.toUInt())
+                } else null
                 // Only the book button exposes the dictionary, never the main gloss.
                 val book = result?.let { engine.wordCard(lang, it.word, "") }
                 val shown = view.copy(asking = false, preview = result, card = book,
-                    here = result?.meaning ?: "—", selectedStatus = result?.status ?: WordStatus.NEW)
+                    here = result?.meaning ?: hint ?: "—", selectedStatus = result?.status ?: WordStatus.NEW)
                     .withFurigana { app.assets.open("furigana.bin") }
                 withContext(Dispatchers.Main) {
                     if (current() && engine.wordsLinked()) ui.card = shown

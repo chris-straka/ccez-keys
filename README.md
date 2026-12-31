@@ -14,7 +14,9 @@ When linked to Words, tapping a word in a translation or camera line sends
 its spelling, position and displayed sentence to Words. Long sentences
 share up to 360 characters around the tap. Words returns one English meaning
 and the current status. Private fields, AI-disabled fields and original
-typing stay out of these requests.
+typing stay out of these requests. If the service is unavailable, Android
+can show a dim hint from the Words app on your phone. Learning and Known
+wait for a confirmed meaning.
 
 The [review line](docs/layout.html#review-typing) shows due words first.
 When you're caught up, it cycles through your other Learning words.

@@ -191,10 +191,10 @@ fun BoxScope.CardOverlay(c: CardView, ui: UiState, typist: Typist) = key(c.openi
                     Crossfade(c.here, animationSpec = tween(200), label = "gloss") { here ->
                         Column(Modifier.fillMaxWidth(), horizontalAlignment = edge, verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                if (here != null || c.asking) Icon(
+                                if ((here != null && !c.provisional) || c.asking) Icon(
                                     Icons.spark, "AI", tint = if (here != null) Accent else Secondary, modifier = Modifier.size(15.dp),
                                 )
-                                (here ?: meanings.firstOrNull()?.takeUnless { c.linked })?.let { Text(it, color = Ink, fontSize = 17.sp, lineHeight = 22.sp, textAlign = align) }
+                                (here ?: meanings.firstOrNull()?.takeUnless { c.linked })?.let { Text(it, color = if (c.provisional) Secondary else Ink, fontSize = 17.sp, lineHeight = 22.sp, textAlign = align) }
                             }
                             if (here != null) c.note?.let { Text(it, color = Secondary, fontSize = 14.sp, textAlign = align) }
                         }

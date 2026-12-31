@@ -21,6 +21,13 @@ pub struct OccurrenceReading {
     pub status: WordStatus,
 }
 
+/// Only transport failures may show an unconfirmed, display-only hint.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct OccurrencePreview {
+    pub reading: Option<OccurrenceReading>,
+    pub unavailable: bool,
+}
+
 impl From<Reading> for OccurrenceReading {
     fn from(r: Reading) -> Self {
         Self {
@@ -141,26 +148,41 @@ impl Engine {
         !self.local_vocabulary()
     }
 
-    pub fn preview_occurrence(
+    pub fn preview_outcome(
         &self,
         lang: String,
         term: String,
         line: String,
         start: u32,
-    ) -> Option<OccurrenceReading> {
+    ) -> OccurrencePreview {
+        let refused = OccurrencePreview {
+            reading: None,
+            unavailable: false,
+        };
         let server = self
             .lock()
             .settings
             .get("words.server")
-            .and_then(|s| s.as_str())?
+            .and_then(|s| s.as_str())
+            .unwrap_or("")
             .trim()
             .to_owned();
         if server.is_empty() {
-            return None;
+            return refused;
         }
-        let request = span(lang, term, &line, start)?;
-        let result = self.learn.block_on(request.send(&server)).ok()?;
-        Some(self.display_reading(&request, result))
+        let Some(request) = span(lang, term, &line, start) else {
+            return refused;
+        };
+        match self.learn.block_on(request.send(&server)) {
+            Ok(result) => OccurrencePreview {
+                reading: Some(self.display_reading(&request, result)),
+                unavailable: false,
+            },
+            Err(e) => OccurrencePreview {
+                reading: None,
+                unavailable: e.retryable(),
+            },
+        }
     }
 
     // The paired keyboard uses the exact same request and response as direct HTTPS.
@@ -314,6 +336,16 @@ pub(crate) fn review_endpoint(server: &str, name: &str) -> Option<Url> {
 }
 
 impl Engine {
+    pub fn preview_occurrence(
+        &self,
+        lang: String,
+        term: String,
+        line: String,
+        start: u32,
+    ) -> Option<OccurrenceReading> {
+        self.preview_outcome(lang, term, line, start).reading
+    }
+
     pub(crate) fn local_vocabulary(&self) -> bool {
         self.lock()
             .settings
@@ -468,7 +500,13 @@ mod tests {
         let server = format!("http://{}", listener.local_addr().unwrap());
         let mock = std::thread::spawn(move || {
             let mut received = Vec::new();
-            for code in ["200 OK", "503 Unavailable", "409 Conflict"] {
+            for code in [
+                "200 OK",
+                "503 Unavailable",
+                "409 Conflict",
+                "422 Rejected",
+                "503 Unavailable",
+            ] {
                 let (mut stream, _) = listener.accept().unwrap();
                 let mut reader = BufReader::new(&stream);
                 let mut line = String::new();
@@ -518,6 +556,10 @@ mod tests {
         assert!(!e.send_selections(&server));
         assert_eq!(e.pending_selections().len(), 1);
         assert!(e.send_selections(&server));
+        assert!(e.pending_selections().is_empty());
+        let ask = || e.preview_outcome("fr".into(), "sens".into(), line.into(), 3);
+        assert!(!ask().unavailable);
+        assert!(ask().unavailable);
         assert!(e.pending_selections().is_empty());
         let got = mock.join().unwrap();
         assert!(got[0].get("status").is_none());

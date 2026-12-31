@@ -10,6 +10,8 @@ import android.security.keystore.KeyProperties
 import android.util.Base64
 import android.util.AtomicFile
 import org.json.JSONObject
+import uk.ccez.keys.core.OccurrencePreview
+import uk.ccez.words.client.OfflineWords
 import java.io.ByteArrayOutputStream
 import java.io.DataInputStream
 import java.io.File
@@ -199,13 +201,22 @@ object Connect {
     }
 
     /** Use the same transport for a tap as for its save. Never fall through a failed pairing. */
-    fun previewOccurrence(app: App, lang: String, term: String, line: String, start: UInt): uk.ccez.keys.core.OccurrenceReading? {
-        if (!paired(app)) return app.engine.previewOccurrence(lang, term, line, start)
-        val body = app.engine.previewBody(lang, term, line, start) ?: return null
+    fun previewOccurrence(app: App, lang: String, term: String, line: String, start: UInt): OccurrencePreview {
+        if (!paired(app)) return app.engine.previewOutcome(lang, term, line, start)
+        val body = app.engine.previewBody(lang, term, line, start) ?: return OccurrencePreview(null, false)
         val request = JSONObject().put("op", "sync").put("action", "preview-selection").put("body", body)
-        val reply = link(app)?.request(app, request) ?: return null
-        if (reply.optString("status") != "ok") return null
-        return app.engine.previewReply(body, reply.optString("body"))
+        val reply = link(app)?.request(app, request) ?: return OccurrencePreview(null, true)
+        return when (reply.optString("status")) {
+            "ok" -> OccurrencePreview(app.engine.previewReply(body, reply.optString("body")), false)
+            "unavailable" -> OccurrencePreview(null, true)
+            else -> OccurrencePreview(null, false)
+        }
+    }
+
+    /** Only an unavailable tap gets this display-only hint. Share exactly the same bounded sentence. */
+    suspend fun offlineHint(app: App, lang: String, term: String, line: String, start: UInt): String? {
+        val cue = JSONObject(app.engine.previewBody(lang, term, line, start) ?: return null)
+        return OfflineWords.hint(app, cue.getString("lang"), cue.getString("term"), cue.getString("sentence"), cue.getInt("start"))
     }
 
     // Internal to Keys. Neither the keyring nor a peer Mac exposes this operation.

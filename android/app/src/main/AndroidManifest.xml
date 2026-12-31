@@ -18,6 +18,7 @@
     <uses-permission android:name="android.permission.HIDE_OVERLAY_WINDOWS" />
 
     <queries>
+        <provider android:authorities="uk.ccez.words.lookup" />
         <!-- ccez-whisper handles held dictation and missing offline speech packs. -->
         <package android:name="uk.ccez.whisper" />
         <intent>

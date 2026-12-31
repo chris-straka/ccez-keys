@@ -197,7 +197,7 @@ class CameraActivity : ComponentActivity() {
                     }
                 }
             }
-            meaning?.let { (word, m) -> Text("$word  ·  $m", color = Colors.accent, fontSize = 13.sp) }
+            meaning?.let { (word, m) -> Text("$word  ·  $m", color = if (App.instance.engine.wordsLinked() && preview == null) Colors.muted else Colors.accent, fontSize = 13.sp) }
             r.translation?.let { Text(it, color = Colors.muted, fontSize = 13.sp, maxLines = 3) }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(Langs.of(this@CameraActivity, r.lang)?.flag ?: r.lang, fontSize = 20.sp)
@@ -351,12 +351,17 @@ class CameraActivity : ComponentActivity() {
             if (e.wordsLinked()) {
                 if (!allowed(r)) return@launch
                 meaning = w.text to "…"
-                val result = withContext(Dispatchers.IO) {
+                val reply = withContext(Dispatchers.IO) {
                     Connect.previewOccurrence(App.instance, lang, w.text, picked.sentence, picked.start)
                 }
                 if (tap !== picked || read !== r || !e.wordsLinked()) return@launch
+                val result = reply.reading
+                val hint = if (result == null && reply.unavailable) {
+                    Connect.offlineHint(App.instance, lang, w.text, picked.sentence, picked.start)
+                } else null
+                if (tap !== picked || read !== r || !e.wordsLinked()) return@launch
                 preview = result
-                meaning = (result?.word ?: w.text) to (result?.meaning ?: "—")
+                meaning = (result?.word ?: w.text) to (result?.meaning ?: hint ?: "—")
                 return@launch
             }
             val card = e.wordCard(lang, w.text, w.lemma)
