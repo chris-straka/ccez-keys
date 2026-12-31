@@ -18,6 +18,7 @@ pub mod review;
 pub mod ruby;
 mod selection;
 mod occurrence;
+mod shared;
 pub use occurrence::{OccurrencePreview, OccurrenceReading};
 pub mod settings;
 pub mod swipe;

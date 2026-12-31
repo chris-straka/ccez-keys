@@ -26,8 +26,14 @@ keep up to 360 characters around the selection and adjust its position.
 Use the Words entry, meaning and status. Save the same occurrence and
 displayed pair. Discard conflicts and retry interrupted saves for up to
 24 hours, separately from ordinary sync. Keep taps out of the save queue.
-Raw drafts and private fields stay out. Only an unavailable service can
-trigger a local Words hint on Android. Never save a hint.
+Raw drafts and private fields stay out. After a retryable service failure,
+use the Words Android adapter once per explicit tap. Only the signed Words
+provider can request the fixed DeepSeek selection prompt through a keyring
+grant. No raw key access. Never use a local model or dictionary hint as a save
+guard. Reconcile direct answers with Words before replay, preserving the pair
+and time. Drop a conflicting edit and invalidate the rejected reading.
+Use Words dictionary packs by read-only handle when available. Keep the
+typing converters, Japanese pitch data and analyser local.
 For a selection shared without context, send just the selection.
 
 # Launcher review storage, 2026-12-29
@@ -101,6 +107,9 @@ For a selection shared without context, send just the selection.
   full phrase at a pause or Done. Discard unconfirmed previews on an empty
   final result. Only completed phrases can arm auto-send. Reduce stumbles
   without a separate rewrite or shortening step. Keep model names off the panel.
+- Have the signed Models app read the verified Nano file held by Keys.
+  Prepare one decoder per recording session. If Models is missing or cannot
+  prepare Nano, bind the private decoder instead. Never race the two.
 - When Cohere is unavailable at startup, try Android's on-device recognizer,
   then ccez-whisper. A failed Cohere decode retries the same recording
   with ccez-whisper. The Tools mic chooses ccez-whisper directly.

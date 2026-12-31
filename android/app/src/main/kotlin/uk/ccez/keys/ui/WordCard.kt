@@ -37,6 +37,8 @@ import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
 import kotlin.math.abs
 import uk.ccez.keys.Typist
+import uk.ccez.keys.Connect
+import uk.ccez.keys.learn.cardCurrent
 import uk.ccez.keys.UiState
 import uk.ccez.keys.core.WordStatus
 import uk.ccez.keys.learn.CardView
@@ -96,6 +98,16 @@ internal fun WordAudio(selection: (() -> Unit)? = null, play: () -> Unit) {
 
 @Composable
 fun BoxScope.CardOverlay(c: CardView, ui: UiState, typist: Typist) = key(c.opening) {
+    if (c.offline != null && c.start != null && c.context != null) {
+        LaunchedEffect(c.opening) {
+            Connect.corrections(c.lang, c.word, c.context, c.start, current = {
+                !ui.password && !ui.privatePreview && ui.card?.opening === c.opening &&
+                    ui.strip?.localOnly == false && cardCurrent(c, ui.strip, null)
+            }) { corrected ->
+                ui.card = ui.card?.copy(offline = corrected, here = corrected.meaning)
+            }
+        }
+    }
     val units = remember(c.pronunciation) { inspectWord(c.lang, c.pronunciation) }
     var inspecting by remember { mutableStateOf(false) }
     var more by remember { mutableStateOf(false) }

@@ -33,6 +33,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import uk.ccez.keys.App
 import uk.ccez.keys.Connect
+import uk.ccez.words.client.OfflineWords
 
 suspend fun <T> Task<T>.await(): T = suspendCancellableCoroutine { cont ->
     addOnSuccessListener { cont.resume(it) }
@@ -134,6 +135,9 @@ object Translator {
 object Dictionaries {
     private const val BASE = "https://github.com/chris-straka/ccez-lang-core/releases/download/dictionaries/"
     private val ONE = Mutex()
+    // Prefer the shared pack over an older private copy once per process.
+    // Never ask the provider on every keystroke.
+    private val checked = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
     private var sums: Map<String, String>? = null
     /** Languages whose download failed, and when: tried again after a while (the phone may have been offline). */
     private val failed = java.util.concurrent.ConcurrentHashMap<String, Long>()
@@ -158,11 +162,16 @@ object Dictionaries {
     /** Fetches and installs `lang`'s dictionary unless it's there. True when it was installed just now. */
     suspend fun ensure(lang: String): Boolean {
         val engine = App.instance.engine
-        if (complete(lang) || gaveUp(lang)) return false
+        if ((lang in checked && complete(lang)) || gaveUp(lang)) return false
         ONE.withLock {
-            if (complete(lang) || gaveUp(lang)) return false
+            if ((lang in checked && complete(lang)) || gaveUp(lang)) return false
             val started = System.nanoTime()
             try {
+                val shared = OfflineWords.pack(App.instance, lang)?.use {
+                    engine.attachDictionary(lang, it.fd)
+                } == true
+                checked += lang
+                if (complete(lang)) return shared
                 val sums = sums ?: fetchSums().also { sums = it }
                 // Only the main file when just the converter is missing.
                 val wanted = files(lang).filter { it in sums }.let { all -> if (engine.dictionaryReady(lang)) all.take(1) else all }
@@ -181,7 +190,7 @@ object Dictionaries {
                         name == "ipadic.zip" -> unzip(file, File(engine.dictionaryDir(), "ipadic"))
                         name == "ja-pitch.tsv.gz" -> engine.installPitch(file.path)
                         else -> {
-                            if (!engine.dictionaryReady(lang)) engine.installDictionary(lang, file.path)
+                            if (!shared && !engine.dictionaryReady(lang)) engine.installDictionary(lang, file.path)
                             if (converts(lang)) {
                                 val freq = App.instance.assets.open("words/$lang.txt").bufferedReader().readText()
                                 engine.buildConverter(lang, file.path, freq)
@@ -424,12 +433,18 @@ object WordSync {
     suspend fun syncNow() = rounds.withLock {
         val app = App.instance
         if (!enabled(app)) return@withLock org.json.JSONObject().put("via", "disabled")
-        val result = if (Connect.paired(app)) {
-            Connect.syncWords(app, from(app))
-        } else {
-            val n = app.engine.syncWords(from(app))
-            org.json.JSONObject().put("via", "direct").put("words", n.toLong())
+        Connect.syncProofs(app)
+        val result = try {
+            if (Connect.paired(app)) {
+                Connect.syncWords(app, from(app))
+            } else {
+                val n = app.engine.syncWords(from(app))
+                org.json.JSONObject().put("via", "direct").put("words", n.toLong())
+            }
+        } finally {
+            Connect.invalidateConflicts(app)
         }
+        check(app.engine.pendingProofs().isEmpty()) { "Selection pending" }
         last = System.currentTimeMillis()
         synced.value++
         app.log("info", "words-sync", "via" to result.getString("via"), "came" to result.getLong("words"))

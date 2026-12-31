@@ -16,6 +16,16 @@ import uk.ccez.keys.core.Ruby
 import uk.ccez.keys.core.StripWord
 import uk.ccez.keys.core.WordStatus
 import uk.ccez.keys.ui.Langs
+import uk.ccez.words.client.OfflineAnswer
+
+/** A guard can reject an edit, never set its status. Direct results must first
+ * be reconciled by Words. Dictionary and local model guesses stay display-only. */
+internal fun OfflineAnswer?.saveGuard(): OccurrenceReading? {
+    val answer = this ?: return null
+    if (answer.source != "cache" && answer.source != "direct") return null
+    val word = answer.word?.takeIf { it.isNotBlank() } ?: return null
+    return OccurrenceReading(word, answer.meaning, WordStatus.NEW)
+}
 
 /** What the learning strip shows. */
 data class StripView(
@@ -98,13 +108,14 @@ data class CardView(
     val selectedStatus: WordStatus? = null,
     val linked: Boolean = false,
     val preview: OccurrenceReading? = null,
+    val offline: OfflineAnswer? = null,
     val marked: String? = null,
     val furigana: List<Ruby> = emptyList(),
 ) {
-    val canMark get() = !linked || preview != null
+    val canMark get() = !linked || preview != null || offline.saveGuard() != null
     val provisional get() = linked && preview == null
     val pronunciation get() = marked ?: word
-    val headword get() = preview?.word ?: card?.lemma?.ifEmpty { null } ?: lemma.ifEmpty { word }
+    val headword get() = preview?.word ?: offline?.word ?: card?.lemma?.ifEmpty { null } ?: lemma.ifEmpty { word }
     val headReading get() = card?.reading?.takeIf { it.isNotBlank() && it != headword }
         ?: reading.takeUnless { lang == "ja" && headword != word }.orEmpty()
 }
@@ -221,6 +232,7 @@ class Strip(private val ui: UiState) {
 
     private var polite = false
     private var refineJob: Job? = null
+    private var selectionJob: Job? = null
     @Volatile private var field = 0L
     private val mac = java.util.Collections.synchronizedMap(object : LinkedHashMap<String, String>(64, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, String>?) = size > 64
@@ -228,6 +240,7 @@ class Strip(private val ui: UiState) {
 
     fun leaveField() {
         Speaker.stop()
+        selectionJob?.cancel()
         ai = false
         field++
         source = ""
@@ -650,6 +663,7 @@ class Strip(private val ui: UiState) {
     }
 
     fun open(lang: String, w: StripWord) {
+        selectionJob?.cancel()
         if (ui.privatePreview || ui.password) return
         val segment = ui.strip?.takeUnless { it.localOnly }?.segment(lang) ?: return
         val at = segment.words.indexOfFirst { it === w }
@@ -678,7 +692,7 @@ class Strip(private val ui: UiState) {
             pronounce(marked ?: w.text, lang, Speech.Automatic)
             fun current() = openedIn == field && ai && !ui.privatePreview && !ui.password &&
                 ui.card?.opening === view.opening && ui.strip?.localOnly == false && cardCurrent(view, ui.strip, null)
-            app.scope.launch {
+            selectionJob = app.scope.launch {
                 if (!withContext(Dispatchers.Main) { current() }) return@launch
                 val reply = Connect.previewOccurrence(app, lang, w.text, context, start.toUInt())
                 val result = reply.reading
@@ -687,8 +701,8 @@ class Strip(private val ui: UiState) {
                 } else null
                 // Only the book button exposes the dictionary, never the main gloss.
                 val book = result?.let { engine.wordCard(lang, it.word, "") }
-                val shown = view.copy(asking = false, preview = result, card = book,
-                    here = result?.meaning ?: hint ?: "—", selectedStatus = result?.status ?: WordStatus.NEW)
+                val shown = view.copy(asking = false, preview = result, offline = hint, card = book,
+                    here = result?.meaning ?: hint?.meaning ?: "—", selectedStatus = result?.status ?: WordStatus.NEW)
                     .withFurigana { app.assets.open("furigana.bin") }
                 withContext(Dispatchers.Main) {
                     if (current() && engine.wordsLinked()) ui.card = shown
@@ -728,7 +742,11 @@ class Strip(private val ui: UiState) {
             val start = card.start ?: return
             if (ui.strip?.takeUnless { it.localOnly }?.segment(lang)?.text != line) return
             if (card.linked != engine.wordsLinked() || !card.canMark) return
-            if (!engine.saveWithPreview(lang, card.word, line, start, status, card.preview)) return
+            val guard = card.preview ?: card.offline.saveGuard()
+            val saved = if (card.offline?.source == "direct" && guard != null) {
+                engine.saveDirectPreview(lang, card.word, line, start, status, guard)
+            } else engine.saveWithPreview(lang, card.word, line, start, status, guard)
+            if (!saved) return
         }
         WordSync.soon(0)
         if (status == WordStatus.KNOWN && ui.strip?.lang == lang) {

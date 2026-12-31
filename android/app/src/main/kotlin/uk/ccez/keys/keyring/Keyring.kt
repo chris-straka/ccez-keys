@@ -53,6 +53,22 @@ class Provider : ContentProvider() {
             finally { Binder.restoreCallingIdentity(identity) }
         }
         val pkg = Keyring.caller(ctx, uid, callingPackage) ?: throw SecurityException("unknown caller")
+        if (method == "v1.nano" || method == "v1.selection") {
+            if (Build.VERSION.SDK_INT < 28 || callingPackage != pkg ||
+                ctx.getSystemService(UserManager::class.java)?.isUserUnlocked != true) return Bundle.EMPTY
+            val digest = Keyring.digest(ctx, pkg)
+            val identity = Binder.clearCallingIdentity()
+            return try {
+                when {
+                    method == "v1.nano" && arg == null && extras == null && trustedModels(pkg, digest) ->
+                        nanoWeights(ctx)
+                    method == "v1.selection" && arg != null && extras != null &&
+                        trustedWords(pkg, digest, Keyring.allowed(ctx, pkg)) -> relaySelection(ctx, arg, extras)
+                    else -> Bundle.EMPTY
+                }
+            } catch (_: Exception) { Bundle.EMPTY }
+            finally { Binder.restoreCallingIdentity(identity) }
+        }
         if (method == "connect") {
             if (Build.VERSION.SDK_INT < 27 || extras == null ||
                 ctx.getSystemService(UserManager::class.java)?.isUserUnlocked != true) return Bundle()
@@ -148,6 +164,8 @@ object Keyring {
 
     /** Fills [out] for [pkg]'s ask for [provider]'s key; returns the status. */
     fun answer(ctx: Context, pkg: String, provider: String, out: Bundle): String {
+        // Allowing Words authorizes the selection relay only.
+        if (pkg == WORDS) return "denied"
         if (ctx.getSystemService(UserManager::class.java)?.isUserUnlocked == false) return "locked"
         if (denied(ctx, pkg)) return "denied"
         if (!allowed(ctx, pkg)) return "approve"

@@ -73,6 +73,7 @@ import uk.ccez.keys.learn.Dictionaries
 import uk.ccez.keys.learn.Speaker
 import uk.ccez.keys.learn.Translator
 import uk.ccez.keys.learn.await
+import uk.ccez.keys.learn.saveGuard
 import uk.ccez.keys.ui.Langs
 
 /**
@@ -97,6 +98,8 @@ class CameraActivity : ComponentActivity() {
     }
     private var tap: Tap? = null
     private var preview: uk.ccez.keys.core.OccurrenceReading? = null
+    private var fallback: uk.ccez.words.client.OfflineAnswer? = null
+    private var selectionJob: kotlinx.coroutines.Job? = null
     private var meaning by mutableStateOf<Pair<String, String>?>(null)
     private fun allowed(r: Read) = intent.getBooleanExtra("vocabulary", false) && !uk.ccez.keys.core.looksSecret(r.text)
 
@@ -183,9 +186,15 @@ class CameraActivity : ComponentActivity() {
                                             val picked = Tap(r, line, index)
                                             val e = App.instance.engine
                                             val sameTap = tap?.let { it.read === r && it.line === line && it.index == index } == true
-                                            val expected = preview.takeIf { sameTap }
-                                            if (allowed(r) && (!e.wordsLinked() || !sameTap || expected != null)
-                                                && e.saveWithPreview(r.lang, w.text, picked.sentence, picked.start, WordStatus.LEARNING, expected)) {
+                                            val expected = if (sameTap) preview ?: fallback.saveGuard() else null
+                                            val saved = when {
+                                                !allowed(r) -> false
+                                                e.wordsLinked() && sameTap && expected == null -> false
+                                                fallback?.source == "direct" && expected != null ->
+                                                    e.saveDirectPreview(r.lang, w.text, picked.sentence, picked.start, WordStatus.LEARNING, expected)
+                                                else -> e.saveWithPreview(r.lang, w.text, picked.sentence, picked.start, WordStatus.LEARNING, expected)
+                                            }
+                                            if (saved) {
                                                 uk.ccez.keys.learn.WordSync.soon(0)
                                                 reRead()
                                             }
@@ -319,6 +328,8 @@ class CameraActivity : ComponentActivity() {
         val translation = if (lang != def) Translator.translate(text.replace('\n', ' '), lang, def) else null
         tap = null
         preview = null
+        fallback = null
+        selectionJob?.cancel()
         meaning = null
         read = Read(lang, lines, text, translation)
         busy = false
@@ -345,8 +356,10 @@ class CameraActivity : ComponentActivity() {
         val w = picked.word
         tap = picked
         preview = null
+        fallback = null
+        selectionJob?.cancel()
         meaning = null
-        scope.launch {
+        selectionJob = scope.launch {
             val e = App.instance.engine
             if (e.wordsLinked()) {
                 if (!allowed(r)) return@launch
@@ -354,14 +367,20 @@ class CameraActivity : ComponentActivity() {
                 val reply = withContext(Dispatchers.IO) {
                     Connect.previewOccurrence(App.instance, lang, w.text, picked.sentence, picked.start)
                 }
-                if (tap !== picked || read !== r || !e.wordsLinked()) return@launch
+                if (tap !== picked || read !== r || !e.wordsLinked() || !allowed(r)) return@launch
                 val result = reply.reading
                 val hint = if (result == null && reply.unavailable) {
                     Connect.offlineHint(App.instance, lang, w.text, picked.sentence, picked.start)
                 } else null
                 if (tap !== picked || read !== r || !e.wordsLinked()) return@launch
                 preview = result
-                meaning = (result?.word ?: w.text) to (result?.meaning ?: hint ?: "—")
+                fallback = hint
+                meaning = (result?.word ?: hint?.word ?: w.text) to (result?.meaning ?: hint?.meaning ?: "—")
+                if (hint != null) Connect.corrections(lang, w.text, picked.sentence, picked.start,
+                    current = { tap === picked && read === r && allowed(r) }) { corrected ->
+                    fallback = corrected
+                    meaning = (corrected.word ?: w.text) to corrected.meaning
+                }
                 return@launch
             }
             val card = e.wordCard(lang, w.text, w.lemma)

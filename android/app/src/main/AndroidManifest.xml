@@ -19,7 +19,8 @@
 
     <queries>
         <provider android:authorities="uk.ccez.words.lookup" />
-        <!-- ccez-whisper handles held dictation and missing offline speech packs. -->
+        <package android:name="uk.ccez.words" />
+        <!-- Models shares Keys' offline Nano file and supports explicit Whisper dictation. -->
         <package android:name="uk.ccez.whisper" />
         <intent>
             <action android:name="android.speech.RecognitionService" />

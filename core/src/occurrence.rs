@@ -92,16 +92,36 @@ fn span(lang: String, term: String, line: &str, start: u32) -> Option<Selection>
     Selection::new(&lang, &term, &sentence, left.encode_utf16().count())
 }
 
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
+struct Queued {
+    // These fields are private to the on-disk queue. Selection.body() remains
+    // the only wire representation, including when restoring old edits.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    origin: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pending_proof: bool,
+    #[serde(flatten)]
+    edit: Selection,
+}
+
+impl std::ops::Deref for Queued {
+    type Target = Selection;
+    fn deref(&self) -> &Selection {
+        &self.edit
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct Queue {
-    edits: Vec<Selection>,
+    edits: Vec<Queued>,
+    conflicts: Vec<String>,
     // In memory only, so subsequent taps can undo a confirmed change.
     confirmed: VecDeque<(Selection, String)>,
 }
 
 impl Queue {
     pub fn load(dir: &Path) -> Self {
-        let edits: Vec<Selection> = fs::read(dir.join("selection-queue.json"))
+        let edits: Vec<Queued> = fs::read(dir.join("selection-queue.json"))
             .ok()
             .and_then(|b| serde_json::from_slice(&b).ok())
             .unwrap_or_default();
@@ -227,10 +247,44 @@ impl Engine {
         choice: WordStatus,
         preview: Option<OccurrenceReading>,
     ) -> bool {
+        self.queue_preview(lang, term, line, start, choice, preview, false)
+    }
+
+    /// A direct reading is only a save guard. Try to reconcile its signed
+    /// receipt before replay. The server decides whether the edit can apply.
+    pub fn save_direct_preview(
+        &self,
+        lang: String,
+        term: String,
+        line: String,
+        start: u32,
+        choice: WordStatus,
+        preview: OccurrenceReading,
+    ) -> bool {
+        self.queue_preview(lang, term, line, start, choice, Some(preview), true)
+    }
+}
+
+impl Engine {
+    #[allow(clippy::too_many_arguments)]
+    fn queue_preview(
+        &self,
+        lang: String,
+        term: String,
+        line: String,
+        start: u32,
+        choice: WordStatus,
+        preview: Option<OccurrenceReading>,
+        pending_proof: bool,
+    ) -> bool {
         let Some(span) = span(lang, term, &line, start) else {
             return false;
         };
-        if self.local_vocabulary() {
+        let origin = self.words_origin();
+        if origin.is_empty() {
+            if pending_proof {
+                return false;
+            }
             self.learn
                 .statuses
                 .set(&span.lang, &span.term, choice.into());
@@ -253,14 +307,21 @@ impl Engine {
         if q.edits.len() >= 256 {
             return false;
         }
-        q.edits.push(edit);
+        q.edits.push(Queued {
+            origin: Some(origin),
+            edit,
+            pending_proof,
+        });
         if q.persist(&self.dir).is_err() {
             q.edits = previous;
             return false;
         }
         true
     }
+}
 
+#[uniffi::export]
+impl Engine {
     pub fn occurrence_status(
         &self,
         lang: String,
@@ -293,12 +354,51 @@ impl Engine {
     }
 
     pub fn pending_selections(&self) -> Vec<String> {
-        if self.local_vocabulary() {
-            return vec![];
+        self.pending_at(&self.words_origin(), false)
+    }
+
+    pub fn pending_proofs(&self) -> Vec<String> {
+        self.pending_at(&self.words_origin(), true)
+    }
+
+    pub fn reconcile_proof(&self, body: String, word: String, meaning: String) -> bool {
+        let Ok(edit) = serde_json::from_str::<Selection>(&body) else {
+            return false;
+        };
+        if edit.expected_word.as_deref() != Some(&word)
+            || edit.expected_meaning.as_deref() != Some(&meaning)
+        {
+            return self.finish_edit(edit, None);
         }
         let mut q = self.occurrences.lock().unwrap_or_else(|e| e.into_inner());
-        q.expire(&self.dir);
-        q.edits.iter().filter_map(|e| e.body().ok()).collect()
+        if let Some(i) = q
+            .edits
+            .iter()
+            .position(|e| e.pending_proof && e.edit == edit)
+        {
+            q.edits[i].pending_proof = false;
+            if q.persist(&self.dir).is_err() {
+                q.edits[i].pending_proof = true;
+                return false;
+            }
+        }
+        true
+    }
+
+    pub fn take_selection_conflicts(&self) -> Vec<String> {
+        let mut q = self.occurrences.lock().unwrap_or_else(|e| e.into_inner());
+        std::mem::take(&mut q.conflicts)
+    }
+
+    pub fn conflict_selection(&self, body: String) -> bool {
+        if !self.reject_selection(body.clone()) {
+            return false;
+        }
+        let mut q = self.occurrences.lock().unwrap_or_else(|e| e.into_inner());
+        if q.conflicts.len() < 256 {
+            q.conflicts.push(body);
+        }
+        true
     }
 
     pub fn confirm_selection(&self, body: String, reply: String) -> bool {
@@ -307,7 +407,7 @@ impl Engine {
         };
         match edit.reading(&reply) {
             Ok(r) => self.finish_edit(edit, Some(r.word)),
-            Err(Error::Conflict) => self.finish_edit(edit, None),
+            Err(Error::Conflict) => self.conflict_selection(body),
             Err(_) => false,
         }
     }
@@ -347,13 +447,32 @@ impl Engine {
     }
 
     pub(crate) fn local_vocabulary(&self) -> bool {
+        self.words_origin().is_empty()
+    }
+
+    fn words_origin(&self) -> String {
         self.lock()
             .settings
             .get("words.server")
             .and_then(|s| s.as_str())
             .unwrap_or("")
             .trim()
-            .is_empty()
+            .to_owned()
+    }
+
+    fn pending_at(&self, origin: &str, proof: bool) -> Vec<String> {
+        if origin.is_empty() {
+            return vec![];
+        }
+        let mut q = self.occurrences.lock().unwrap_or_else(|e| e.into_inner());
+        q.expire(&self.dir);
+        q.edits
+            .iter()
+            .filter(|e| {
+                e.pending_proof == proof && e.origin.as_deref().is_none_or(|host| host == origin)
+            })
+            .filter_map(|e| e.body().ok())
+            .collect()
     }
     fn display_reading(&self, request: &Selection, result: Reading) -> OccurrenceReading {
         let mut view = OccurrenceReading::from(result);
@@ -376,7 +495,7 @@ impl Engine {
 
     fn finish_edit(&self, edit: Selection, word: Option<String>) -> bool {
         let mut q = self.occurrences.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(i) = q.edits.iter().position(|e| e == &edit) {
+        if let Some(i) = q.edits.iter().position(|e| e.edit == edit) {
             q.edits.remove(i);
             q.confirmed.retain(|(s, _)| !same(s, &edit));
             if let Some(word) = word {
@@ -389,7 +508,7 @@ impl Engine {
     }
 
     pub(crate) fn send_selections(&self, server: &str) -> bool {
-        let edits = self.pending_selections();
+        let edits = self.pending_at(server.trim(), false);
         self.learn.block_on(async {
             for body in edits {
                 let Ok(edit) = serde_json::from_str::<Selection>(&body) else {
@@ -397,6 +516,12 @@ impl Engine {
                 };
                 let word = match edit.send(server).await {
                     Ok(r) => Some(r.word),
+                    Err(Error::Conflict) => {
+                        if !self.conflict_selection(body) {
+                            return false;
+                        }
+                        continue;
+                    }
                     Err(e) if e.retryable() => return false,
                     Err(_) => None,
                 };
@@ -412,6 +537,49 @@ impl Engine {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn direct_reading_waits_for_the_same_pair_even_after_restart() {
+        let dir = std::env::temp_dir().join(format!("keys-proof-{}", std::process::id()));
+        let open = || Engine::new(dir.to_string_lossy().into());
+        let engine = open();
+        engine
+            .set_setting("words.server".into(), r#""https://example.test""#.into())
+            .unwrap();
+        let reading = OccurrenceReading {
+            word: "sens".into(),
+            meaning: "meaning".into(),
+            status: WordStatus::New,
+        };
+        let save = |e: &Engine| {
+            e.save_direct_preview(
+                "fr".into(),
+                "sens".into(),
+                "Le sens du mot.".into(),
+                3,
+                WordStatus::Learning,
+                reading.clone(),
+            )
+        };
+        assert!(save(&engine));
+        let body = engine.pending_proofs().pop().unwrap();
+        assert!(!body.contains("proof"));
+        assert!(!body.contains("origin"));
+        assert!(engine.pending_at("https://other.test", true).is_empty());
+        assert!(engine.pending_selections().is_empty());
+        drop(engine);
+        let engine = open();
+        assert_eq!(engine.pending_proofs(), vec![body.clone()]);
+        assert!(engine.reconcile_proof(body.clone(), "sens".into(), "meaning".into()));
+        assert_eq!(engine.pending_selections(), vec![body.clone()]);
+        assert!(engine.conflict_selection(body.clone()));
+        assert_eq!(engine.take_selection_conflicts(), vec![body]);
+        assert!(save(&engine));
+        let next = engine.pending_proofs().pop().unwrap();
+        assert!(engine.reconcile_proof(next, "sentir".into(), "feel".into()));
+        assert!(engine.pending_proofs().is_empty());
+        assert!(engine.pending_selections().is_empty());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
     #[test]
     fn regional_languages_use_the_shared_vocabulary_and_original_script() {
         let s = span("zh-Hant".into(), "火車".into(), "坐火車。", 1).unwrap();

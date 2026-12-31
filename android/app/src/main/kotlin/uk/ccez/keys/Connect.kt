@@ -9,9 +9,16 @@ import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
 import android.util.AtomicFile
+import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.conflate
 import org.json.JSONObject
 import uk.ccez.keys.core.OccurrencePreview
+import uk.ccez.words.client.OfflineAnswer
 import uk.ccez.words.client.OfflineWords
+import uk.ccez.words.client.Reading
+import uk.ccez.words.client.Selection
 import java.io.ByteArrayOutputStream
 import java.io.DataInputStream
 import java.io.File
@@ -151,7 +158,11 @@ object Connect {
                 val wire = c.iv + c.doFinal(q.put("time", System.currentTimeMillis()).toString().toByteArray())
                 conn.setFixedLengthStreamingMode(wire.size)
                 conn.outputStream.use { it.write(wire) }
-                require(conn.responseCode == 200)
+                val status = conn.responseCode
+                if (q.optString("action") == "preview-selection" && status != 200 &&
+                    status !in 500..599 && status != 408 && status != 429)
+                    return JSONObject().put("status", "rejected")
+                require(status == 200)
                 val limit = when (q.getString("op")) {
                     "next" -> 17*1024*1024
                     "voice" -> 3*1024*1024
@@ -205,7 +216,8 @@ object Connect {
         if (!paired(app)) return app.engine.previewOutcome(lang, term, line, start)
         val body = app.engine.previewBody(lang, term, line, start) ?: return OccurrencePreview(null, false)
         val request = JSONObject().put("op", "sync").put("action", "preview-selection").put("body", body)
-        val reply = link(app)?.request(app, request) ?: return OccurrencePreview(null, true)
+        val paired = link(app) ?: return OccurrencePreview(null, false)
+        val reply = paired.request(app, request) ?: return OccurrencePreview(null, true)
         return when (reply.optString("status")) {
             "ok" -> OccurrencePreview(app.engine.previewReply(body, reply.optString("body")), false)
             "unavailable" -> OccurrencePreview(null, true)
@@ -213,10 +225,50 @@ object Connect {
         }
     }
 
-    /** Only an unavailable tap gets this display-only hint. Share exactly the same bounded sentence. */
-    suspend fun offlineHint(app: App, lang: String, term: String, line: String, start: UInt): String? {
+    /** Only for an explicit tap after a temporary failure. Reuse the exact bounded selection. */
+    suspend fun offlineHint(app: App, lang: String, term: String, line: String, start: UInt): OfflineAnswer? {
         val cue = JSONObject(app.engine.previewBody(lang, term, line, start) ?: return null)
-        return OfflineWords.hint(app, cue.getString("lang"), cue.getString("term"), cue.getString("sentence"), cue.getInt("start"))
+        return OfflineWords.resolve(app, Selection.parse(cue))
+    }
+
+    /** Bound to the open card. A correction can only reread an on-device cache. */
+    internal suspend fun corrections(
+        lang: String, term: String, line: String, start: UInt,
+        current: () -> Boolean, show: (OfflineAnswer) -> Unit,
+    ) {
+        val app = App.instance
+        if (!current()) return
+        val body = app.engine.previewBody(lang, term, line, start) ?: return
+        val tap = Selection.parse(JSONObject(body))
+        callbackFlow {
+            val listener = OfflineWords.observe(app) { trySend(Unit) }
+            awaitClose { listener.close() }
+        }.conflate().collectLatest {
+            if (!current() || !app.engine.wordsLinked()) return@collectLatest
+            val reading = OfflineWords.local(app, tap) ?: return@collectLatest
+            if (reading.source == "cache" && current() && app.engine.wordsLinked()) show(reading)
+        }
+    }
+
+    /** Retry only a signed receipt. Never run inference during a sync. */
+    suspend fun syncProofs(app: App) {
+        for (body in app.engine.pendingProofs()) {
+            if (!app.engine.wordsLinked()) return
+            val queued = JSONObject(body)
+            val expected = Reading.expected(queued) ?: break
+            val result = OfflineWords.sync(app, Selection.parse(queued))?.takeIf { it.source == "cache" && it.word != null }
+            // Without a confirmed correction, retain the original guard. The
+            // server must still approve this exact pair or return a conflict.
+            if (!app.engine.reconcileProof(body, result?.word ?: expected.word, result?.meaning ?: expected.meaning)) break
+        }
+    }
+
+    suspend fun invalidateConflicts(app: App) {
+        for (body in app.engine.takeSelectionConflicts()) {
+            val edit = JSONObject(body)
+            val reading = Reading.expected(edit) ?: continue
+            OfflineWords.invalidate(app, Selection.parse(edit), reading)
+        }
     }
 
     // Internal to Keys. Neither the keyring nor a peer Mac exposes this operation.
@@ -238,6 +290,7 @@ object Connect {
 
             fun save(body: String): Boolean {
                 val result = exchange("save-selection", body = body) ?: return false
+                if (result.optString("status") == "conflict") return app.engine.conflictSelection(body)
                 if (result.optString("status") != "ok") return app.engine.rejectSelection(body)
                 val reply = result.opt("body") as? String ?: return false
                 return app.engine.confirmSelection(body, reply)

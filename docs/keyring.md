@@ -13,6 +13,19 @@ opinion from another session; it's for convenience and changing the
 key, not for containing a bad app (an allowed app holds the raw key in
 memory while it uses it).
 
+## Restricted services
+
+An explicit keyring grant for the signed Words app authorizes only
+`v1.selection`. Its requests use the displayed term, language, bounded
+sentence, UTF-16 start and optional translation. Keys constructs the fixed
+Words selection prompt and sends it to DeepSeek. The asynchronous reply
+contains only the completed assistant content. A caller cannot supply an
+endpoint, API key name, prompt or model. Words cannot request raw keys.
+
+The signed Models service can call `v1.nano` with no arguments to open a fresh
+read-only descriptor for Keys' published Cohere Nano weights. Models verifies
+the checksum. This operation grants no access to credentials or user data.
+
 ## Asking (the app's side)
 
 ```kotlin

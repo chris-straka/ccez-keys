@@ -13,6 +13,10 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import uk.ccez.keys.App
+import uk.ccez.keys.keyring.Keyring
+import uk.ccez.keys.keyring.MODELS
+import uk.ccez.keys.keyring.trustedModels
+import uk.ccez.whisper.ISpeech
 
 /** Kept out of the IME process. A native crash or memory-pressure kill is a failed decode. */
 private object CohereNative {
@@ -62,45 +66,63 @@ class CohereService : Service() {
 }
 
 /** A session holds the model for all phrases, including while the draft is edited. */
-internal class CohereSession(private val app: Context) : ServiceConnection, AutoCloseable {
-    private val connected = CompletableDeferred<ICohere?>()
-    private var bound = false
-    private var decoder: ICohere? = null
+internal class CohereSession(private val app: Context) : AutoCloseable {
+    private var binding: ServiceConnection? = null
+    private var decode: ((ParcelFileDescriptor, String) -> String?)? = null
 
-    override fun onServiceConnected(name: ComponentName, service: IBinder) {
-        connected.complete(ICohere.Stub.asInterface(service))
+    private suspend fun connect(intent: Intent): IBinder? {
+        val ready = CompletableDeferred<IBinder?>()
+        val conn = object : ServiceConnection {
+            override fun onServiceConnected(name: ComponentName, binder: IBinder) {
+                ready.complete(binder.takeIf { name == intent.component })
+            }
+            override fun onServiceDisconnected(name: ComponentName) { ready.complete(null) }
+            override fun onNullBinding(name: ComponentName) { ready.complete(null) }
+            override fun onBindingDied(name: ComponentName) { ready.complete(null) }
+        }
+        if (!runCatching { app.bindService(intent, conn, Context.BIND_AUTO_CREATE) }.getOrDefault(false))
+            return null
+        binding = conn
+        return withTimeoutOrNull(5000) { ready.await() }
     }
-    override fun onServiceDisconnected(name: ComponentName) { connected.complete(null) }
-    override fun onNullBinding(name: ComponentName) { connected.complete(null) }
-    override fun onBindingDied(name: ComponentName) { connected.complete(null) }
+
+    private suspend fun shared(): Boolean {
+        if (!trustedModels(MODELS, Keyring.digest(app, MODELS))) return false
+        val intent = Intent("uk.ccez.whisper.SPEECH").setClassName(MODELS, "$MODELS.ModelsService")
+        val service = ISpeech.Stub.asInterface(connect(intent) ?: return false) ?: return false
+        val model = "cohere-nano"
+        if (!runCatching { service.state(model) == 0 && service.prepare(model) }.getOrDefault(false)) return false
+        decode = { read, lang -> service.hear(read, lang, model, false)?.trim() }
+        return true
+    }
 
     suspend fun prepare(): Boolean {
-        bound = runCatching {
-            app.bindService(Intent(app, CohereService::class.java), this, Context.BIND_AUTO_CREATE)
-        }.getOrDefault(false)
-        if (!bound) return false
-        val service = withTimeoutOrNull(5000) { connected.await() } ?: return false
-        if (!runCatching { service.prepare() }.getOrDefault(false)) return false
-        decoder = service
+        if (shared()) return true
+        // An older or unavailable Models app can still use the verified private file.
+        close()
+        val binder = connect(Intent(app, CohereService::class.java)) ?: return false
+        val local = ICohere.Stub.asInterface(binder) ?: return false
+        if (!runCatching { local.prepare() }.getOrDefault(false)) return false
+        decode = local::hear
         return true
     }
 
     suspend fun hear(pcm: ByteArray, lang: String): String? = coroutineScope {
-        val service = decoder ?: return@coroutineScope null
+        val recognize = decode ?: return@coroutineScope null
         try {
             val (read, write) = ParcelFileDescriptor.createPipe()
             launch(Dispatchers.IO) {
                 runCatching { ParcelFileDescriptor.AutoCloseOutputStream(write).use { it.write(pcm) } }
             }
-            read.use { service.hear(it, lang) }
+            read.use { recognize(it, lang) }
         } catch (_: Exception) {
             null
         }
     }
 
     override fun close() {
-        if (bound) runCatching { app.unbindService(this) }
-        bound = false
-        decoder = null
+        binding?.let { runCatching { app.unbindService(it) } }
+        binding = null
+        decode = null
     }
 }

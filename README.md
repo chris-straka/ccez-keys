@@ -14,9 +14,13 @@ When linked to Words, tapping a word in a translation or camera line sends
 its spelling, position and displayed sentence to Words. Long sentences
 share up to 360 characters around the tap. Words returns one English meaning
 and the current status. Private fields, AI-disabled fields and original
-typing stay out of these requests. If the service is unavailable, Android
-can show a dim hint from the Words app on your phone. Learning and Known
-wait for a confirmed meaning.
+typing stay out of these requests. After a temporary service failure, the
+Words app can check its cache and dictionaries or try an authorized model.
+When you have allowed Words in the Keys keyring, this can send the same tap
+and its context to DeepSeek for a meaning. Words never receives the API key.
+Local model and dictionary hints are for display only. An offline save keeps
+the exact reading you selected. If Words later reports a different meaning,
+tap again to decide.
 
 The [review line](docs/layout.html#review-typing) shows due words first.
 When you're caught up, it cycles through your other Learning words.
@@ -55,7 +59,9 @@ The main mic prefers [Cohere Transcribe 2 Nano](https://huggingface.co/CohereLab
 on Android 9 and later. Keys downloads the [528 MB model](https://huggingface.co/handy-computer/cohere-transcribe-2.0-nano-gguf)
 once on an unmetered connection when the keyboard or app starts with
 dictation enabled. Interrupted downloads resume. Keys checks the model's
-SHA-256 before use. Audio stays on the device. Check `cohere_ready` in
+SHA-256 before use. The signed Models app can open the same file read-only,
+verify it and decode the recording offline. Without that service, Keys uses
+its own decoder for the same file. Audio stays on the device. Check `cohere_ready` in
 `keys status` and `keys get dictation.cohere` for the preference (default on).
 Use `keys set dictation.cohere false` to prefer Android speech packs.
 
