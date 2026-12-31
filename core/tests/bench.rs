@@ -143,7 +143,7 @@ fn autocorrect_bench() {
             .filter(|l| !l.starts_with('#'))
             .skip(60)
             .take(20000)
-            .map(str::to_string)
+            .map(|line| line.split_once('\t').map_or(line, |(word, _)| word).to_string())
             .filter(|w| w.chars().count() >= 4 && w.chars().all(char::is_alphabetic))
             .collect();
         let near = neighbours(&e, lang);

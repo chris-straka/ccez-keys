@@ -188,7 +188,8 @@ fn spelled_out(m: &str) -> String {
 pub fn common_english(w: &str) -> bool {
     static WORDS: std::sync::OnceLock<std::collections::HashSet<&'static str>> = std::sync::OnceLock::new();
     WORDS
-        .get_or_init(|| include_str!("../../data/words/en.txt").lines().filter(|l| !l.starts_with('#')).collect())
+        .get_or_init(|| include_str!("../../data/words/en.txt").lines()
+            .filter(|l| !l.starts_with('#')).filter_map(|l| l.split_whitespace().next()).collect())
         .contains(w.to_lowercase().as_str())
 }
 

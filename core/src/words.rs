@@ -58,7 +58,7 @@ pub struct Entry {
 struct Node {
     kids: Vec<(char, u32)>,
     ends: Vec<u32>,
-    /// Highest `logf` of any word at or under this node.
+    /// Best score in this subtree (dictionary rank or personal use).
     best: f32,
 }
 
@@ -68,15 +68,25 @@ trait Trie {
     fn ends(&self, n: usize) -> &[u32];
     fn best(&self, n: usize) -> f32;
     fn has_root(&self) -> bool;
+    fn priority(&self, id: u32, entries: &[Entry]) -> f32 {
+        entries[id as usize].logf
+    }
 }
 
 /// Built nodes: a growable trie (words added after loading).
 #[derive(Default)]
 struct Loose {
     nodes: Vec<Node>,
+    // Only used for the personal trie. Packed ranks stay immutable.
+    counts: HashMap<u32, u32>,
 }
 
 impl Trie for Loose {
+    fn priority(&self, id: u32, entries: &[Entry]) -> f32 {
+        // The fraction breaks ties by dictionary rank without overtaking
+        // a word used even once more.
+        self.counts[&id] as f32 + (1.0 - entries[id as usize].logf).recip() * 0.5
+    }
     fn kids(&self, n: usize) -> &[(char, u32)] {
         &self.nodes[n].kids
     }
@@ -252,13 +262,19 @@ pub struct Cand {
 pub struct Lexicon {
     pub entries: Vec<Entry>,
     packed: Packed,
+    shipped: usize,
     extra: Loose,
+    // Sorted spelling-only entries share one buffer. No allocation per word,
+    // trie traversal, or completion candidates for the long tail.
+    exact: String,
+    starts: Vec<u32>,
 }
 
 impl Lexicon {
     /// Words, commonest first (one per line; `#` lines are comments).
     /// A line may carry its own rank after a tab, for words the list
-    /// lacks (French contractions).
+    /// lacks (French contractions). Sorted `=word` lines are recognized
+    /// on exact input only. They have no rank and never enter the trie.
     pub fn from_ranked(text: &str) -> Self {
         let mut lex = Lexicon::default();
         let mut build = Loose::default();
@@ -268,6 +284,12 @@ impl Lexicon {
             let line = line.trim();
             // `~` lines say how words join (typing::Joins), not words.
             if line.is_empty() || line.starts_with('#') || line.starts_with('~') {
+                continue;
+            }
+            if let Some(word) = line.strip_prefix('=') {
+                lex.starts.push(lex.exact.len() as u32);
+                lex.exact.push_str(word);
+                lex.exact.push('\n');
                 continue;
             }
             rank += 1;
@@ -290,13 +312,27 @@ impl Lexicon {
             seen.insert(word.into(), id);
             build.add(&folded, id, logf);
         }
+        lex.exact.shrink_to_fit();
+        lex.starts.shrink_to_fit();
         lex.entries.shrink_to_fit();
+        lex.shipped = lex.entries.len();
         lex.packed = Packed::from(build);
         lex
     }
 
     pub fn len(&self) -> usize {
-        self.entries.len()
+        self.entries.len() + self.starts.len()
+    }
+
+    pub(crate) fn exact_only(&self, word: &str) -> bool {
+        if self.starts.is_empty() {
+            return false;
+        }
+        let lower = word.to_lowercase().replace(['’', 'ʼ', '‘'], "'");
+        self.starts.binary_search_by(|&at| {
+            let candidate = self.exact[at as usize..].split_once('\n').unwrap().0;
+            candidate.cmp(&lower)
+        }).is_ok()
     }
 
     fn ids_folded(&self, folded: &str) -> Vec<u32> {
@@ -307,25 +343,33 @@ impl Lexicon {
         v
     }
 
-    /// A word (the owner's own): added, or made commoner if it's there.
-    pub fn insert(&mut self, word: &str, logf: f32) {
+    /// Search personal completions separately so the dictionary's top few
+    /// cannot crowd them out. A listed word shares its id in both tries.
+    pub fn remember(&mut self, word: &str, count: u32) {
         let folded = fold(word);
         if folded.is_empty() {
             return;
         }
-        if let Some(id) = self.ids_folded(&folded).into_iter().find(|&id| &*self.entries[id as usize].word == word) {
-            let e = &mut self.entries[id as usize];
-            if logf > e.logf {
-                e.logf = logf;
-                // Its subtree's best may now be low in the packed trie: also
-                // index it in the small one, where completions find it.
-                self.extra.add(&folded, id, logf);
-            }
-            return;
-        }
-        let id = self.entries.len() as u32;
-        self.entries.push(Entry { word: word.into(), folded_len: folded.chars().count() as u16, logf });
-        self.extra.add(&folded, id, logf);
+        let id = self.ids_folded(&folded).into_iter()
+            .find(|&id| &*self.entries[id as usize].word == word)
+            .unwrap_or_else(|| {
+                let id = self.entries.len() as u32;
+                // A new spelling has no corpus rank. Use the old two-use
+                // baseline for spelling checks and language detection.
+                self.entries.push(Entry { word: word.into(), folded_len: folded.chars().count() as u16, logf: -1500f32.ln() });
+                id
+            });
+        self.extra.counts.insert(id, count);
+        self.extra.add(&folded, id, self.extra.priority(id, &self.entries));
+    }
+
+    pub(crate) fn personal_count(&self, id: u32) -> Option<u32> {
+        self.extra.counts.get(&id).copied()
+    }
+
+    pub fn clear_personal(&mut self) {
+        self.entries.truncate(self.shipped);
+        self.extra = Loose::default();
     }
 
     /// Entries spelled like `word` once folded ("deja" → déjà).
@@ -339,12 +383,15 @@ impl Lexicon {
     /// Is this exactly a word here (case aside)?
     pub fn knows(&self, word: &str) -> bool {
         let lower = word.to_lowercase();
-        self.same_folded(word).any(|e| e.word.to_lowercase() == lower)
+        self.same_folded(word).any(|e| e.word.to_lowercase() == lower) || self.exact_only(word)
     }
 
     /// Only the shipped list. A learned spelling lives in the extra trie,
     /// even after it becomes frequent enough to count as a known word.
     pub fn dictionary_word(&self, word: &str) -> bool {
+        if self.exact_only(word) {
+            return true;
+        }
         let Some(node) = walk_to(&self.packed, &fold(word)) else { return false };
         // Match capitals and apostrophes, but keep accents significant.
         let spelling = |s: &str| s.nfc().collect::<String>().replace(['’', 'ʼ', '‘'], "'").to_uppercase();
@@ -362,8 +409,8 @@ impl Lexicon {
         }
         let comp_max = if n <= 3 { 0.0 } else { SLIP };
         let mut found: HashMap<u32, Cand> = HashMap::new();
-        for trie in [&self.packed as &dyn TrieDyn, &self.extra as &dyn TrieDyn] {
-            if !trie.root() {
+        for trie in [&self.packed as &dyn Trie, &self.extra as &dyn Trie] {
+            if !trie.has_root() {
                 continue;
             }
             let first: Vec<f32> = (0..=n).map(|j| j as f32).collect();
@@ -378,7 +425,7 @@ impl Lexicon {
     }
 
     /// The `k` commonest words under node `n` of `trie`.
-    fn top_under(&self, trie: &dyn TrieDyn, n: usize, k: usize) -> Vec<u32> {
+    fn top_under(&self, trie: &dyn Trie, n: usize, k: usize) -> Vec<u32> {
         #[derive(PartialEq)]
         struct Item(f32, usize);
         impl Eq for Item {}
@@ -392,57 +439,35 @@ impl Lexicon {
                 self.0.partial_cmp(&o.0).unwrap_or(Ordering::Equal)
             }
         }
+        let priority = |&id: &u32| trie.priority(id, &self.entries);
         let mut heap = BinaryHeap::new();
-        heap.push(Item(trie.best_of(n), n));
+        heap.push(Item(trie.best(n), n));
         let mut ends: Vec<u32> = Vec::new();
         while let Some(Item(best, i)) = heap.pop() {
             if ends.len() >= k {
-                let worst = ends.iter().map(|&id| self.entries[id as usize].logf).fold(f32::MAX, f32::min);
+                let worst = ends.iter().map(priority).fold(f32::MAX, f32::min);
                 if best <= worst {
                     break;
                 }
             }
-            for &id in trie.ends_of(i) {
+            for &id in trie.ends(i) {
                 ends.push(id);
             }
             if ends.len() > k {
-                ends.sort_by(|a, b| self.entries[*b as usize].logf.partial_cmp(&self.entries[*a as usize].logf).unwrap_or(Ordering::Equal));
+                ends.sort_by(|a, b| priority(b).total_cmp(&priority(a)));
                 ends.truncate(k);
             }
-            for &(_, kid) in trie.kids_of(i) {
-                heap.push(Item(trie.best_of(kid as usize), kid as usize));
+            for &(_, kid) in trie.kids(i) {
+                heap.push(Item(trie.best(kid as usize), kid as usize));
             }
         }
         ends
     }
 }
 
-/// The trie methods the search uses, object-safe.
-trait TrieDyn {
-    fn kids_of(&self, n: usize) -> &[(char, u32)];
-    fn ends_of(&self, n: usize) -> &[u32];
-    fn best_of(&self, n: usize) -> f32;
-    fn root(&self) -> bool;
-}
-
-impl<T: Trie> TrieDyn for T {
-    fn kids_of(&self, n: usize) -> &[(char, u32)] {
-        self.kids(n)
-    }
-    fn ends_of(&self, n: usize) -> &[u32] {
-        self.ends(n)
-    }
-    fn best_of(&self, n: usize) -> f32 {
-        self.best(n)
-    }
-    fn root(&self) -> bool {
-        self.has_root()
-    }
-}
-
 struct Walk<'a> {
     lex: &'a Lexicon,
-    trie: &'a dyn TrieDyn,
+    trie: &'a dyn Trie,
     t: &'a [char],
     max: f32,
     comp_max: f32,
@@ -465,7 +490,7 @@ impl Walk<'_> {
         let row = rows.last().unwrap().clone();
         let whole = row[n];
         if whole <= self.max {
-            for &id in self.trie.ends_of(node) {
+            for &id in self.trie.ends(node) {
                 self.keep(Cand { id, cost: whole, completion: false });
             }
         }
@@ -484,7 +509,7 @@ impl Walk<'_> {
             return;
         }
         let trie = self.trie;
-        for &(c, kid) in trie.kids_of(node) {
+        for &(c, kid) in trie.kids(node) {
             let i = path.len() + 1;
             let mut next = vec![0f32; n + 1];
             next[0] = row[0] + self.insert_cost(c);

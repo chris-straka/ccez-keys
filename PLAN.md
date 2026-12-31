@@ -1,3 +1,21 @@
+# Android personal suggestions, 2026-12-31
+
+- Rank completions by repeated word pairs, then by personal word counts
+  in that language. Use the dictionary rank for unfamiliar words and ties.
+  Reuse the saved counts and keep sentence starts separate.
+- Use personal choices to break ties between equally close corrections.
+  Count a Space correction once the undo window closes. On undo, learn
+  only the spelling the typist restored.
+
+# Android English suggestions, 2026-12-31
+
+- Keep `dont` out of English predictions, including old learned counts.
+  Keep it in French. Favor `it's` at sentence starts and where the
+  next-word list predicts it. Offer `I'd` and `ID` together.
+- Generate the [English dictionary](docs/english.md) from ESDB and
+  chat abbreviations. Use wordfreq for ranking only. Keep rare words
+  in exact lookup and recognize regular plurals of listed and learned words.
+
 # Android translation preview, 2026-12-31
 
 - Default to **One language**. Show the first visible preview language

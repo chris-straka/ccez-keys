@@ -1,5 +1,6 @@
 //! keys-words: builds data/words/<lang>.txt, the keyboard's word lists.
 //!
+//!     keys-words --english <esdb.txt> <large_en.msgpack.gz> <out dir>
 //!     keys-words <freq dir> <out dir> [--de-dict de.tsv.gz]
 //!
 //! <freq dir> holds wordfreq's ranked lists (one word per line, commonest
@@ -9,7 +10,7 @@
 //! - German takes each word's capitals from a Wiktionary dictionary
 //!   (ccez-tube's assets/dict/de.tsv.gz): "haus" becomes "Haus" when only
 //!   the capitalised form is a headword.
-//! - English gets I, I'm and the days and months capitalised.
+//! - English is built separately from ESDB. See docs/english.md.
 //! data/words/<lang>-extra.txt (word, tab, rank) adds what the lists split
 //! apart, like French contractions (j'ai, c'est).
 //!
@@ -17,27 +18,33 @@
 //! FrequencyWords (OpenSubtitles 2018, CC BY-SA 4.0): `<dir>/<lang>.txt`,
 //! "word count" lines, commonest first.
 
+mod english;
+
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io::Read;
 use std::path::Path;
 
-const LANGS: &[&str] = &["en", "fr", "de", "es", "pt", "it", "pl", "cs", "tr", "id", "no", "vi", "ro", "hu", "nl", "sv", "ru", "uk", "bg", "el", "ar", "fa", "he", "hi", "ko", "ja", "zh"];
+const LANGS: &[&str] = &["fr", "de", "es", "pt", "it", "pl", "cs", "tr", "id", "no", "vi", "ro", "hu", "nl", "sv", "ru", "uk", "bg", "el", "ar", "fa", "he", "hi", "ko", "ja", "zh"];
 
-const EN_CAPS: &[&str] = &[
-    "i", "i'm", "i'll", "i've", "i'd", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday", "january",
-    "february", "april", "june", "july", "august", "september", "october", "november", "december", "english", "french",
-    "german", "spanish", "japanese", "chinese", "arabic",
-];
+const USAGE: &str = "Usage: keys-words --english <esdb.txt> <large_en.msgpack.gz> <out-dir>
+       keys-words <freq-dir> <out-dir> [--de-dict de.tsv.gz] [--fw <dir>]  (other languages)";
 
 fn main() {
-    if matches!(std::env::args().nth(1).as_deref(), Some("-h" | "--help")) {
-        println!("Build ranked keyboard word lists.\nUsage: keys-words <freq-dir> <out-dir> [--de-dict de.tsv.gz] [--fw <dir>]");
+    let args: Vec<String> = std::env::args().collect();
+    if args.get(1).is_some_and(|a| a == "-h" || a == "--help") {
+        println!("{USAGE}");
         return;
     }
-    let args: Vec<String> = std::env::args().collect();
+    if args.get(1).is_some_and(|a| a == "--english") {
+        let [_, _, spellings, ranks, out] = args.as_slice() else {
+            eprintln!("{USAGE}");
+            std::process::exit(2);
+        };
+        return english::build(Path::new(spellings), Path::new(ranks), Path::new(out));
+    }
     if args.len() < 3 {
-        eprintln!("usage: keys-words <freq dir> <out dir> [--de-dict de.tsv.gz]");
+        eprintln!("{USAGE}");
         std::process::exit(2);
     }
     let freq = Path::new(&args[1]);
@@ -60,7 +67,6 @@ fn main() {
         let mut seen = HashSet::new();
         for w in text.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')) {
             let forms: Vec<String> = match *lang {
-                "en" if EN_CAPS.contains(&w) => vec![capitalise(w).replace("I'M", "I'm")],
                 "de" => german(&eszett(w, &de_heads), &de_heads, &common),
                 _ => vec![w.to_string()],
             };

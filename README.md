@@ -167,8 +167,14 @@ The provider draws the choices and fills the form. A matching typed
 prefix takes priority in the same row. Keys disables learning and
 translation previews in phone and postal fields.
 
-The middle suggests sentence starters on a new line and after a sentence. Over
-time, words you often start with move up the list.
+Keys learns separately in each language. After two uses, a word moves
+ahead of unfamiliar completions. A pair you use twice takes priority
+when you type the first word again. Keys also learns how you start
+sentences. It uses the built-in rankings for unfamiliar words and ties.
+
+If you undo an autocorrection with Backspace, only the spelling you
+restored gets credit. Keys keeps the counts on your device and includes
+them in Keys backups. It skips passwords and fields that disable learning.
 
 Tapping a Keys suggestion gives one keyboard tick when **Vibrate** is on.
 One or two suggestions use the whole space between the two buttons.
@@ -180,6 +186,11 @@ and adds the emoji. `:pizza` still works.
 Backspace into a word to see spelling fixes. If a key above Space joined
 two words and nearby letters were mistyped, the bar can offer both words
 together. Tap the suggestion to replace the typo.
+
+In English, the middle choice favors `don't` for `dont` and `it's` at the
+start of a sentence. `Its` stays beside it. Typing `Id` offers both `I'd`
+and `ID`. With Autocorrect off, Space keeps what you typed. With it on,
+Backspace immediately after Space undoes the change for that word.
 
 The face key opens the [emoji picker](docs/layout.html#emoji). Its tabs
 take the place of suggestions between Paste and Settings, leaving room for
@@ -322,8 +333,10 @@ See the [keyboard layout](docs/layout.html#preview) and [project notes](PLAN.md)
   Gradle builds the pinned [transcribe.cpp](https://github.com/anomalyco/transcribe.cpp)
   CPU backend with NDK 28.2.13676358 and CMake 3.22.1. The first build
   fetches its source. Model weights stay out of the APK and backups.
-- `data/`: word lists (`keys-words` builds them; `keys-joined` the words
-  written with a hyphen or an apostrophe), layouts, faces.
+- `data/` holds word lists, layouts and faces. `keys-words --english` builds
+  the [English dictionary](docs/english.md) from spelling lists and uses
+  wordfreq for ranking. `keys-words` builds the other languages.
+  `keys-joined` adds words written with a hyphen or an apostrophe.
 - `cli/`: `keys` (the keyboard from the Mac, over adb), `keys-words`,
   `keys-next` and `keys-joined`.
 

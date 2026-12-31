@@ -12,7 +12,7 @@ pub fn decode(lex: &Lexicon, path: &str, n: usize) -> Vec<String> {
     }
     let (first, last) = (p[0], p[p.len() - 1]);
     let mut scored: Vec<(f32, &str)> = Vec::new();
-    for e in &lex.entries {
+    for (id, e) in lex.entries.iter().enumerate() {
         let w: Vec<char> = fold(&e.word).chars().collect();
         if w.len() < 2 || w[0] != first || w[w.len() - 1] != last {
             continue;
@@ -38,7 +38,8 @@ pub fn decode(lex: &Lexicon, path: &str, n: usize) -> Vec<String> {
         }
         // A short word on a long path skipped a lot: likelier a longer one.
         let skipped = p.len().saturating_sub(w.len()) as f32;
-        scored.push((e.logf - 0.35 * skipped, &e.word));
+        let frequency = lex.personal_count(id as u32).map_or(e.logf, |uses| (uses as f32).ln());
+        scored.push((frequency - 0.35 * skipped, &e.word));
     }
     scored.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
     scored.into_iter().take(n).map(|(_, w)| w.to_string()).collect()

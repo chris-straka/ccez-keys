@@ -2,8 +2,14 @@
 
 ccez-keys is MIT (LICENSE). It ships data from:
 
-- **wordfreq** v3.2 by Robyn Speer, CC BY-SA 4.0: the word lists in
-  `data/words/` (most common words per language). https://github.com/rspeer/wordfreq
+- [English Speller Database](https://github.com/en-wl/wordlist/tree/92f7c7b7943e0f51d29a267cb5f402d5ed78f28b)
+  by Kevin Atkinson, copyright 2000–2026. Keys combines US, British and
+  Canadian spellings with its own chat abbreviations. See the
+  [ESDB notice](data/words/ESDB-Copyright.txt) and [build details](docs/english.md).
+- [wordfreq v3.2](https://github.com/rspeer/wordfreq/tree/v3.2) by Robyn Speer
+  supplies the ranks in `data/words/en.txt` and the word lists for most
+  other languages. These adaptations use [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/).
+  The English spelling list in `en-extra.txt` contains no wordfreq ranks.
 - **Wiktionary** through kaikki.org, CC BY-SA 4.0: German capitals and ß
   in `data/words/de.txt`. https://kaikki.org
 - **FrequencyWords** by Hermit Dave, from OpenSubtitles 2018, CC BY-SA 4.0:

@@ -333,6 +333,168 @@ fn english_contractions_whatever_else_is_loaded() {
 }
 
 #[test]
+fn english_dont_does_not_come_back_from_old_counts_or_switch_to_french() {
+    let dir = std::env::temp_dir().join(format!("ccez-keys-contractions-{}", rand_suffix()));
+    std::fs::create_dir_all(&dir).unwrap();
+    // Before the English list was cleaned, even an undo counted as dictionary use.
+    std::fs::write(dir.join("user-en.json"), r#"{"words":{},"used":{"dont":8},"next":{"why":{"dont":8}}}"#).unwrap();
+    let e = Engine::new(dir.to_string_lossy().into());
+    e.set_setting("languages.learning".into(), r#"["fr"]"#.into()).unwrap();
+    e.load_words("en".into(), include_str!("../../data/words/en.txt").into());
+    e.load_next("en".into(), include_str!("../../data/next/en.txt").into());
+    e.load_words("fr".into(), include_str!("../../data/words/fr.txt").into());
+    assert!(!e.knows_word("en".into(), "dont".into()));
+    assert!(e.knows_word("fr".into(), "dont".into()));
+    assert_eq!(fix(&e, "fr", "dont"), None);
+    assert_eq!(e.detect_language("en".into(), vec!["dont".into()]), None);
+    // Committing again after Backspace runs the two-word detector as well.
+    assert_eq!(e.detect_language("en".into(), vec!["dont".into(), "dont".into()]), None);
+    assert_eq!(e.detect_language("en".into(), vec!["I".into(), "dont".into()]), None);
+    e.learn("en".into(), "why".into(), "dont".into(), true);
+    for (input, expected) in [("dont", "don't"), ("Dont", "Don't"), ("DONT", "DON'T")] {
+        let s = e.suggest_in("en".into(), input.into(), format!("Why {input}"));
+        assert!(s.prefer_first);
+        assert_eq!(s.correction.as_deref(), Some(expected));
+        assert_eq!(s.words[0], expected);
+        assert!(!s.words.iter().any(|w| w.eq_ignore_ascii_case("dont")));
+    }
+    let next = e.predict("en".into(), "Why".into());
+    assert_eq!(next[0], "don't");
+    assert!(!next.iter().any(|w| w == "dont"));
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn english_its_depends_on_the_sentence() {
+    let e = engine_with_next(&["en", "fr"]);
+    let suggest = |word: &str, before: &str| e.suggest_in("en".into(), word.into(), before.into());
+    // A possessive used elsewhere shouldn't make the contraction disappear.
+    for _ in 0..3 {
+        e.learn("en".into(), "on".into(), "its".into(), false);
+    }
+    for (typed, before, expected) in [("Its", "Its", "It's"), ("its", "its", "it's"), ("Its", "Oui. Its", "It's"),
+        ("Its", "Paris\nIts", "It's"), ("its", "I think its", "it's"), ("its", "Maybe its", "it's")] {
+        let s = suggest(typed, before);
+        assert_eq!(s.correction.as_deref(), Some(expected), "{before}");
+        assert!(s.prefer_first);
+        assert_eq!(s.words[0], expected);
+    }
+    for before in ["on its", "in its", "lost its", "Paris and its", "with its"] {
+        let s = suggest("its", before);
+        assert!(!s.prefer_first);
+        assert_eq!(s.correction, None, "{before}");
+    }
+    assert_eq!(suggest("ITS", "ITS").correction, None);
+    assert_eq!(suggest("It", "It").correction, None);
+    assert_eq!(suggest("It", "It").words[0], "It's");
+    assert!(!suggest("It", "It").prefer_first);
+    assert!(suggest("Its", "Its").typed_known);
+    e.set_setting("typing.autocorrect".into(), "false".into()).unwrap();
+    for (word, before, expected) in [("Its", "Its", "It's"), ("dont", "Why dont", "don't")] {
+        let s = suggest(word, before);
+        assert_eq!(s.correction, None);
+        assert!(s.prefer_first);
+        assert_eq!(s.words[0], expected);
+    }
+}
+
+#[test]
+fn english_id_keeps_both_spellings_in_reach() {
+    let e = engine_with_next(&["en", "fr"]);
+    let suggest = |before: &str| e.suggest_in("en".into(), before.split_whitespace().last().unwrap().into(), before.into());
+    for _ in 0..3 {
+        e.learn("en".into(), "my".into(), "id".into(), false);
+    }
+    for before in ["Id", "I like all that. Id", "id", "Maybe id", "my\nId"] {
+        let s = suggest(before);
+        assert!(s.prefer_first);
+        assert_eq!(&s.words[..2], ["I'd", "ID"], "{before}");
+        assert_eq!(s.correction.as_deref(), Some("I'd"), "{before}");
+    }
+    for before in ["my id", "Photo Id", "user id", "an id"] {
+        let s = suggest(before);
+        assert_eq!(&s.words[..2], ["ID", "I'd"], "{before}");
+        assert_eq!(s.correction.as_deref(), Some("ID"), "{before}");
+    }
+    assert_eq!(e.predict("en".into(), "my".into())[0], "ID");
+    assert_eq!(suggest("ID").correction, None);
+    assert_eq!(&suggest("ID").words[..2], ["ID", "I'd"]);
+    assert_eq!(suggest("I'd").correction, None);
+    assert_eq!(suggest("idk").correction, None);
+    e.set_setting("typing.autocorrect".into(), "false".into()).unwrap();
+    assert_eq!(suggest("Id").correction, None);
+    assert_eq!(&suggest("Id").words[..2], ["I'd", "ID"]);
+}
+
+#[test]
+fn spelling_index_is_sorted_and_separate_from_ranked_suggestions() {
+    let main = include_str!("../../data/words/en.txt");
+    let extra = include_str!("../../data/words/en-extra.txt");
+    let mut ranked = std::collections::HashSet::new();
+    let mut previous_rank = 0;
+    for line in main.lines().filter(|l| !l.starts_with('#')) {
+        let (word, rank) = line.split_once('\t').unwrap();
+        let rank = rank.parse::<u32>().unwrap();
+        assert!(rank > previous_rank && ranked.insert(word.to_lowercase()), "{word}");
+        previous_rank = rank;
+    }
+    let mut previous = "";
+    for line in extra.lines().filter(|l| !l.starts_with('#')) {
+        let word = line.strip_prefix('=').unwrap();
+        assert!(word > previous && !ranked.contains(word), "{word}");
+        previous = word;
+    }
+}
+
+#[test]
+fn english_spelling_is_independent_of_frequency() {
+    let e = engine_with_next(&["en"]);
+    // Common mistakes in the frequency data, including one inside the old cutoff.
+    for (typed, expected) in [("teh", "the"), ("freind", "friend"), ("tommorow", "tomorrow")] {
+        let s = e.suggest("en".into(), typed.into());
+        assert!(!s.typed_known, "{typed}");
+        assert_eq!(s.correction.as_deref(), Some(expected), "{typed}");
+    }
+
+    // Both ranked and spelling-only words count as built in. Only frequent
+    // words take part in fuzzy searches until a spelling is learned.
+    // The full frequency file has no entry for cybercafé.
+    for word in ["colour", "color", "châteaux", "Éclair", "cybercafé"] {
+        assert!(e.knows_word("en".into(), word.into()), "{word}");
+        assert_eq!(fix(&e, "en", word), None, "{word}");
+        assert!(!e.remove_word("en".into(), word.into()), "{word}");
+    }
+    let offered = || e.suggest("en".into(), "châtea".into()).words.iter().any(|w| w == "châteaux");
+    assert!(!offered());
+    for _ in 0..2 {
+        e.learn("en".into(), "les".into(), "châteaux".into(), false);
+    }
+    assert!(offered());
+}
+
+#[test]
+fn english_keeps_regular_plurals_of_listed_and_learned_words() {
+    let e = engine_with_next(&["en", "fr"]);
+    // ESDB supplies the stem. An unranked regular plural needs no entry of its own.
+    assert!(e.knows_word("en".into(), "subagent".into()));
+    assert!(!e.knows_word("en".into(), "subagents".into()));
+    e.learn("en".into(), "".into(), "microagent".into(), true);
+    for w in ["subagent", "subagents", "Subagents", "decoders", "microagents", "MICROAGENTS"] {
+        let s = e.suggest_in("en".into(), w.into(), format!("with {w}"));
+        assert!(s.typed_known && !s.prefer_first, "{w}");
+        assert_eq!(s.correction, None, "{w}");
+    }
+    // Don't mistake an extra s or a misspelled irregular ending for a plural.
+    for (typed, plural) in [("subagentss", "subagents"), ("Microagentss", "Microagents")] {
+        assert_eq!(fix(&e, "en", typed).as_deref(), Some(plural));
+    }
+    assert_eq!(fix(&e, "en", "business"), None);
+    for w in ["sandboxs", "countrys", "brushs"] {
+        assert!(!e.suggest("en".into(), w.into()).typed_known, "{w}");
+    }
+}
+
+#[test]
 fn a_word_taken_out_of_the_suggestions() {
     let e = engine(&["fr"]);
     let offered = |t: &str| e.suggest("fr".into(), t.into()).words;
@@ -418,6 +580,132 @@ fn words_typed_often_come_sooner() {
 }
 
 #[test]
+fn personal_ranking_reads_existing_words_and_pairs_by_language() {
+    let dir = std::env::temp_dir().join(format!("ccez-keys-history-{}", rand_suffix()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("user-fr.json"), r#"{"used":{"chat":5,"chant":11},"words":{},"next":{"le":{"chat":1,"Chat":1}}}"#).unwrap();
+    let e = Engine::new(dir.to_string_lossy().into());
+    let list = "chat\nchant\t20000";
+    e.load_words("fr".into(), list.into());
+    e.load_words("de".into(), "Chantal\nChanson".into());
+    assert_eq!(e.suggest("fr".into(), "cha".into()).words[0], "chant");
+    assert_eq!(e.suggest("de".into(), "Cha".into()).words[0], "Chantal");
+    assert_eq!(e.suggest_in("fr".into(), "cha".into(), "le cha".into()).words[0], "chat");
+    assert_eq!(e.swipe("fr".into(), "chant".into())[0], "chant");
+    assert_eq!(e.suggest_around("fr".into(), "ch".into(), "t".into(), 3)[0], "chant");
+    e.unload("fr".into());
+    assert!(e.forget("fr".into(), "Chat".into()));
+    assert!(e.forget("fr".into(), "chant".into()));
+    e.load_words("fr".into(), list.into());
+    assert!(e.predict("fr".into(), "le".into()).is_empty());
+    assert_eq!(e.suggest("fr".into(), "cha".into()).words[0], "chat");
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn personal_completions_use_saved_counts_before_dictionary_rank() {
+    let e = engine(&[]);
+    let list = "chanson\nchance\nchangement\nchanger\nchaud\nchaîne\nchapiteau\t90000";
+    let load = || e.load_words("fr".into(), list.into());
+    load();
+    let first = || e.suggest("fr".into(), "cha".into()).words[0].clone();
+    assert_eq!(first(), "chanson");
+    e.learn("fr".into(), "".into(), "chapiteau".into(), false);
+    assert_eq!(first(), "chanson");
+    e.learn("fr".into(), "".into(), "chapiteau".into(), false);
+    assert_eq!(first(), "chapiteau");
+    // Both counts exceed the old ceiling. Equal counts still break by rank.
+    for _ in 0..80 {
+        e.learn("fr".into(), "".into(), "chanson".into(), false);
+        e.learn("fr".into(), "".into(), "chapiteau".into(), false);
+    }
+    assert_eq!(first(), "chapiteau");
+    for _ in 0..2 {
+        e.learn("fr".into(), "".into(), "chanson".into(), false);
+    }
+    assert_eq!(first(), "chanson");
+    e.learn("fr".into(), "".into(), "chapiteau".into(), false);
+    e.unload("fr".into());
+    load();
+    assert_eq!(first(), "chapiteau");
+    assert!(e.forget("fr".into(), "chapiteau".into()));
+    load();
+    assert_eq!(first(), "chanson");
+    assert!(e.knows_word("fr".into(), "chapiteau".into()));
+}
+
+#[test]
+fn repeated_pairs_beat_global_habits_even_outside_the_prefix_shortlist() {
+    let e = engine(&[]);
+    let list = "Karte\nKartoffel\nKarten\nKarriere\nKarotte\nKarton\nKarussell";
+    e.load_words("de".into(), list.into());
+    e.load_next("de".into(), "das\tKarton Karte".into());
+    let first = |before: &str| e.suggest_in("de".into(), "Kar".into(), before.into()).words[0].clone();
+    let next = || e.predict("de".into(), "das".into())[0].clone();
+    assert_eq!(next(), "Karton");
+    for w in ["Karte", "Kartoffel", "Karten", "Karriere", "Karotte"] {
+        for _ in 0..7 {
+            e.learn("de".into(), "eine".into(), w.into(), false);
+        }
+    }
+    for _ in 0..3 {
+        e.learn("de".into(), "das".into(), "Karussell".into(), false);
+    }
+    for _ in 0..2 {
+        e.learn("de".into(), "das".into(), "Karton".into(), false);
+        e.learn("de".into(), "der".into(), "Karton".into(), false);
+    }
+    assert_eq!(first("Kar"), "Karte");
+    assert_eq!(first("Das Kar"), "Karussell");
+    assert_eq!(first("Der Kar"), "Karton");
+    assert_eq!(next(), "Karussell");
+    assert_eq!(first("Ja. Kar"), "Karte");
+    for _ in 0..2 {
+        e.learn("de".into(), "\n".into(), "Karotte".into(), false);
+    }
+    assert_eq!(first("Ja. Kar"), "Karotte");
+    assert_eq!(e.predict("de".into(), "\n".into())[0], "Karotte");
+}
+
+#[test]
+fn a_close_correction_needs_a_clear_winner_in_either_dictionary_order() {
+    for list in ["chat\t200\nchut\t201", "chut\t200\nchat\t201"] {
+        let e = engine(&[]);
+        e.load_words("fr".into(), list.into());
+        assert_eq!(fix(&e, "fr", "chot"), None);
+        for _ in 0..2 {
+            e.learn("fr".into(), "".into(), "chat".into(), false);
+        }
+        assert_eq!(fix(&e, "fr", "chot").as_deref(), Some("chat"));
+        for _ in 0..2 {
+            e.learn("fr".into(), "".into(), "chut".into(), false);
+        }
+        assert_eq!(fix(&e, "fr", "chot"), None);
+    }
+}
+
+#[test]
+fn repeated_choices_disambiguate_nearby_fixes_and_an_undo_protects_the_original() {
+    let e = engine(&[]);
+    let list = "chat\nchut\t15000";
+    e.load_words("fr".into(), list.into());
+    assert_eq!(fix(&e, "fr", "chot").as_deref(), Some("chat"));
+    for _ in 0..5 {
+        e.learn("fr".into(), "".into(), "chut".into(), false);
+    }
+    assert_eq!(fix(&e, "fr", "chot").as_deref(), Some("chut"));
+    assert_eq!(fix(&e, "fr", "chat"), None);
+    for _ in 0..2 {
+        e.learn("fr".into(), "le".into(), "chat".into(), false);
+    }
+    assert_eq!(e.suggest_in("fr".into(), "chot".into(), "le chot".into()).correction.as_deref(), Some("chat"));
+    e.learn("fr".into(), "".into(), "chot".into(), true);
+    e.unload("fr".into());
+    e.load_words("fr".into(), list.into());
+    assert_eq!(fix(&e, "fr", "chot"), None);
+}
+
+#[test]
 fn the_text_before_orders_suggestions() {
     let e = engine(&["de"]);
     let first = |before: &str, typed: &str| e.suggest_in("de".into(), typed.into(), format!("{before}{typed}")).words.first().cloned();
@@ -447,12 +735,12 @@ fn nothing_to_translate_without_a_real_word() {
 #[test]
 fn a_fix_taken_back_sticks() {
     let e = engine(&["en", "fr"]);
-    // "dont" → "don't" on English, until it's taken back once (backspace learns it strongly).
-    assert_eq!(fix(&e, "en", "dont").as_deref(), Some("don't"));
-    e.learn("en".into(), "je".into(), "dont".into(), true);
-    assert_eq!(fix(&e, "en", "dont"), None);
-    // Other fixes go on.
+    // "im" is a word in German. An undo can still teach it to English.
     assert_eq!(fix(&e, "en", "im").as_deref(), Some("I'm"));
+    e.learn("en".into(), "".into(), "im".into(), true);
+    assert_eq!(fix(&e, "en", "im"), None);
+    // Other fixes go on.
+    assert_eq!(fix(&e, "en", "dont").as_deref(), Some("don't"));
 }
 
 #[test]
@@ -607,7 +895,7 @@ fn a_letter_typed_for_the_space() {
 
 #[test]
 fn rare_list_words_that_are_two_run_together() {
-    // The web writes "inthe"; the lists count it. Two very common words, far likelier.
+    // A missing space needs a split even when the spelling list excludes the joined form.
     let e = engine_with_next(&["en"]);
     assert_eq!(fix(&e, "en", "inthe").as_deref(), Some("in the"));
     assert_eq!(fix(&e, "en", "tothe").as_deref(), Some("to the"));

@@ -14,6 +14,7 @@ pub mod learn;
 pub mod log;
 #[cfg(target_os = "macos")]
 mod phrase;
+mod plural;
 pub mod review;
 pub mod ruby;
 mod selection;
@@ -303,8 +304,7 @@ impl Engine {
         let user: typing::UserWords = fs::read_to_string(self.user_path(&lang)).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
         let n = lex.len() as u32;
         let keys = self.layouts.neighbours(&lang);
-        let mut l = typing::Lang::new(lex, user);
-        l.fixes = typing::fixes(&lang);
+        let mut l = typing::Lang::new(&lang, lex, user);
         l.joins = typing::Joins::parse(&lang, &text);
         for w in typing::starters(&lang).split_whitespace().chain(l.fixes.values().map(String::as_str)) {
             l.user.removed.remove(&w.to_lowercase());
@@ -387,7 +387,7 @@ impl Engine {
         // Thai is written without spaces between words: suggestions, no corrections.
         let auto = s.settings.bool("typing.autocorrect") && lang != "th";
         let Some(l) = s.langs.get(&lang) else {
-            return Suggestions { words: vec![], correction: None, typed_known: false };
+            return Suggestions::default();
         };
         let others: Vec<&typing::Lang> = others_langs.iter().filter(|o| **o != lang).filter_map(|o| s.langs.get(o)).collect();
         let empty = words::Neighbours::default();
