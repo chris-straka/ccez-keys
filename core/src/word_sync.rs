@@ -36,6 +36,7 @@ impl Engine {
                 |body| ready(transport.push_words(body)),
             ))
             .map_err(|e| KeysError::Bad(e.to_string()))?;
+        self.statuses_synced();
         let down = transport
             .pull_review()
             .ok_or_else(|| KeysError::Bad("review unavailable".into()))?;

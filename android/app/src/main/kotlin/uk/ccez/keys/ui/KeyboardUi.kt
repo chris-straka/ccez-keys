@@ -141,7 +141,12 @@ internal fun dictationLimit(available: Dp, keyboard: Dp) =
 @Composable
 fun KeyboardUi(ui: UiState, typist: Typist) {
     val version by App.instance.settingsVersion.collectAsState()
-    LaunchedEffect(version) { if (version > 0) typist.refresh() }
+    LaunchedEffect(version) {
+        if (version > 0) {
+            typist.refresh()
+            typist.strip.settingsChanged()
+        }
+    }
     val d = LocalDensity.current
     val nav = WindowInsets.navigationBars.getBottom(d)
     val tap = WindowInsets.tappableElement.getBottom(d)
@@ -1123,6 +1128,13 @@ private fun SettingsMain(version: Int, go: (Page) -> Unit) {
     Heading("Languages")
     FlagGrid(learning(), version, go)
     Heading("Preview")
+    TwoColumns(
+        listOf(
+            Triple(Icons.tr, "One language", "learning.strip_focus"),
+            Triple(Icons.check, "Dim known", "learning.dim_known"),
+        ),
+        version,
+    )
     PreviewFlags(version)
     Heading("Default language")
     val def = remember(version) { App.instance.text("languages.default") }

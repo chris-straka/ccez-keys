@@ -299,7 +299,7 @@ private fun androidx.compose.foundation.layout.RowScope.StripLine(
         FitRow(Modifier.weight(1f), s.text, alignRight) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 leadFlag()
-                s.words.forEach { w -> Word(w, s.lang, typist, onHold) }
+                s.words.forEach { w -> Word(w, s.lang, typist, onHold, s.dimKnown) }
             }
             more.forEach { seg ->
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -307,7 +307,7 @@ private fun androidx.compose.foundation.layout.RowScope.StripLine(
                     MutedFlag(seg.flag, 12)
                     Spacer(Modifier.width(5.dp))
                     CompositionLocalProvider(LocalLayoutDirection provides if (seg.lang in RTL) LayoutDirection.Rtl else LayoutDirection.Ltr) {
-                        Row { seg.words.forEach { w -> Word(w, seg.lang, typist, onHold) } }
+                        Row { seg.words.forEach { w -> Word(w, seg.lang, typist, onHold, s.dimKnown) } }
                     }
                 }
             }
@@ -324,19 +324,21 @@ private fun androidx.compose.foundation.layout.RowScope.StripLine(
             horizontalArrangement = if (alignRight) Arrangement.End else Arrangement.Start,
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            s.words.forEach { w -> Word(w, s.lang, typist, onHold, readOnly = s.localOnly) }
+            s.words.forEach { w -> Word(w, s.lang, typist, onHold, s.dimKnown, readOnly = s.localOnly) }
         }
     }
 }
 
+internal fun StripWord.dimmed(dimKnown: Boolean) = !word || (dimKnown && status == WordStatus.KNOWN)
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun Word(w: StripWord, lang: String, typist: Typist, onHold: (String, StripWord) -> Unit, readOnly: Boolean = false) {
+private fun Word(w: StripWord, lang: String, typist: Typist, onHold: (String, StripWord) -> Unit, dimKnown: Boolean, readOnly: Boolean = false) {
     if (!w.word && w.text.isBlank()) {
         Spacer(Modifier.width(4.dp))
         return
     }
-    val color = if (!w.word || w.status == WordStatus.KNOWN) Colors.dim else Colors.fg
+    val color = if (w.dimmed(dimKnown)) Colors.dim else Colors.fg
     val accent = Colors.accent
     val clickable = if (!w.word || readOnly) Modifier else Modifier.clip(RoundedCornerShape(4.dp)).combinedClickable(
         onClick = { typist.copyWord(w.text); typist.strip.open(lang, w) },

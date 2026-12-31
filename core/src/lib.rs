@@ -642,7 +642,9 @@ impl Engine {
 
     /// A sentence's words with readings and the owner's status for each.
     pub fn strip_words(&self, lang: String, text: String) -> Vec<StripWord> {
-        self.learn.tokens(&lang, &text)
+        let mut tokens = self.learn.tokens(&lang, &text);
+        self.apply_occurrence_statuses(&lang, &text, &mut tokens);
+        tokens
     }
 
     pub fn word_card(&self, lang: String, word: String, lemma: String) -> Option<Card> {
@@ -686,6 +688,7 @@ impl Engine {
         }
         let saved = self.send_selections(&server);
         let came = self.learn.sync(&server, &from).map_err(KeysError::Bad)?;
+        self.statuses_synced();
         match self.learn.block_on(review::sync(&server, &self.review)) {
             Ok(n) => self.log.write("info", "review-sync", &serde_json::json!({"came": n}).to_string()),
             Err(e) => self.log.write("warn", "review-sync-failed", &serde_json::json!({"error": e}).to_string()),

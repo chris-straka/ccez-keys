@@ -6,8 +6,8 @@ the Rust core. The command-line tool is still `keys`.
 
 An Android keyboard for learning languages while you type. As you write,
 a strip above the suggestions shows your sentence in a language you're
-learning, skips words you already know, and
-lets you mark words Learning or Known in the same list ccez-tube,
+learning, even when you know every word. Mark words Learning or Known
+in the same list ccez-tube,
 ccez-lang and ccez-llm use (ccez-words).
 
 When linked to Words, tapping a word in a translation or camera line sends
@@ -270,11 +270,17 @@ highlight follows the voice from right to left, then clears. Timing is
 approximate. Tap a letter again to bring back its forms.
 Copy keeps the original spelling. Letter forms and marks work offline.
 
-Drag sideways along the preview to scroll or swipe up and down to change
-languages. Keys skips missing translations and ones that repeat the original.
-On Android the automatic preview skips English and the language you're
-typing. If no other language is selected, the translation line stays clear.
-You can still type in English and read English meanings.
+In **Settings → Preview**, **One language** is on by default. The first
+visible language in your learning order gets the whole line, even for short
+sentences and words you already know. Drag sideways to scroll. Swipe up or
+down to change languages for this sentence. If you're already typing in
+the first language or its translation is missing or repeats the original,
+Keys leaves the translation line clear.
+
+Turn off **One language** to let Keys look for a language with unfamiliar
+words and show more translations side by side. **Dim known** is separate
+and off by default. Learning words stay underlined. English stays available
+for typing and meanings and is skipped in previews.
 
 Open **Keys** or go to **Settings → About → Updates** on the keyboard.
 Tap [**Check for updates**](docs/layout.html#keys-update) to check GitHub

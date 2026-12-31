@@ -1,3 +1,13 @@
+# Android translation preview, 2026-12-31
+
+- Default to **One language**. Show the first visible preview language
+  even for a fully known sentence. No automatic switch or second translation.
+  A vertical swipe still switches for that sentence. Turning it off restores
+  the previous multilingual preview.
+- Default **Dim known** to off. Show the tapped word's current status as
+  soon as the card loads or a change saves, including while sync is pending.
+  Keep distinct occurrences separate. Refresh the line after vocabulary sync.
+
 # Android contact suggestions
 
 - Give one keyboard tick on a suggestion tap when Vibrate is enabled.

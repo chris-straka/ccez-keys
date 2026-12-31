@@ -1,6 +1,6 @@
 //! A tap previews the selected occurrence. A separate action saves it. Until Words replies
 //! no provisional status can escape into ordinary sync or reset a review.
-use crate::{Engine, WordStatus};
+use crate::{Engine, StripWord, WordStatus};
 use ccez_lang_core::{
     Status,
     words_client::{Error, Reading, Selection},
@@ -116,11 +116,54 @@ pub(crate) struct Queue {
     edits: Vec<Queued>,
     unreadable: bool,
     conflicts: Vec<String>,
-    // In memory only, so subsequent taps can undo a confirmed change.
-    confirmed: VecDeque<(Selection, String)>,
+    // In memory only. Never include a tap or an unconfirmed edit in ordinary sync.
+    confirmed: VecDeque<Confirmed>,
+}
+
+struct Confirmed {
+    origin: String,
+    selection: Selection,
+    word: String,
+    // A card or save reply can arrive before the next vocabulary pull.
+    until_sync: Option<WordStatus>,
 }
 
 impl Queue {
+    fn remember(&mut self, origin: String, selection: Selection, reading: Reading) {
+        self.confirmed
+            .retain(|c| c.origin != origin || !same(&c.selection, &selection));
+        self.confirmed.push_front(Confirmed {
+            origin,
+            selection,
+            word: reading.word,
+            until_sync: Some(reading.status.into()),
+        });
+        self.confirmed.truncate(64);
+    }
+
+    fn status(
+        &self,
+        origin: &str,
+        span: &Selection,
+        learn: &crate::learn::Learn,
+    ) -> Option<WordStatus> {
+        if let Some(e) = self
+            .edits
+            .iter()
+            .find(|e| e.origin.as_deref().is_none_or(|host| host == origin) && same(e, span))
+        {
+            return e.status.as_deref().and_then(Status::parse).map(Into::into);
+        }
+        let c = self
+            .confirmed
+            .iter()
+            .find(|c| c.origin == origin && same(&c.selection, span))?;
+        Some(
+            c.until_sync
+                .unwrap_or_else(|| learn.statuses.status(&span.lang, &c.word).into()),
+        )
+    }
+
     pub fn load(dir: &Path) -> Self {
         let loaded = match fs::read(dir.join("selection-queue.json")) {
             Ok(bytes) => {
@@ -291,7 +334,8 @@ impl Engine {
             if pending_proof {
                 return false;
             }
-            return self.learn
+            return self
+                .learn
                 .statuses
                 .try_set(&span.lang, &span.term, choice.into())
                 .is_ok();
@@ -339,25 +383,13 @@ impl Engine {
         let Some(span) = span(lang, term, &line, start) else {
             return WordStatus::New;
         };
-        if self.local_vocabulary() {
+        let origin = self.words_origin();
+        if origin.is_empty() {
             return self.learn.statuses.status(&span.lang, &span.term).into();
         }
         let q = self.occurrences.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(e) = q.edits.iter().find(|e| same(e, &span)) {
-            return e
-                .status
-                .as_deref()
-                .and_then(Status::parse)
-                .map_or(WordStatus::New, Into::into);
-        }
-        let word = q
-            .confirmed
-            .iter()
-            .find(|(s, _)| same(s, &span))
-            .map(|(_, w)| w);
-        word.map_or(WordStatus::New, |w| {
-            self.learn.statuses.status(&span.lang, w).into()
-        })
+        q.status(&origin, &span, &self.learn)
+            .unwrap_or(WordStatus::New)
     }
 
     pub fn pending_selections(&self) -> Vec<String> {
@@ -413,7 +445,7 @@ impl Engine {
             return false;
         };
         match edit.reading(&reply) {
-            Ok(r) => self.finish_edit(edit, Some(r.word)),
+            Ok(r) => self.finish_edit(edit, Some(r)),
             Err(Error::Conflict) => self.conflict_selection(body),
             Err(_) => false,
         }
@@ -457,6 +489,50 @@ impl Engine {
         self.words_origin().is_empty()
     }
 
+    /// Use the selected reading on redraw, including a pending clear. Other
+    /// occurrences of the same spelling keep the dictionary's normal status.
+    pub(crate) fn apply_occurrence_statuses(
+        &self,
+        lang: &str,
+        text: &str,
+        words: &mut [StripWord],
+    ) {
+        let origin = self.words_origin();
+        if origin.is_empty() {
+            return;
+        }
+        let q = self.occurrences.lock().unwrap_or_else(|e| e.into_inner());
+        if q.edits.is_empty() && q.confirmed.is_empty() {
+            return;
+        }
+        let mut start = 0;
+        for token in words {
+            let at = start;
+            start += token.text.encode_utf16().count() as u32;
+            if !token.word
+                || !(q.edits.iter().any(|e| e.term == token.text)
+                    || q.confirmed.iter().any(|c| c.selection.term == token.text))
+            {
+                continue;
+            }
+            if let Some(selection) = span(lang.into(), token.text.clone(), text, at)
+                && let Some(status) = q.status(&origin, &selection, &self.learn)
+            {
+                token.status = status;
+            }
+        }
+    }
+
+    pub(crate) fn statuses_synced(&self) {
+        let origin = self.words_origin();
+        let mut q = self.occurrences.lock().unwrap_or_else(|e| e.into_inner());
+        for c in &mut q.confirmed {
+            if c.origin == origin {
+                c.until_sync = None;
+            }
+        }
+    }
+
     fn words_origin(&self) -> String {
         self.lock()
             .settings
@@ -481,13 +557,16 @@ impl Engine {
             .collect()
     }
     fn display_reading(&self, request: &Selection, result: Reading) -> OccurrenceReading {
+        let origin = self.words_origin();
+        let mut q = self.occurrences.lock().unwrap_or_else(|e| e.into_inner());
+        q.remember(origin.clone(), request.clone(), result.clone());
         let mut view = OccurrenceReading::from(result);
-        let q = self.occurrences.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(status) = q
             .edits
             .iter()
             .find(|e| {
-                same(e, request)
+                e.origin.as_deref().is_none_or(|host| host == origin)
+                    && same(e, request)
                     && e.expected_word.as_deref() == Some(&view.word)
                     && e.expected_meaning.as_deref() == Some(&view.meaning)
             })
@@ -499,7 +578,8 @@ impl Engine {
         view
     }
 
-    fn finish_edit(&self, edit: Selection, word: Option<String>) -> bool {
+    fn finish_edit(&self, edit: Selection, reading: Option<Reading>) -> bool {
+        let origin = self.words_origin();
         let mut q = self.occurrences.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(i) = q.edits.iter().position(|e| e.edit == edit) {
             let removed = q.edits.remove(i);
@@ -507,10 +587,12 @@ impl Engine {
                 q.edits.insert(i, removed);
                 return false;
             }
-            q.confirmed.retain(|(s, _)| !same(s, &edit));
-            if let Some(word) = word {
-                q.confirmed.push_front((edit, word));
-                q.confirmed.truncate(64);
+            let origin = removed.origin.unwrap_or(origin);
+            if let Some(reading) = reading {
+                q.remember(origin, edit, reading);
+            } else {
+                q.confirmed
+                    .retain(|c| c.origin != origin || !same(&c.selection, &edit));
             }
         }
         true
@@ -523,8 +605,8 @@ impl Engine {
                 let Ok(edit) = serde_json::from_str::<Selection>(&body) else {
                     return false;
                 };
-                let word = match edit.send(server).await {
-                    Ok(r) => Some(r.word),
+                let reading = match edit.send(server).await {
+                    Ok(r) => Some(r),
                     Err(Error::Conflict) => {
                         if !self.conflict_selection(body) {
                             return false;
@@ -534,7 +616,7 @@ impl Engine {
                     Err(e) if e.retryable() => return false,
                     Err(_) => None,
                 };
-                if !self.finish_edit(edit, word) {
+                if !self.finish_edit(edit, reading) {
                     return false;
                 }
             }
@@ -546,6 +628,66 @@ impl Engine {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_preview_follows_its_occurrence_through_save_sync_and_clear() {
+        let dir = std::env::temp_dir().join(format!("keys-strip-{}", std::process::id()));
+        let open = || Engine::new(dir.to_string_lossy().into_owned());
+        let engine = open();
+        let server = |e: &Engine, host: &str| {
+            e.set_setting("words.server".into(), format!(r#""https://{host}.test""#))
+                .unwrap();
+        };
+        server(&engine, "example");
+        let line = "🌿 Je sens le sens.";
+        let statuses = |e: &Engine| {
+            e.strip_words("fr".into(), line.into())
+                .into_iter()
+                .filter(|w| w.text == "sens")
+                .map(|w| w.status)
+                .collect::<Vec<_>>()
+        };
+        let body = engine
+            .preview_body("fr".into(), "sens".into(), line.into(), 6)
+            .unwrap();
+        let known = r#"{"word":"sentir","meaning":"fühlen","status":"known"}"#;
+        let preview = engine.preview_reply(body, known.into()).unwrap();
+        assert!(engine.pending_selections().is_empty());
+        assert_eq!(statuses(&engine), [WordStatus::Known, WordStatus::New]);
+        let save = |e: &Engine, status| {
+            assert!(e.save_with_preview(
+                "fr".into(),
+                "sens".into(),
+                line.into(),
+                6,
+                status,
+                Some(preview.clone())
+            ));
+        };
+        save(&engine, WordStatus::Learning);
+        assert_eq!(statuses(&engine), [WordStatus::Learning, WordStatus::New]);
+        assert!(engine.learning_words().is_empty());
+        drop(engine);
+        let engine = open();
+        assert_eq!(statuses(&engine), [WordStatus::Learning, WordStatus::New]);
+        server(&engine, "other");
+        assert_eq!(statuses(&engine), [WordStatus::New, WordStatus::New]);
+        server(&engine, "example");
+        save(&engine, WordStatus::Known);
+        let pending = engine.pending_selections().pop().unwrap();
+        assert_eq!(statuses(&engine), [WordStatus::Known, WordStatus::New]);
+        assert!(engine.confirm_selection(pending, known.into()));
+        assert_eq!(statuses(&engine), [WordStatus::Known, WordStatus::New]);
+        assert!(engine.set_word_status("fr".into(), "sentir".into(), WordStatus::Learning));
+        engine.statuses_synced();
+        assert_eq!(statuses(&engine), [WordStatus::Learning, WordStatus::New]);
+        save(&engine, WordStatus::New);
+        assert_eq!(statuses(&engine), [WordStatus::New, WordStatus::New]);
+        assert!(engine.conflict_selection(engine.pending_selections().pop().unwrap()));
+        assert_eq!(statuses(&engine), [WordStatus::New, WordStatus::New]);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
     #[test]
     fn direct_reading_waits_for_the_same_pair_even_after_restart() {
         let dir = std::env::temp_dir().join(format!("keys-proof-{}", std::process::id()));
@@ -600,7 +742,13 @@ mod tests {
         let blocked = dir.join("statuses/status-fr.part");
         fs::create_dir(&blocked).unwrap();
         assert!(!set(WordStatus::Known));
-        assert!(!engine.save_occurrence("fr".into(), "été".into(), "Quel été !".into(), 5, WordStatus::New));
+        assert!(!engine.save_occurrence(
+            "fr".into(),
+            "été".into(),
+            "Quel été !".into(),
+            5,
+            WordStatus::New
+        ));
         let status = |e: &Engine| e.word_status("fr".into(), "été".into());
         assert_eq!(status(&engine), WordStatus::Learning);
         assert_eq!(status(&open()), WordStatus::Learning);

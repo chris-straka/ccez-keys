@@ -127,9 +127,12 @@ class Typist(private val service: KeysService, private val ui: UiState) : Keyboa
     init {
         service.lifecycleScope.launch {
             uk.ccez.keys.learn.Dictionaries.changes.collect { changed ->
-                strip.dictionaryChanged(changed)
+                strip.refreshTokens(changed)
                 if (lang == changed && conv.isNotEmpty() && engine.hasConverter(lang)) updateConversions()
             }
+        }
+        service.lifecycleScope.launch {
+            uk.ccez.keys.learn.WordSync.reviews.collect { strip.refreshTokens() }
         }
     }
 

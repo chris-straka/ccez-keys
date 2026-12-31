@@ -71,6 +71,8 @@ pub const DEFS: &[Def] = &[
     },
     Def { key: "learning.strip", kind: Kind::Bool, default: || json!(true), about: "The learning strip: what you type, in a language you're learning." },
     Def { key: "learning.strip_hidden", kind: Kind::Langs, default: || json!([]), about: "Learning languages the strip's previews leave out (empty: all of them)." },
+    Def { key: "learning.strip_focus", kind: Kind::Bool, default: || json!(true), about: "Show only the first visible preview language, even when every word is known. Swipe to switch for this sentence." },
+    Def { key: "learning.dim_known", kind: Kind::Bool, default: || json!(false), about: "Dim known words in the Android preview." },
     Def { key: "learning.copy_click", kind: Kind::Bool, default: || json!(true), about: "A word tapped in the strip is copied too (as the Mac's preview does). Never in a password or no-learning field." },
     Def { key: "learning.screen", kind: Kind::Int { min: 0, max: 12 }, default: || json!(4), about: "Learning words on screen over other apps (0: off). Needs Display over other apps and the accessibility service." },
     Def { key: "learning.screen_langs", kind: Kind::Int { min: 0, max: 24 }, default: || json!(0), about: "How many of the learning languages (in your order) screen words come from (0: all)." },
@@ -196,6 +198,21 @@ pub fn schema() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn old_and_new_previews_default_to_one_language_with_known_words_bright() {
+        for input in ["{}", r#"{"learning.strip_hidden":["de"],"learning.strip":true}"#] {
+            let mut settings = Settings::from_json(input);
+            assert!(settings.bool("learning.strip_focus"));
+            assert!(!settings.bool("learning.dim_known"));
+            settings.set("learning.dim_known", json!(true)).unwrap();
+            assert!(settings.bool("learning.strip_focus"));
+            settings.set("learning.strip_focus", json!(false)).unwrap();
+            let saved = Settings::from_json(&settings.to_json());
+            assert!(saved.bool("learning.dim_known"));
+            assert!(!saved.bool("learning.strip_focus"));
+        }
+    }
 
     #[test]
     fn automatic_dictation_send_requires_opt_in() {

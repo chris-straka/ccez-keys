@@ -19,11 +19,41 @@ import uk.ccez.keys.learn.StripView
 import uk.ccez.keys.learn.Tip
 import uk.ccez.keys.learn.cardCurrent
 import uk.ccez.keys.learn.withEnd
+import uk.ccez.keys.learn.withStatus
+import uk.ccez.keys.ui.dimmed
 
 class CardTest {
     private fun w(t: String) = StripWord(t, true, t, emptyList(), WordStatus.NEW)
     private fun card(lang: String, word: String, review: Boolean = false) = CardView(lang, word, word, null, null, review = review)
     private fun face(lang: String, word: String) = Review.Face(lang, word, "", "", "", emptyList(), "", "")
+
+    @Test fun knownLearningAndClearUpdateTheSelectedWordImmediately() {
+        val line = StripView("fr", "", emptyList(), listOf(w("À mon ").copy(word = false), w("avis")), "À mon avis")
+        val selected = card("fr", "avis").copy(context = line.text, start = 6u, linked = true)
+        val known = line.withStatus(selected, WordStatus.KNOWN)
+        assertEquals(WordStatus.KNOWN, known.words.last().status)
+        assertFalse(known.words.last().dimmed(known.dimKnown))
+        assertTrue(known.words.last().dimmed(true))
+        assertTrue(w(".").copy(word = false).dimmed(false))
+        val learning = known.withStatus(selected, WordStatus.LEARNING)
+        assertEquals(WordStatus.LEARNING, learning.words.last().status)
+        assertFalse(learning.words.last().dimmed(true))
+        assertEquals(line, learning.withStatus(selected, WordStatus.NEW))
+        assertSame(line, line.withStatus(selected.copy(context = "Ton avis"), WordStatus.KNOWN))
+        assertSame(line, line.withStatus(selected.copy(start = 5u), WordStatus.KNOWN))
+        val privateLine = line.copy(localOnly = true)
+        assertSame(privateLine, privateLine.withStatus(selected, WordStatus.KNOWN))
+    }
+
+    @Test fun repeatedWordsInASecondaryTranslationKeepTheirOwnStatus() {
+        val segment = Segment("fr", "", listOf(w("🌿 Je "), w("sens"), w(" le "), w("sens")), "🌿 Je sens le sens")
+        val line = StripView("es", "", emptyList(), listOf(w("sentido")), "sentido", more = listOf(segment))
+        val selected = card("fr", "sens").copy(context = segment.text, start = 14u)
+        val updated = line.withStatus(selected, WordStatus.KNOWN)
+        assertSame(line.words, updated.words)
+        assertEquals(WordStatus.NEW, updated.more.single().words[1].status)
+        assertEquals(WordStatus.KNOWN, updated.more.single().words[3].status)
+    }
 
     @Test fun aLinkedCardWaitsForTheExactPreviewBeforeMarking() {
         val opening = card("fr", "sens").copy(context = "Je sens le sens.", start = 3u, linked = true)

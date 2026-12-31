@@ -50,6 +50,7 @@ data class StripView(
     /** Private search: no word actions, speech, saved translations or remote lookups. */
     val localOnly: Boolean = false,
     val from: String = "",
+    val dimKnown: Boolean = false,
 )
 
 /** One language's translation of a single word, after the first. */
@@ -57,6 +58,29 @@ data class Segment(val lang: String, val flag: String, val words: List<StripWord
 
 private fun StripView.segment(language: String) =
     if (lang == language) Segment(lang, flag, words, text) else more.firstOrNull { it.lang == language }
+
+/** A card is about a single occurrence. The same spelling can appear twice
+ * with different meanings, even on the same line. Android counts UTF-16. */
+private fun Segment.indexOf(card: CardView): Int {
+    if (lang != card.lang || text != card.context) return -1
+    var start = 0u
+    for ((i, word) in words.withIndex()) {
+        if (start == card.start && word.word && word.text == card.word) return i
+        start += word.text.length.toUInt()
+    }
+    return -1
+}
+
+internal fun StripView.withStatus(card: CardView, status: WordStatus): StripView {
+    if (localOnly || card.review) return this
+    val segment = segment(card.lang) ?: return this
+    val at = segment.indexOf(card)
+    if (at < 0 || segment.words[at].status == status) return this
+    val updated = segment.words.toMutableList()
+    updated[at] = updated[at].copy(status = status)
+    return if (lang == card.lang) copy(words = updated)
+        else copy(more = more.map { if (it === segment) it.copy(words = updated) else it })
+}
 
 internal data class WordGloss(val here: String?, val note: String?, val marked: String?)
 
@@ -131,7 +155,8 @@ internal fun cardCurrent(c: CardView, strip: StripView?, review: Review.Face?): 
         review != null && review.lang == c.lang && review.word == c.word
     } else {
         strip?.segment(c.lang)?.let { segment ->
-            (c.context == null || segment.text == c.context) && segment.words.any { it.text == c.word }
+            if (c.start != null) segment.indexOf(c) >= 0
+            else (c.context == null || segment.text == c.context) && segment.words.any { it.text == c.word }
         } == true
     }
 
@@ -190,15 +215,40 @@ internal fun englishPreview(code: String) =
 /** English stays available as a typing language and for glosses. If the
  * normal reverse translation would be English, use the other visible
  * learning languages instead. This list also drives swipes and prefetch. */
-internal fun previewTargets(typing: String, default: String, languages: (String) -> List<String>): List<String> {
+internal fun previewTargets(
+    typing: String,
+    default: String,
+    focus: Boolean = false,
+    supported: (String) -> Boolean = { true },
+    languages: (String) -> List<String>,
+): List<String> {
+    if (focus) {
+        // Ask for the visible order before excluding the source. Typing
+        // French shouldn't silently switch a French preview to German.
+        val visible = languages("").filter { !englishPreview(it) && supported(it) }
+        if (visible.firstOrNull() == typing) return emptyList()
+        return visible.filterNot { it == typing }
+    }
     val choices = languages(if (englishPreview(default)) default else typing)
-    return choices.filterNot { it == typing || englishPreview(it) }
+    return choices.filter { it != typing && !englishPreview(it) && supported(it) }
+}
+
+internal fun previewOrder(
+    all: List<String>, focus: Boolean, pinned: String?, swipe: Int, start: Int, keep: Boolean,
+): List<Int> = when {
+    all.isEmpty() -> emptyList()
+    swipe != 0 -> swipeOrder(start, all.size, swipe)
+    pinned != null && pinned in all -> listOf(all.indexOf(pinned))
+    focus -> listOf(0)
+    keep -> listOf(start % all.size)
+    else -> (0 until minOf(all.size, SEARCH)).toList()
 }
 
 /**
  * The learning strip: the sentence being typed, in another language.
  *
- * Which language leads is worked out afresh on every refresh, never
+ * One language keeps the first visible translation even if all its words
+ * are known. With that off, the lead is worked out afresh on every refresh, never
  * carried along (owner, 2026-11-13: the line wandered to Chinese and
  * Hindi): the first of the owner's languages, in their order, whose line
  * has a word not yet known, among the first [SEARCH]; none of those, the
@@ -214,8 +264,8 @@ class Strip(private val ui: UiState) {
     private var job: Job? = null
     /** The language shown: its place in [targets]. */
     private var index = 0
-    /** A language swiped to: the sentence it was swiped on, and its place. */
-    private var pin: Pair<String, Int>? = null
+    /** A language swiped to and the sentence it was swiped on. */
+    private var pin: Pair<String, String>? = null
     /** The way the last change of language went (1 down the list, -1 up). */
     private var moved = 1
     private var switchedAt = 0L
@@ -227,8 +277,31 @@ class Strip(private val ui: UiState) {
     private fun defaultLang() = app.text("languages.default")
 
     /** Where the strip translates to, in turn. */
-    private fun targets(typing: String): List<String> =
-        previewTargets(typing, defaultLang(), engine::stripLanguages).filter { Translator.supports(it) }
+    private fun targets(typing: String, focus: Boolean = app.flag("learning.strip_focus")): List<String> =
+        previewTargets(typing, defaultLang(), focus, Translator::supports, engine::stripLanguages)
+
+    private data class PreviewSettings(val enabled: Boolean, val focus: Boolean, val order: List<String>, val default: String)
+    private fun previewSettings() = PreviewSettings(
+        app.flag("learning.strip"), app.flag("learning.strip_focus"), engine.stripLanguages(""), defaultLang(),
+    )
+    private var settings = previewSettings()
+
+    fun settingsChanged() {
+        ui.strip = ui.strip?.copy(dimKnown = app.flag("learning.dim_known"))
+        val next = previewSettings()
+        if (next == settings) return
+        settings = next
+        pin = null
+        job?.cancel()
+        refineJob?.cancel()
+        ui.strip = null
+        if (next.enabled && source.isNotEmpty()) {
+            job = app.scope.launch {
+                typing = written(source, keyboard)
+                show()
+            }
+        }
+    }
 
     private var polite = false
     private var refineJob: Job? = null
@@ -386,19 +459,15 @@ class Strip(private val ui: UiState) {
         val src = source
         val localOnly = ui.privatePreview
         val from = typing
-        val all = targets(from)
+        val focus = app.flag("learning.strip_focus")
+        val all = targets(from, focus)
         if (all.isEmpty()) {
             app.log("info", "strip-off", "why" to "no-languages", "from" to from)
             withContext(Dispatchers.Main) { if (session == field && source == src) ui.strip = null }
             return
         }
-        val pinned = pin?.second?.takeIf { it < all.size }
-        val order = when {
-            swipe != 0 -> swipeOrder(start, all.size, swipe)
-            pinned != null -> listOf(pinned)
-            keep -> listOf(index % all.size)
-            else -> (0 until minOf(all.size, SEARCH)).toList()
-        }
+        val pinned = pin?.second?.takeIf { it in all }
+        val order = previewOrder(all, focus, pinned, swipe, start, keep)
         var first: Tried? = null
         var lead: Tried? = null
         for ((n, k) in order.withIndex()) {
@@ -447,20 +516,21 @@ class Strip(private val ui: UiState) {
         withContext(Dispatchers.Main) {
             if (session != field || src != source) return@withContext
             if (swipe != 0) {
-                pin = src to pick.at
+                pin = src to pick.lang
                 moved = swipe
                 switchedAt = android.os.SystemClock.uptimeMillis()
             } else if (pick.at != index) moved = if (pick.at > index) 1 else -1
             index = pick.at
             // Keep the other languages until their new wording is ready.
-            val more = ui.strip?.takeIf { !localOnly && it.lang == lang && it.source == src }?.more.orEmpty()
+            val more = ui.strip?.takeIf { !focus && !localOnly && it.lang == lang && it.source == src }?.more.orEmpty()
             ui.strip = StripView(lang, flag(lang), emptyList(), pick.words, text, refined = pick.better != null,
-                source = src, moved = moved, more = more, switchedAt = switchedAt, localOnly = localOnly, from = from)
+                source = src, moved = moved, more = more, switchedAt = switchedAt, localOnly = localOnly, from = from,
+                dimKnown = app.flag("learning.dim_known"))
         }
         // The private line ends at the phone's translation. Even warming a
         // voice can synthesize a sample to disk or contact a paired device.
         if (localOnly || session != field || src != source) return
-        val pending = pick.better == null && refine(key, src, from, lang, all, session)
+        val pending = pick.better == null && refine(key, src, from, lang, if (focus) listOf(lang) else all, session)
         ensureDictionary(lang)
         if (pending) {
             // Shown as pending once the pause has come and the AI is asked.
@@ -473,10 +543,10 @@ class Strip(private val ui: UiState) {
                 }
             }
         }
-        prefetch(all, index, src, from)
+        if (!focus) prefetch(all, index, src, from)
         // The voice ready before a word is tapped (the speech engine on the main thread, as taps are).
         withContext(Dispatchers.Main) { Speaker.warm(app, lang, text) }
-        addMore(all, lang, text, src)
+        if (!focus) addMore(all, lang, text, src)
     }
 
     private fun flag(lang: String) = Langs.of(app, lang)?.flag ?: lang
@@ -511,7 +581,6 @@ class Strip(private val ui: UiState) {
             room -= t.length + 4
         }
         // All at once: one change to the line, not one per language.
-        if (segs.isEmpty()) return
         withContext(Dispatchers.Main) {
             ui.strip?.takeIf { it.source == src && it.lang == shownLang }?.let { ui.strip = it.copy(more = segs.toList()) }
         }
@@ -524,14 +593,21 @@ class Strip(private val ui: UiState) {
     }
 
     /** Retokenize the visible translation only. No new translation or AI request. */
-    fun dictionaryChanged(lang: String) {
+    fun refreshTokens(lang: String? = null) {
         val shown = ui.strip ?: return
-        if (shown.segment(lang) == null) return
+        if (lang != null && shown.segment(lang) == null) return
         app.scope.launch {
-            val updated = if (shown.lang == lang) shown.copy(words = words(lang, shown.text))
-                else shown.copy(more = shown.more.map { if (it.lang == lang) it.copy(words = words(lang, it.text)) else it })
+            val updated = shown.copy(
+                words = if (lang == null || lang == shown.lang) words(shown.lang, shown.text) else shown.words,
+                more = shown.more.map { if (lang == null || it.lang == lang) it.copy(words = words(it.lang, it.text)) else it },
+            )
             withContext(Dispatchers.Main) {
-                if (ui.strip === shown) ui.strip = updated
+                if (ui.strip !== shown) return@withContext
+                ui.strip = updated
+                val card = ui.card?.takeUnless { it.review || it.asking || it.provisional } ?: return@withContext
+                val segment = updated.segment(card.lang) ?: return@withContext
+                val selected = segment.words.getOrNull(segment.indexOf(card)) ?: return@withContext
+                ui.card = card.copy(selectedStatus = selected.status)
             }
         }
     }
@@ -696,7 +772,7 @@ class Strip(private val ui: UiState) {
             if (!ai || uk.ccez.keys.core.looksSecret(source) || uk.ccez.keys.core.looksSecret(context)) return
             val openedIn = field
             val view = CardView(lang, w.text, "", null, null, w.reading(lang), asking = true,
-                context = context, start = start.toUInt(), selectedStatus = WordStatus.NEW, linked = true, marked = marked)
+                context = context, start = start.toUInt(), selectedStatus = w.status, linked = true, marked = marked)
             ui.card = view
             pronounce(marked ?: w.text, lang, Speech.Automatic)
             fun current() = openedIn == field && ai && !ui.privatePreview && !ui.password &&
@@ -711,10 +787,13 @@ class Strip(private val ui: UiState) {
                 // Only the book button exposes the dictionary, never the main gloss.
                 val book = result?.let { engine.wordCard(lang, it.word, "") }
                 val shown = view.copy(asking = false, preview = result, offline = hint, card = book,
-                    here = result?.meaning ?: hint?.meaning ?: "—", selectedStatus = result?.status ?: WordStatus.NEW)
+                    here = result?.meaning ?: hint?.meaning ?: "—", selectedStatus = result?.status ?: w.status)
                     .withFurigana { app.assets.open("furigana.bin") }
                 withContext(Dispatchers.Main) {
-                    if (current() && engine.wordsLinked()) ui.card = shown
+                    if (current() && engine.wordsLinked()) {
+                        ui.card = shown
+                        if (result != null) ui.strip = ui.strip?.withStatus(shown, result.status)
+                    }
                 }
             }
             return
@@ -749,22 +828,21 @@ class Strip(private val ui: UiState) {
         } else {
             val line = card.context ?: return false
             val start = card.start ?: return false
-            if (ui.strip?.takeUnless { it.localOnly }?.segment(lang)?.text != line) return false
+            if (ui.strip?.localOnly != false || !cardCurrent(card, ui.strip, null)) return false
             if (card.linked != engine.wordsLinked() || !card.canMark) return false
             val guard = card.preview ?: card.offline.saveGuard()
             val saved = if (card.offline?.source == "direct" && guard != null) {
                 engine.saveDirectPreview(lang, card.word, line, start, status, guard)
             } else engine.saveWithPreview(lang, card.word, line, start, status, guard)
             if (!saved) return false
+            ui.strip = ui.strip?.withStatus(card, status)
         }
         WordSync.soon(0)
-        if (status == WordStatus.KNOWN && ui.strip?.lang == lang) {
+        if (!app.flag("learning.strip_focus") && status == WordStatus.KNOWN && ui.strip?.lang == lang) {
             // Worked out again: everything shown now known, the next language leads.
             job?.cancel()
             job = app.scope.launch { show() }
-        } else {
-            redraw()
-        }
+        } else if (!card.review && !card.linked) refreshTokens(lang)
         return true
     }
 
