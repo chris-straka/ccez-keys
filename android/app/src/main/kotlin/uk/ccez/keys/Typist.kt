@@ -1729,7 +1729,12 @@ class Typist(private val service: KeysService, private val ui: UiState) : Keyboa
     fun setStatus(card: uk.ccez.keys.learn.CardView, status: uk.ccez.keys.core.WordStatus) {
         if (noLearn || ui.password || ui.privatePreview || ui.card?.opening !== card.opening) return
         if (!card.review && !aiField) return
-        strip.setStatus(card, status)
+        if (!strip.setStatus(card, status)) {
+            toast("Couldn’t save")
+            return
+        }
+        tick()
+        ui.card = null
         if (card.review && status != uk.ccez.keys.core.WordStatus.LEARNING) ui.removeFromReview(card.lang, card.word)
     }
 

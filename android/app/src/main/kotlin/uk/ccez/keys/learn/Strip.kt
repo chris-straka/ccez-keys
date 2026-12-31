@@ -742,20 +742,20 @@ class Strip(private val ui: UiState) {
     }
 
 
-    fun setStatus(card: CardView, status: WordStatus) {
+    fun setStatus(card: CardView, status: WordStatus): Boolean {
         val lang = card.lang
         if (card.review) {
             engine.setWordStatus(lang, card.word, status)
         } else {
-            val line = card.context ?: return
-            val start = card.start ?: return
-            if (ui.strip?.takeUnless { it.localOnly }?.segment(lang)?.text != line) return
-            if (card.linked != engine.wordsLinked() || !card.canMark) return
+            val line = card.context ?: return false
+            val start = card.start ?: return false
+            if (ui.strip?.takeUnless { it.localOnly }?.segment(lang)?.text != line) return false
+            if (card.linked != engine.wordsLinked() || !card.canMark) return false
             val guard = card.preview ?: card.offline.saveGuard()
             val saved = if (card.offline?.source == "direct" && guard != null) {
                 engine.saveDirectPreview(lang, card.word, line, start, status, guard)
             } else engine.saveWithPreview(lang, card.word, line, start, status, guard)
-            if (!saved) return
+            if (!saved) return false
         }
         WordSync.soon(0)
         if (status == WordStatus.KNOWN && ui.strip?.lang == lang) {
@@ -765,6 +765,7 @@ class Strip(private val ui: UiState) {
         } else {
             redraw()
         }
+        return true
     }
 
     /** The same language again, without moving on. */

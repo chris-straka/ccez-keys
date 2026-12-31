@@ -206,6 +206,8 @@ class CameraActivity : ComponentActivity() {
                                             if (saved) {
                                                 uk.ccez.keys.learn.WordSync.soon(0)
                                                 reRead()
+                                            } else {
+                                                android.widget.Toast.makeText(this@CameraActivity, "Couldn’t save", android.widget.Toast.LENGTH_SHORT).show()
                                             }
                                         },
                                     ),

@@ -227,7 +227,6 @@ fun BoxScope.CardOverlay(c: CardView, ui: UiState, typist: Typist) = key(c.openi
                                     contentDescription = if (learning) "Learning" else "Known"
                                 }.clickable(enabled = c.canMark, role = Role.Button) {
                                     typist.setStatus(c, if (active) WordStatus.NEW else choice)
-                                    ui.card = null
                                 },
                             contentAlignment = Alignment.Center,
                         ) {

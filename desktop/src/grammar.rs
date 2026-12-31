@@ -5,7 +5,6 @@ use ccez_keys_core::Engine;
 
 pub struct Clicked {
     pub word: String,
-    pub key: String,
     pub head: String,
     pub sub: String,
     pub dictionary: String,
@@ -41,7 +40,7 @@ pub fn click(engine: &Engine, lang: &str, toks: &[Tok], i: usize) -> Option<Clic
         }
         sub.push_str(&format!("{} · {}", form.grammar, form.lemma));
         let dictionary = base.meanings.into_iter().filter(|s| ccez_keys_core::text::form_tag(s.clone()).is_empty()).take(3).collect::<Vec<_>>().join("; ");
-        return Some(Clicked { head: form.word.clone(), word: form.word, key: form.lemma, sub, dictionary, noun: false, verb: true, hints: String::new() });
+        return Some(Clicked { head: form.word.clone(), word: form.word, sub, dictionary, noun: false, verb: true, hints: String::new() });
     }
     let mut tok = original.clone();
     // A single kanji or hanzi clicked stands for its whole word.
@@ -56,7 +55,6 @@ pub fn click(engine: &Engine, lang: &str, toks: &[Tok], i: usize) -> Option<Clic
     // The Chinese dictionary indexes both scripts under the simplified
     // lemma. Keep the clicked script for the heading and its pinyin.
     let head = if lang.starts_with("zh") { tok.text.clone() } else { head };
-    let key = card.as_ref().map(|c| if c.lemma.is_empty() { tok.text.clone() } else { c.lemma.clone() }).unwrap_or(tok.key);
     let verb = card.as_ref().and_then(|c| c.pos.first()).is_some_and(|pos| pos == "verb");
     let noun = card.as_ref().is_some_and(|c| !c.article.is_empty() || c.pos == ["noun"]);
     let mut hints = card.as_ref().filter(|_| noun).map(|c| c.gender.clone()).unwrap_or_default();
@@ -70,7 +68,7 @@ pub fn click(engine: &Engine, lang: &str, toks: &[Tok], i: usize) -> Option<Clic
     {
         hints.push_str(" paucal");
     }
-    Some(Clicked { word: tok.text, key, head, sub, dictionary, verb, noun, hints })
+    Some(Clicked { word: tok.text, head, sub, dictionary, verb, noun, hints })
 }
 
 // JMdict includes the conjugation class and transitivity in this field.
@@ -214,12 +212,12 @@ mod tests {
         if e.dictionary_ready("fr".into()) {
             let sentence = ["Elles", " ", "sont", " ", "allées", " ", "dans", " ", "les", " ", "allées"].map(token);
             let verb = click(&e, "fr", &sentence, 4).unwrap();
-            assert_eq!(verb.key, "aller");
+            assert!(verb.sub.ends_with(" · aller"));
             assert!(verb.verb && !verb.noun && verb.sub.contains("participle feminine"));
             assert_eq!(verb.word, "allées");
             let noun = click(&e, "fr", &sentence, 10).unwrap();
             assert!(noun.noun && !noun.verb);
-            assert_eq!(noun.key, "allée");
+            assert!(noun.head.ends_with("allée") || noun.sub.ends_with(" · allée"));
         }
         if e.dictionary_ready("zh".into()) {
             let train = [("火", "huǒ"), ("車", "chē"), ("火", "huǒ"), ("車", "chē")].map(|(text, rt)| Tok { key: "火車".into(), reading: rt.into(), ..token(text) });
@@ -248,7 +246,6 @@ mod tests {
                     assert!(v.verb && !v.noun && !v.dictionary.is_empty());
                     assert_eq!(v.word, word);
                     assert_eq!(v.head, word);
-                    assert_eq!(v.key, "食べる");
                     assert_eq!(v.sub, format!("たべ{}   ⏪ {label} · 食べる", ending.replace(' ', "")));
                 }
             }
@@ -256,7 +253,6 @@ mod tests {
                 let words = [token(stem), token(suffix)];
                 for i in 0..words.len() {
                     let form = click(&e, "ja", &words, i).unwrap();
-                    assert_eq!(form.key, lemma);
                     assert_eq!(form.sub, format!("te-form · {lemma}"));
                 }
             }

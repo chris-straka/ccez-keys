@@ -1153,8 +1153,11 @@ const EASE_SECS: f64 = 0.18;
 fn ease(word: &NSButton, alpha: f64, fade_in: &[Retained<objc2_app_kit::NSView>]) {
     use objc2::Message;
     use objc2_app_kit::{NSAnimatablePropertyContainer, NSAnimationContext};
-    if !EASE.with(Cell::get) {
+    if !EASE.with(Cell::get) || crate::view::reduce_motion() {
         word.setAlphaValue(alpha);
+        for v in fade_in {
+            v.setAlphaValue(1.0);
+        }
         return;
     }
     for v in fade_in {

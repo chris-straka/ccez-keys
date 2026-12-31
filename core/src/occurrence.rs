@@ -114,6 +114,7 @@ impl std::ops::Deref for Queued {
 #[derive(Default)]
 pub(crate) struct Queue {
     edits: Vec<Queued>,
+    unreadable: bool,
     conflicts: Vec<String>,
     // In memory only, so subsequent taps can undo a confirmed change.
     confirmed: VecDeque<(Selection, String)>,
@@ -121,19 +122,30 @@ pub(crate) struct Queue {
 
 impl Queue {
     pub fn load(dir: &Path) -> Self {
-        let mut edits: Vec<Queued> = fs::read(dir.join("selection-queue.json"))
-            .ok()
-            .and_then(|b| serde_json::from_slice(&b).ok())
-            .unwrap_or_default();
+        let loaded = match fs::read(dir.join("selection-queue.json")) {
+            Ok(bytes) => {
+                serde_json::from_slice::<Vec<Queued>>(&bytes).map_err(std::io::Error::from)
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
+            Err(e) => Err(e),
+        };
+        // A failed read must never allow the next save to overwrite the only
+        // copy of a disconnected user's edits. Retry loading on the next open.
+        let unreadable = loaded.is_err();
+        let mut edits = loaded.unwrap_or_default();
         // The original timestamp decides which edit wins on the server. A
         // disconnected device may be holding the only copy of this choice.
         edits.retain(|e| e.at.is_some() && e.valid());
         Self {
             edits,
+            unreadable,
             ..Self::default()
         }
     }
     fn persist(&self, dir: &Path) -> std::io::Result<()> {
+        if self.unreadable {
+            return Err(std::io::ErrorKind::InvalidData.into());
+        }
         let file = dir.join("selection-queue.json");
         if self.edits.is_empty() {
             return match fs::remove_file(file) {
@@ -577,6 +589,37 @@ mod tests {
         assert!(engine.pending_selections().is_empty());
         std::fs::remove_dir_all(dir).unwrap();
     }
+    #[test]
+    fn an_unreadable_selection_queue_survives_the_next_save() {
+        let dir = std::env::temp_dir().join(format!("keys-bad-queue-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("selection-queue.json");
+        let open = || Engine::new(dir.to_string_lossy().into());
+        let save = |e: &Engine| {
+            e.save_occurrence(
+                "fr".into(),
+                "été".into(),
+                "Quel été !".into(),
+                5,
+                WordStatus::Known,
+            )
+        };
+        let original = br#"[{"term":"livre""#;
+        fs::write(&path, original).unwrap();
+        let engine = open();
+        engine
+            .set_setting("words.server".into(), r#""https://example.test""#.into())
+            .unwrap();
+        assert!(!save(&engine));
+        assert!(engine.pending_selections().is_empty());
+        assert_eq!(fs::read(&path).unwrap(), original);
+        drop(engine);
+        fs::write(&path, "[]").unwrap();
+        assert!(save(&open()));
+        assert_eq!(open().pending_selections().len(), 1);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
     #[test]
     fn disconnected_selections_keep_their_time_and_guard_across_restarts() {
         let dir = std::env::temp_dir().join(format!("keys-disconnected-{}", std::process::id()));

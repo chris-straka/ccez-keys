@@ -280,6 +280,10 @@ fn pinned_spot((w, h): (f64, f64), at: (f64, f64), primary_h: f64, vis: Rect) ->
     (x, y)
 }
 
+pub(crate) fn reduce_motion() -> bool {
+    objc2_app_kit::NSWorkspace::sharedWorkspace().accessibilityDisplayShouldReduceMotion()
+}
+
 /// Fades a panel in (from wherever it is) or out (then takes it off screen,
 /// unless `on` says it was asked back meanwhile).
 pub(crate) fn fade(panel: &NSPanel, visible: bool, on: std::rc::Rc<std::cell::Cell<bool>>) {
@@ -290,6 +294,17 @@ pub(crate) fn fade(panel: &NSPanel, visible: bool, on: std::rc::Rc<std::cell::Ce
 pub(crate) fn fade_over(panel: &NSPanel, visible: bool, on: std::rc::Rc<std::cell::Cell<bool>>, secs: f64) {
     use objc2::Message;
     use objc2_app_kit::{NSAnimatablePropertyContainer, NSAnimationContext};
+    if reduce_motion() {
+        if visible {
+            panel.setAlphaValue(1.0);
+            if !panel.isVisible() {
+                panel.orderFrontRegardless();
+            }
+        } else if !on.get() {
+            panel.orderOut(None);
+        }
+        return;
+    }
     if visible && !panel.isVisible() {
         panel.setAlphaValue(0.0);
         panel.orderFrontRegardless();

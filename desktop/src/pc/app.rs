@@ -245,12 +245,16 @@ impl App {
 
     fn set_status(&mut self, want: ccez_keys_core::WordStatus) {
         if !self.card.as_ref().is_some_and(|c| crate::tap::Tap::ready(c.tap.as_ref(), &self.engine)) { return; }
-        let Some(c) = self.card.take() else { return };
-        let expected = c.tap.and_then(|t| t.reading);
+        let Some(c) = self.card.as_mut() else { return };
+        let expected = c.tap.as_ref().and_then(|t| t.reading.clone());
         let now = expected.as_ref().map(|r| r.status)
             .unwrap_or_else(|| self.engine.occurrence_status(c.lang.clone(), c.text.clone(), c.sentence.clone(), c.start));
         let next = if now == want { ccez_keys_core::WordStatus::New } else { want };
-        if !self.engine.save_with_preview(c.lang, c.text, c.sentence, c.start, next, expected) { return; }
+        if !self.engine.save_with_preview(c.lang.clone(), c.text.clone(), c.sentence.clone(), c.start, next, expected) {
+            c.sub = "Couldn’t save".into();
+            return;
+        }
+        self.card = None;
         let e = self.engine.clone();
         std::thread::spawn(move || {
             let _ = e.sync_words("ccez-keys-desktop".into());
