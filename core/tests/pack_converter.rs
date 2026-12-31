@@ -1,4 +1,6 @@
 //! Optional check against the complete JMdict and CC-CEDICT releases.
+#![cfg(unix)]
+
 use ccez_keys_core::{Engine, convert::Index};
 use std::{fs, os::fd::AsRawFd, path::Path};
 

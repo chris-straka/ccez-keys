@@ -5,7 +5,6 @@ use ccez_lang_core::dict::{Pack, SEP};
 use flate2::bufread::DeflateDecoder;
 use std::fs::File;
 use std::io::{self, BufRead, BufReader, Cursor, Read, Seek, SeekFrom, Take};
-use std::os::unix::fs::FileExt;
 use std::path::Path;
 
 struct Rows {
@@ -18,7 +17,8 @@ struct Rows {
 pub(crate) fn build(mut file: File, lang: &str, freq: &str, out: &Path) -> io::Result<usize> {
     Pack::from_file(file.try_clone()?)?;
     let mut end = [0; 8];
-    file.read_exact_at(&mut end, file.metadata()?.len() - 8)?;
+    file.seek(SeekFrom::End(-8))?;
+    file.read_exact(&mut end)?;
     // Lookups use positional reads, independent of this descriptor's cursor.
     file.seek(SeekFrom::Start(8))?;
     let rows = BufReader::new(Rows {

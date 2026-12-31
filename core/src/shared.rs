@@ -1,13 +1,23 @@
 //! Borrowed Words dictionary packs and the transport for authorized selection requests.
 //! Android verifies the caller and builds the request with the shared Words client.
 use crate::Engine;
-use std::{fs::File, os::fd::FromRawFd, time::Duration};
+use std::{fs::File, time::Duration};
 
+#[cfg(unix)]
 fn duplicate(fd: i32) -> Option<File> {
+    use std::os::fd::FromRawFd;
+
     // SAFETY: fcntl rejects invalid descriptors. A successful F_DUPFD_CLOEXEC
     // returns a fresh descriptor owned by this function.
     let copy = unsafe { libc::fcntl(fd, libc::F_DUPFD_CLOEXEC, 0) };
     (copy >= 0).then(|| unsafe { File::from_raw_fd(copy) })
+}
+
+// This API borrows an Android file descriptor. A Windows HANDLE cannot
+// be supplied through the same i32, so keep the local dictionary in use.
+#[cfg(not(unix))]
+fn duplicate(_fd: i32) -> Option<File> {
+    None
 }
 
 #[uniffi::export]
@@ -18,7 +28,9 @@ impl Engine {
         if !(2..=8).contains(&lang.len()) || !lang.bytes().all(|b| b.is_ascii_lowercase()) {
             return false;
         }
-        let Some(file) = duplicate(fd) else { return false };
+        let Some(file) = duplicate(fd) else {
+            return false;
+        };
         self.learn.words.attach_pack(&lang, file).is_ok()
     }
 
@@ -29,7 +41,9 @@ impl Engine {
         if !matches!(lang.as_str(), "ja" | "zh") {
             return false;
         }
-        let Some(file) = duplicate(fd) else { return false };
+        let Some(file) = duplicate(fd) else {
+            return false;
+        };
         let out = self.converter_path(&lang);
         if out.is_file() {
             return true;
@@ -97,9 +111,11 @@ fn assistant_content(bytes: &[u8]) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::os::fd::AsRawFd;
+    #[cfg(unix)]
     #[test]
     fn borrowed_pack_survives_caller_and_rejected_replacement() {
+        use std::os::fd::AsRawFd;
+
         let dir = std::env::temp_dir().join(format!("keys-attach-{}", std::process::id()));
         let engine = Engine::new(dir.to_string_lossy().into());
         std::fs::create_dir_all(&dir).unwrap();
