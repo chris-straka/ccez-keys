@@ -146,7 +146,7 @@ class Control : ContentProvider() {
                     val lang = parts[0]
                     val w = parts.subList(1, if (st != null) parts.size - 1 else parts.size).joinToString(" ")
                     if (st != null) {
-                        engine.setWordStatus(lang, w, st)
+                        check(engine.setWordStatus(lang, w, st)) { "Couldn’t save word" }
                         uk.ccez.keys.learn.WordSync.soon(500)
                     }
                     engine.wordStatus(lang, w).name.lowercase()

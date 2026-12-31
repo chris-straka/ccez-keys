@@ -377,23 +377,18 @@ class Typist(private val service: KeysService, private val ui: UiState) : Keyboa
 
     fun reviewOpen() = ui.review?.let { strip.openWord(it.lang, it.word) }
 
-    fun reviewKnown() {
-        val slot = ui.activeReview ?: return
-        val face = slot.face ?: return
-        if (grading?.isActive == true) return
-        Review.known(service, face.lang, face.word)
-        buzz(HapticFeedbackConstants.CONFIRM)
-        ui.advanceReview(slot)
-    }
+    fun reviewKnown() = saveReview { lang, word -> Review.known(service, lang, word) }
 
-    /** Keep the card until its grade is on disk. Ignore repeat taps while saving. */
+    fun reviewGrade(g: uk.ccez.keys.core.Grade) = saveReview { lang, word -> Review.grade(service, lang, word, g) }
+
+    /** Keep the card until its grade or Known status is on disk. Ignore repeat taps while saving. */
     private var grading: kotlinx.coroutines.Job? = null
-    fun reviewGrade(g: uk.ccez.keys.core.Grade) {
+    private fun saveReview(save: (String, String) -> Boolean) {
         val slot = ui.activeReview ?: return
         val face = slot.face ?: return
         if (grading?.isActive == true) return
         grading = app.scope.launch(kotlinx.coroutines.Dispatchers.IO) {
-            val saved = Review.grade(service, face.lang, face.word, g)
+            val saved = save(face.lang, face.word)
             kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
                 if (!saved) {
                     toast("Review not saved. Check storage")

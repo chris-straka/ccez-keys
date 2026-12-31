@@ -745,7 +745,7 @@ class Strip(private val ui: UiState) {
     fun setStatus(card: CardView, status: WordStatus): Boolean {
         val lang = card.lang
         if (card.review) {
-            engine.setWordStatus(lang, card.word, status)
+            if (!engine.setWordStatus(lang, card.word, status)) return false
         } else {
             val line = card.context ?: return false
             val start = card.start ?: return false

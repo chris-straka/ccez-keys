@@ -1465,9 +1465,7 @@ mod app {
                 }
                 // Every answer shows, in its colour, with Undo (owner, 2026-11-11).
                 app.view.toast_answer(mtm, &answer, crate::float::UNDO_FOR.as_secs_f64());
-                if let Some((lang, word)) = known {
-                    // Known: off the learning list on every device (ccez-words).
-                    app.engine.set_word_status(lang, word, ccez_keys_core::WordStatus::Known);
+                if known {
                     let e = app.engine.clone();
                     std::thread::spawn(move || {
                         let _ = e.sync_words("ccez-keys-mac".into());
@@ -1544,13 +1542,11 @@ mod app {
         match click {
             Click::Control(crate::view::UNDO_TAG) => {
                 if let Some(result) = app.floaters.undo(mtm) {
-                    let Ok((lang, word, known)) = result else {
+                    let Ok((word, known)) = result else {
                         app.view.toast(mtm, "Couldn’t undo review. Check storage");
                         return;
                     };
                     if known {
-                        // Back on the learning list everywhere.
-                        app.engine.set_word_status(lang, word.clone(), ccez_keys_core::WordStatus::Learning);
                         let e = app.engine.clone();
                         std::thread::spawn(move || {
                             let _ = e.sync_words("ccez-keys-mac".into());

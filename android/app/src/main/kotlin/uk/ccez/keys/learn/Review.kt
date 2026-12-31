@@ -91,10 +91,11 @@ object Review {
     }
 
     /** Known: known everywhere (synced), out of the round. */
-    fun known(ctx: Context, lang: String, word: String) {
-        App.instance.engine.setWordStatus(lang, word, WordStatus.KNOWN)
+    fun known(ctx: Context, lang: String, word: String): Boolean {
+        if (!App.instance.engine.setWordStatus(lang, word, WordStatus.KNOWN)) return false
         WordSync.soon()
         later(ctx).edit().remove("$lang|$word").apply()
+        return true
     }
 
     /** Easy, medium or hard: FSRS's Easy, Good and Again (hard comes back in minutes). Synced with the statuses. */

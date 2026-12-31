@@ -670,9 +670,10 @@ impl Engine {
     }
 
     /// Set an existing review or manual entry by its exact spelling.
+    /// Returns false for invalid entries and failed writes.
     /// For a selected occurrence use save_occurrence instead.
-    pub fn set_word_status(&self, lang: String, word: String, status: WordStatus) {
-        self.learn.set_status(&lang, &word, status.into());
+    pub fn set_word_status(&self, lang: String, word: String, status: WordStatus) -> bool {
+        self.learn.set_status(&lang, &word, status.into())
     }
 
     /// Statuses to and from ccez-words (`words.server`), and with them the

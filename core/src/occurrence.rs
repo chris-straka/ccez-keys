@@ -291,10 +291,10 @@ impl Engine {
             if pending_proof {
                 return false;
             }
-            self.learn
+            return self.learn
                 .statuses
-                .set(&span.lang, &span.term, choice.into());
-            return true;
+                .try_set(&span.lang, &span.term, choice.into())
+                .is_ok();
         }
         let mut q = self.occurrences.lock().unwrap_or_else(|e| e.into_inner());
         let previous = q.edits.clone();
@@ -589,6 +589,27 @@ mod tests {
         assert!(engine.pending_selections().is_empty());
         std::fs::remove_dir_all(dir).unwrap();
     }
+    #[test]
+    fn failed_manual_and_unlinked_edits_leave_the_learning_word_intact() {
+        let dir = std::env::temp_dir().join(format!("keys-bad-status-{}", std::process::id()));
+        let open = || Engine::new(dir.to_string_lossy().into());
+        let engine = open();
+        assert!(!engine.words_linked());
+        let set = |status| engine.set_word_status("fr".into(), "été".into(), status);
+        assert!(set(WordStatus::Learning));
+        let blocked = dir.join("statuses/status-fr.part");
+        fs::create_dir(&blocked).unwrap();
+        assert!(!set(WordStatus::Known));
+        assert!(!engine.save_occurrence("fr".into(), "été".into(), "Quel été !".into(), 5, WordStatus::New));
+        let status = |e: &Engine| e.word_status("fr".into(), "été".into());
+        assert_eq!(status(&engine), WordStatus::Learning);
+        assert_eq!(status(&open()), WordStatus::Learning);
+        fs::remove_dir(blocked).unwrap();
+        assert!(set(WordStatus::Known));
+        assert_eq!(status(&open()), WordStatus::Known);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
     #[test]
     fn an_unreadable_selection_queue_survives_the_next_save() {
         let dir = std::env::temp_dir().join(format!("keys-bad-queue-{}", std::process::id()));

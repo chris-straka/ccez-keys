@@ -650,14 +650,18 @@ impl Floaters {
         }
     }
 
-    /// Undo of the last answer, within [UNDO_FOR]: its schedule as it was
-    /// and the word back on screen. The word (lang, word) when the answer
-    /// was Known, which the caller puts back to Learning.
-    pub fn undo(&self, mtm: MainThreadMarker) -> Option<Result<(String, String, bool), std::io::Error>> {
+    /// Restore the schedule or Learning status before putting the word back
+    /// on screen. A status change needs an immediate sync.
+    pub fn undo(&self, mtm: MainThreadMarker) -> Option<Result<(String, bool), ()>> {
         let a = self.last_answer.borrow_mut().take().filter(|a| a.at.elapsed() < UNDO_FOR + Duration::from_secs(1))?;
-        if !a.known && let Err(e) = self.engine.with_review(|r| r.restore(&a.lang, &a.word, a.before, Self::now())) {
+        let saved = if a.known {
+            self.engine.set_word_status(a.lang.clone(), a.word.clone(), ccez_keys_core::WordStatus::Learning)
+        } else {
+            self.engine.with_review(|r| r.restore(&a.lang, &a.word, a.before, Self::now())).is_ok()
+        };
+        if !saved {
             *self.last_answer.borrow_mut() = Some(a);
-            return Some(Err(e));
+            return Some(Err(()));
         }
         // Its round goes on: one fewer answered, no break.
         if a.recalled {
@@ -683,7 +687,7 @@ impl Floaters {
             }
             self.words.borrow_mut().push(w);
         }
-        Some(Ok((a.lang, a.word, a.known)))
+        Some(Ok((a.word, a.known)))
     }
 
     /// The word `id`'s language and the word as it shows, article and all
@@ -695,9 +699,8 @@ impl Floaters {
     }
 
     /// A click on word `id`: 0 Good, 1 Again, 2 Easy, 3 Known. The answer
-    /// (for a toast), and the word (lang, word) when Known, which the caller
-    /// marks known everywhere.
-    pub fn clicked(&self, mtm: MainThreadMarker, id: isize, kind: u8) -> Option<Result<(String, Option<(String, String)>), ()>> {
+    /// (for a toast) and whether to sync a status change.
+    pub fn clicked(&self, mtm: MainThreadMarker, id: isize, kind: u8) -> Option<Result<(String, bool), ()>> {
         let _ = mtm;
         let i = self.words.borrow().iter().position(|w| w.id == id)?;
         let (lang, word) = {
@@ -711,7 +714,11 @@ impl Floaters {
             3 => None,
             _ => Some(Grade::Good),
         };
-        if let Some(g) = grade && !self.engine.grade_screen_word(lang.clone(), word.clone(), g) {
+        let saved = match grade {
+            Some(g) => self.engine.grade_screen_word(lang.clone(), word.clone(), g),
+            None => self.engine.set_word_status(lang.clone(), word.clone(), ccez_keys_core::WordStatus::Known),
+        };
+        if !saved {
             return Some(Err(()));
         }
         self.rested.borrow_mut().push((self.words.borrow()[i].cell, Instant::now()));
@@ -740,19 +747,19 @@ impl Floaters {
                 // 2.5 s, both felt off).
                 let w = self.words.borrow_mut().remove(i);
                 self.leave(w, false);
-                Some(Ok(("Again".to_string(), None)))
+                Some(Ok(("Again".to_string(), false)))
             }
             3 => {
                 let w = self.words.borrow_mut().remove(i);
                 self.leave(w, false);
                 self.recalled();
-                Some(Ok(("Known".to_string(), Some((lang, word)))))
+                Some(Ok(("Known".to_string(), true)))
             }
             k => {
                 let w = self.words.borrow_mut().remove(i);
                 self.leave(w, false);
                 self.recalled();
-                Some(Ok(((if k == 2 { "Easy" } else { "Good" }).to_string(), None)))
+                Some(Ok(((if k == 2 { "Easy" } else { "Good" }).to_string(), false)))
             }
         }
     }

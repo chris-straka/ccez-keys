@@ -103,11 +103,11 @@ impl Learn {
 
     /// Reviews and explicit manual edits already identify their entry. Even a
     /// spelling that is also a conjugated form must keep that exact identity.
-    pub fn set_status(&self, lang: &str, word: &str, status: Status) {
-        if word.chars().any(char::is_alphabetic) && word.chars().count() <= 64
-            && !word.chars().any(char::is_control) {
-            self.statuses.set(lang, word, status);
-        }
+    pub fn set_status(&self, lang: &str, word: &str, status: Status) -> bool {
+        word.chars().any(char::is_alphabetic)
+            && word.chars().count() <= 64
+            && !word.chars().any(char::is_control)
+            && self.statuses.try_set(lang, word, status).is_ok()
     }
 
     pub fn tokens(&self, lang: &str, text: &str) -> Vec<StripWord> {
@@ -249,14 +249,14 @@ mod tests {
     #[test]
     fn exact_edits_never_change_the_dictionary_suggestion() {
         let (learn, dir) = learn_with_dicts();
-        learn.set_status("fr", "freiner", Status::Known);
+        assert!(learn.set_status("fr", "freiner", Status::Known));
         assert_eq!(learn.status_of("fr", "freinent", ""), WordStatus::Known);
         learn.set_status("fr", "freinent", Status::Learning);
         assert_eq!(learn.statuses.words("fr", Status::Learning), ["freinent"]);
         assert_eq!(learn.status_of("fr", "freinent", ""), WordStatus::Learning);
         learn.set_status("fr", "freinent", Status::New);
         assert_eq!(learn.statuses.status("fr", "freiner"), Status::Known);
-        learn.set_status("fr", "2024", Status::Learning);
+        assert!(!learn.set_status("fr", "2024", Status::Learning));
         assert!(learn.statuses.words("fr", Status::Learning).is_empty());
         learn.set_status("fr", "Zéphyrine", Status::Learning);
         assert_eq!(learn.statuses.words("fr", Status::Learning), ["Zéphyrine"]);
