@@ -152,4 +152,5 @@ dependencies {
     implementation(libs.camerax.lifecycle)
     implementation(libs.camerax.view)
     testImplementation(libs.junit)
+    testImplementation("org.json:json:20250517")
 }

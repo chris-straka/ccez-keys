@@ -46,6 +46,14 @@ internal fun nanoWeights(ctx: Context): Bundle {
 
 private val pending = Semaphore(2)
 
+// The signed selection receipt identifies the model version. The direct
+// DeepSeek endpoint accepts the Flash API name for this version.
+internal fun directSelectionBody(selection: Selection): String {
+    val body = SelectionPrompt(selection).request()
+    if (body.getString("model") == "deepseek-v4.1-flash") body.put("model", "deepseek-flash")
+    return body.toString()
+}
+
 /** Called exclusively by the authorized Words provider. Never relay a client-supplied
  * prompt, key name or destination. The signed provider validates and owns the reading. */
 @Suppress("DEPRECATION")
@@ -55,7 +63,7 @@ internal fun relaySelection(ctx: Context, lang: String, extras: Bundle): Bundle 
         extras.getString("sentence") ?: return Bundle.EMPTY, extras.getInt("start", -1),
         extras.getString("translation"))
     if (looksSecret(selection.sentence) || selection.translation?.let(::looksSecret) == true) return Bundle.EMPTY
-    val body = SelectionPrompt(selection).request().toString()
+    val body = directSelectionBody(selection)
     if (!pending.tryAcquire()) return Bundle.EMPTY
     App.instance.scope.launch {
         val content = try {
