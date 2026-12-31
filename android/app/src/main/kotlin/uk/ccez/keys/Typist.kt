@@ -19,6 +19,7 @@ import android.view.HapticFeedbackConstants
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
 import java.text.BreakIterator
+import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -123,6 +124,15 @@ class Typist(private val service: KeysService, private val ui: UiState) : Keyboa
     private var romaji = ""
     private fun converting() = lang == "ja" || lang == "zh"
 
+    init {
+        service.lifecycleScope.launch {
+            uk.ccez.keys.learn.Dictionaries.changes.collect { changed ->
+                strip.dictionaryChanged(changed)
+                if (lang == changed && conv.isNotEmpty() && engine.hasConverter(lang)) showConv()
+            }
+        }
+    }
+
     /** What the converter is given: kana (a last "n" as ん) or pinyin. */
     private fun convInput(): String =
         if (lang == "ja") conv.toString() + engine.romaji(romaji, true).kana else conv.toString()
@@ -137,7 +147,7 @@ class Typist(private val service: KeysService, private val ui: UiState) : Keyboa
         }
         ic.setComposingText(shown, 1)
         // No converter yet (or an old one): fetch and build it; kana meanwhile.
-        if (!engine.hasConverter(lang)) app.scope.launch { if (uk.ccez.keys.learn.Dictionaries.ensure(lang)) kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) { if (conv.isNotEmpty()) showConv() } }
+        if (!engine.hasConverter(lang)) lang.let { code -> app.scope.launch { uk.ccez.keys.learn.Dictionaries.ensure(code) } }
         val words = engine.convert(lang, convInput())
         ui.bar = if (words.isEmpty()) Bar.Buttons else Bar.Convert(words)
     }

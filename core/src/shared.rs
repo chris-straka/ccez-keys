@@ -3,6 +3,13 @@
 use crate::Engine;
 use std::{fs::File, os::fd::FromRawFd, time::Duration};
 
+fn duplicate(fd: i32) -> Option<File> {
+    // SAFETY: fcntl rejects invalid descriptors. A successful F_DUPFD_CLOEXEC
+    // returns a fresh descriptor owned by this function.
+    let copy = unsafe { libc::fcntl(fd, libc::F_DUPFD_CLOEXEC, 0) };
+    (copy >= 0).then(|| unsafe { File::from_raw_fd(copy) })
+}
+
 #[uniffi::export]
 impl Engine {
     /// Caller keeps and closes its original descriptor. A bad replacement
@@ -11,14 +18,29 @@ impl Engine {
         if !(2..=8).contains(&lang.len()) || !lang.bytes().all(|b| b.is_ascii_lowercase()) {
             return false;
         }
-        // SAFETY: fcntl handles an invalid fd by returning -1. A successful
-        // F_DUPFD_CLOEXEC gives this function a fresh, owned descriptor.
-        let copy = unsafe { libc::fcntl(fd, libc::F_DUPFD_CLOEXEC, 0) };
-        if copy < 0 {
+        let Some(file) = duplicate(fd) else { return false };
+        self.learn.words.attach_pack(&lang, file).is_ok()
+    }
+
+    /// Build a missing typing index from an installed dictionary, without
+    /// downloading its source again. A small custom import is not a substitute
+    /// for a full typing dictionary. Leave the normal source build available.
+    pub fn converter_from_pack(&self, lang: String, fd: i32, freq: String) -> bool {
+        if !matches!(lang.as_str(), "ja" | "zh") {
             return false;
         }
-        let file = unsafe { File::from_raw_fd(copy) };
-        self.learn.words.attach_pack(&lang, file).is_ok()
+        let Some(file) = duplicate(fd) else { return false };
+        let out = self.converter_path(&lang);
+        if out.is_file() {
+            return true;
+        }
+        let tmp = out.with_extension("pack.tmp");
+        let built = crate::convert::packed::build(file, &lang, &freq, &tmp);
+        if built.is_ok_and(|count| count >= 10_000) && std::fs::rename(&tmp, &out).is_ok() {
+            return true;
+        }
+        let _ = std::fs::remove_file(tmp);
+        false
     }
 
     /// Release a previous attachment when Words removes or replaces a pack.

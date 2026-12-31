@@ -520,10 +520,19 @@ class Strip(private val ui: UiState) {
 
     /** A secondary language needs its dictionary for readings, too. */
     private fun ensureDictionary(lang: String) {
+        app.scope.launch { Dictionaries.ensure(lang) }
+    }
+
+    /** Retokenize the visible translation only. No new translation or AI request. */
+    fun dictionaryChanged(lang: String) {
+        val shown = ui.strip ?: return
+        if (shown.segment(lang) == null) return
         app.scope.launch {
-            if (!Dictionaries.ensure(lang)) return@launch
-            val shown = ui.strip ?: return@launch
-            if (shown.lang == lang || shown.more.any { it.lang == lang }) redraw()
+            val updated = if (shown.lang == lang) shown.copy(words = words(lang, shown.text))
+                else shown.copy(more = shown.more.map { if (it.lang == lang) it.copy(words = words(lang, it.text)) else it })
+            withContext(Dispatchers.Main) {
+                if (ui.strip === shown) ui.strip = updated
+            }
         }
     }
 

@@ -31,6 +31,13 @@ to update it. Swiping the only due word brings up a different Learning
 word if you have one. The same word stays as you start typing. A translation
 or correction takes over when ready. Clear the field to see the word again.
 
+On Android, Keys opens installed Words dictionaries read-only. Words prepares
+a missing dictionary while you keep typing. Existing downloads work offline.
+Keys removes a private pack only after a working shared copy matches every
+byte. Japanese and Chinese typing indexes stay on this device, along with
+Japanese pitch accents and the tokenizer. Without Words, Keys downloads
+dictionaries directly.
+
 When the dictionary has no definition, the on-device translator fills it
 in and saves it locally for next time. The first lookup may need Wi-Fi
 to download a language model.

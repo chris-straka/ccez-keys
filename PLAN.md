@@ -39,8 +39,11 @@ provider can request the fixed DeepSeek selection prompt through a keyring
 grant. No raw key access. Never use a local model or dictionary hint as a save
 guard. Reconcile direct answers with Words before replay, preserving the pair
 and time. Drop a conflicting edit and invalidate the rejected reading.
-Use Words dictionary packs by read-only handle when available. Keep the
-typing converters, Japanese pitch data and analyser local.
+Open Words packs read-only and observe changes before requesting a missing
+pack. Keep existing offline files unless an attached, fully usable shared
+pack matches byte for byte. Build missing typing indexes from the pack
+when it has enough readings. Keep converters, Japanese pitch and IPAdic
+local. Preserve standalone installs.
 For a selection shared without context, send just the selection.
 
 # Launcher review storage, 2026-12-29

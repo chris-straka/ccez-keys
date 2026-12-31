@@ -16,13 +16,8 @@ import com.google.mlkit.nl.translate.TranslateLanguage
 import com.google.mlkit.nl.translate.TranslateRemoteModel
 import com.google.mlkit.nl.translate.Translation
 import com.google.mlkit.nl.translate.TranslatorOptions
-import java.io.File
-import java.net.HttpURLConnection
-import java.net.URL
-import java.security.MessageDigest
 import java.util.Locale
 import java.util.UUID
-import java.util.zip.ZipInputStream
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 import kotlinx.coroutines.delay
@@ -34,7 +29,6 @@ import kotlinx.coroutines.sync.withLock
 import uk.ccez.whisper.ModelsTranslation
 import uk.ccez.keys.App
 import uk.ccez.keys.Connect
-import uk.ccez.words.client.OfflineWords
 
 suspend fun <T> Task<T>.await(): T = suspendCancellableCoroutine { cont ->
     addOnSuccessListener { cont.resume(it) }
@@ -148,123 +142,16 @@ object Translator {
     }
 }
 
-/**
- * Dictionaries, downloaded the first time a language needs one, from the
- * public release of ccez-lang-core, checked against its SHA256SUMS, then
- * packed by the core.
- */
 object Dictionaries {
-    private const val BASE = "https://github.com/chris-straka/ccez-lang-core/releases/download/dictionaries/"
-    private val ONE = Mutex()
-    // Prefer the shared pack over an older private copy once per process.
-    // Never ask the provider on every keystroke.
-    private val checked = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
-    private var sums: Map<String, String>? = null
-    /** Languages whose download failed, and when: tried again after a while (the phone may have been offline). */
-    private val failed = java.util.concurrent.ConcurrentHashMap<String, Long>()
-    private const val RETRY_MS = 15 * 60 * 1000L
-
-    private fun gaveUp(lang: String) = failed[lang]?.let { System.currentTimeMillis() - it < RETRY_MS } == true
-
-    private fun files(lang: String): List<String> = when (lang) {
-        "zh" -> listOf("cedict.txt.gz")
-        "ja" -> listOf("ja.tsv.gz", "ja-pitch.tsv.gz", "ipadic.zip")
-        else -> listOf("$lang.tsv.gz")
+    internal val changes = kotlinx.coroutines.flow.MutableSharedFlow<String>(extraBufferCapacity = 32)
+    private val packs by lazy {
+        val app = App.instance
+        DictionaryPacks(app, app.scope, app.engine, typing = true,
+            changed = { changes.tryEmit(it) },
+            failed = { lang, error -> app.log("warn", "dictionary-failed", "lang" to lang, "error" to error.javaClass.simpleName) })
     }
 
-    /** Japanese and Chinese also get a converter (typing them), built from the same file. */
-    private fun converts(lang: String) = lang == "ja" || lang == "zh"
-
-    private fun complete(lang: String): Boolean {
-        val e = App.instance.engine
-        return e.dictionaryReady(lang) && (!converts(lang) || e.hasConverter(lang))
-    }
-
-    /** Fetches and installs `lang`'s dictionary unless it's there. True when it was installed just now. */
-    suspend fun ensure(lang: String): Boolean {
-        val engine = App.instance.engine
-        if ((lang in checked && complete(lang)) || gaveUp(lang)) return false
-        ONE.withLock {
-            if ((lang in checked && complete(lang)) || gaveUp(lang)) return false
-            val started = System.nanoTime()
-            try {
-                val shared = OfflineWords.pack(App.instance, lang)?.use {
-                    engine.attachDictionary(lang, it.fd)
-                } == true
-                checked += lang
-                if (complete(lang)) return shared
-                val sums = sums ?: fetchSums().also { sums = it }
-                // Only the main file when just the converter is missing.
-                val wanted = files(lang).filter { it in sums }.let { all -> if (engine.dictionaryReady(lang)) all.take(1) else all }
-                if (wanted.isEmpty()) { failed[lang] = Long.MAX_VALUE / 2; return false }
-                val dir = File(App.instance.cacheDir, "dict").apply { mkdirs() }
-                for (name in wanted) {
-                    val file = File(dir, name)
-                    download(BASE + name, file)
-                    val sha = sha256(file)
-                    if (sha != sums[name]) {
-                        file.delete()
-                        this.sums = null // a new release may have replaced the files
-                        error("checksum of $name")
-                    }
-                    when {
-                        name == "ipadic.zip" -> unzip(file, File(engine.dictionaryDir(), "ipadic"))
-                        name == "ja-pitch.tsv.gz" -> engine.installPitch(file.path)
-                        else -> {
-                            if (!shared && !engine.dictionaryReady(lang)) engine.installDictionary(lang, file.path)
-                            if (converts(lang)) {
-                                val freq = App.instance.assets.open("words/$lang.txt").bufferedReader().readText()
-                                engine.buildConverter(lang, file.path, freq)
-                            }
-                        }
-                    }
-                    file.delete()
-                }
-                App.instance.log("info", "dictionary", "lang" to lang, "ms" to (System.nanoTime() - started) / 1_000_000)
-                return true
-            } catch (e: Exception) {
-                if (e is kotlinx.coroutines.CancellationException) throw e
-                failed[lang] = System.currentTimeMillis()
-                App.instance.log("warn", "dictionary-failed", "lang" to lang, "error" to e.toString())
-                return false
-            }
-        }
-    }
-
-    private fun fetchSums(): Map<String, String> {
-        val text = (URL(BASE + "SHA256SUMS").openConnection() as HttpURLConnection).run {
-            instanceFollowRedirects = true
-            connectTimeout = 15_000
-            readTimeout = 30_000
-            inputStream.bufferedReader().readText()
-        }
-        return text.lines().mapNotNull { l -> l.trim().split(Regex("\\s+"), 2).takeIf { it.size == 2 }?.let { it[1].trimStart('*') to it[0] } }.toMap()
-    }
-
-    private fun download(url: String, to: File) {
-        val c = URL(url).openConnection() as HttpURLConnection
-        c.instanceFollowRedirects = true
-        c.connectTimeout = 15_000
-        c.readTimeout = 60_000
-        c.inputStream.use { input -> to.outputStream().use { input.copyTo(it) } }
-    }
-
-    private fun sha256(f: File): String {
-        val md = MessageDigest.getInstance("SHA-256")
-        f.inputStream().use { s -> val b = ByteArray(1 shl 16); while (true) { val n = s.read(b); if (n < 0) break; md.update(b, 0, n) } }
-        return md.digest().joinToString("") { "%02x".format(it) }
-    }
-
-    private fun unzip(zip: File, into: File) {
-        into.mkdirs()
-        ZipInputStream(zip.inputStream()).use { z ->
-            while (true) {
-                val e = z.nextEntry ?: break
-                val out = File(into, e.name.substringAfterLast('/'))
-                if (!e.isDirectory && out.canonicalPath.startsWith(into.canonicalPath)) out.outputStream().use { z.copyTo(it) }
-            }
-        }
-    }
+    suspend fun ensure(lang: String) = packs.ensure(lang)
 }
 
 /** Check at the gesture and again when an asynchronous voice becomes ready. */

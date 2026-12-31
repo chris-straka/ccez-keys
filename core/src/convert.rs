@@ -9,6 +9,8 @@ use std::fs;
 use std::io::{BufRead, BufReader, Write};
 use std::path::Path;
 
+pub(crate) mod packed;
+
 /// Candidates kept per reading.
 const PER_KEY: usize = 10;
 
@@ -168,9 +170,13 @@ fn ranks(freq: &str) -> HashMap<&str, usize> {
 /// From JMdict (ccez-lang-core's ja.tsv.gz: `#id \t [[kanji…],[readings…],common,…]`):
 /// words ranked by wordfreq (`freq`), common words next, keeping those two.
 pub fn build_japanese(dict_gz: &Path, freq: &str, out: &Path) -> std::io::Result<usize> {
+    let reader = BufReader::new(flate2::read::GzDecoder::new(fs::File::open(dict_gz)?));
+    japanese(reader, freq, out)
+}
+
+fn japanese(reader: impl BufRead, freq: &str, out: &Path) -> std::io::Result<usize> {
     let rank = ranks(freq);
     let mut all: HashMap<String, Vec<(usize, String)>> = HashMap::new();
-    let reader = BufReader::new(flate2::read::GzDecoder::new(fs::File::open(dict_gz)?));
     for line in reader.lines() {
         let line = line?;
         let Some((id, json)) = line.split_once('\t') else { continue };
@@ -200,9 +206,13 @@ pub fn build_japanese(dict_gz: &Path, freq: &str, out: &Path) -> std::io::Result
 /// From CC-CEDICT (`trad simp [pin1 yin1] /…/`): keys are the toneless
 /// pinyin run together ("nihao"), words the simplified forms.
 pub fn build_chinese(dict_gz: &Path, freq: &str, out: &Path) -> std::io::Result<usize> {
+    let reader = BufReader::new(flate2::read::GzDecoder::new(fs::File::open(dict_gz)?));
+    chinese(reader, freq, out)
+}
+
+fn chinese(reader: impl BufRead, freq: &str, out: &Path) -> std::io::Result<usize> {
     let rank = ranks(freq);
     let mut all: HashMap<String, Vec<(usize, String)>> = HashMap::new();
-    let reader = BufReader::new(flate2::read::GzDecoder::new(fs::File::open(dict_gz)?));
     for line in reader.lines() {
         let line = line?;
         if line.starts_with('#') {
