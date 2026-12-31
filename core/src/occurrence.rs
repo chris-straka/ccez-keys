@@ -121,24 +121,16 @@ pub(crate) struct Queue {
 
 impl Queue {
     pub fn load(dir: &Path) -> Self {
-        let edits: Vec<Queued> = fs::read(dir.join("selection-queue.json"))
+        let mut edits: Vec<Queued> = fs::read(dir.join("selection-queue.json"))
             .ok()
             .and_then(|b| serde_json::from_slice(&b).ok())
             .unwrap_or_default();
-        let mut q = Self {
+        // The original timestamp decides which edit wins on the server. A
+        // disconnected device may be holding the only copy of this choice.
+        edits.retain(|e| e.at.is_some() && e.valid());
+        Self {
             edits,
             ..Self::default()
-        };
-        q.expire(dir);
-        q
-    }
-    fn expire(&mut self, dir: &Path) {
-        let before = self.edits.len();
-        let cutoff = stamp() - 86_400_000;
-        self.edits
-            .retain(|e| e.at.is_some_and(|at| at > cutoff) && e.valid());
-        if before != self.edits.len() {
-            let _ = self.persist(dir);
         }
     }
     fn persist(&self, dir: &Path) -> std::io::Result<()> {
@@ -157,7 +149,9 @@ impl Queue {
             use std::os::unix::fs::OpenOptionsExt;
             options.mode(0o600);
         }
-        serde_json::to_writer(options.open(&tmp)?, &self.edits)?;
+        let mut output = std::io::BufWriter::new(options.open(&tmp)?);
+        serde_json::to_writer(&mut output, &self.edits)?;
+        output.into_inner()?.sync_all()?;
         fs::rename(tmp, file)
     }
 }
@@ -291,9 +285,12 @@ impl Engine {
             return true;
         }
         let mut q = self.occurrences.lock().unwrap_or_else(|e| e.into_inner());
-        q.expire(&self.dir);
         let previous = q.edits.clone();
-        let at = stamp().max(q.edits.last().map_or(0, |e| e.at.unwrap_or(0) + 1));
+        let at = stamp().max(
+            q.edits
+                .last()
+                .map_or(0, |e| e.at.unwrap_or(0).saturating_add(1)),
+        );
         let expected = preview.map(|r| Reading {
             word: r.word,
             meaning: r.meaning,
@@ -303,10 +300,8 @@ impl Engine {
         if !edit.valid() {
             return false;
         }
-        q.edits.retain(|e| !same(e, &edit));
-        if q.edits.len() >= 256 {
-            return false;
-        }
+        q.edits
+            .retain(|e| !same(e, &edit) || e.origin.as_ref().is_some_and(|host| host != &origin));
         q.edits.push(Queued {
             origin: Some(origin),
             edit,
@@ -464,8 +459,7 @@ impl Engine {
         if origin.is_empty() {
             return vec![];
         }
-        let mut q = self.occurrences.lock().unwrap_or_else(|e| e.into_inner());
-        q.expire(&self.dir);
+        let q = self.occurrences.lock().unwrap_or_else(|e| e.into_inner());
         q.edits
             .iter()
             .filter(|e| {
@@ -496,13 +490,16 @@ impl Engine {
     fn finish_edit(&self, edit: Selection, word: Option<String>) -> bool {
         let mut q = self.occurrences.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(i) = q.edits.iter().position(|e| e.edit == edit) {
-            q.edits.remove(i);
+            let removed = q.edits.remove(i);
+            if q.persist(&self.dir).is_err() {
+                q.edits.insert(i, removed);
+                return false;
+            }
             q.confirmed.retain(|(s, _)| !same(s, &edit));
             if let Some(word) = word {
                 q.confirmed.push_front((edit, word));
                 q.confirmed.truncate(64);
             }
-            return q.persist(&self.dir).is_ok();
         }
         true
     }
@@ -580,6 +577,54 @@ mod tests {
         assert!(engine.pending_selections().is_empty());
         std::fs::remove_dir_all(dir).unwrap();
     }
+    #[test]
+    fn disconnected_selections_keep_their_time_and_guard_across_restarts() {
+        let dir = std::env::temp_dir().join(format!("keys-disconnected-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let open = || Engine::new(dir.to_string_lossy().into());
+        let host = "https://example.test";
+        let old = stamp() - 31 * 86_400_000_i64;
+        let mut queue = Queue::default();
+        for i in 0..257 {
+            let span = span("fr".into(), "jour".into(), &format!("Le jour {i}."), 3).unwrap();
+            queue.edits.push(Queued {
+                origin: Some(host.into()),
+                pending_proof: i == 0,
+                edit: span.save(
+                    Status::Learning,
+                    Some(old + i),
+                    Some(&Reading {
+                        word: "jour".into(),
+                        meaning: "day".into(),
+                        status: Status::New,
+                    }),
+                ),
+            });
+        }
+        queue.persist(&dir).unwrap();
+        let engine = open();
+        engine
+            .set_setting("words.server".into(), format!(r#""{host}""#))
+            .unwrap();
+        assert_eq!(engine.pending_selections().len(), 256);
+        assert!(engine.save_occurrence(
+            "fr".into(),
+            "été".into(),
+            "Quel été !".into(),
+            5,
+            WordStatus::Known
+        ));
+        drop(engine);
+        let engine = open();
+        let proof = engine.pending_proofs().pop().unwrap();
+        let saved: Selection = serde_json::from_str(&proof).unwrap();
+        assert_eq!(saved.at, Some(old));
+        assert_eq!(saved.expected_word.as_deref(), Some("jour"));
+        assert!(engine.reconcile_proof(proof, "jour".into(), "day".into()));
+        assert_eq!(engine.pending_selections().len(), 258);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
     #[test]
     fn regional_languages_use_the_shared_vocabulary_and_original_script() {
         let s = span("zh-Hant".into(), "火車".into(), "坐火車。", 1).unwrap();

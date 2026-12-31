@@ -277,7 +277,7 @@ installing with the keyboard closed. Store builds use their store for updates.
 A tap alone never saves a word. Learning and Known send the same selection
 and the word and meaning you saw. This lets Words distinguish *je me sens*
 from *le sens*. A changed meaning cancels the save. Keys keeps pending
-changes for up to 24 hours and retries on sync. The book opens the local
+changes until Words accepts or rejects them, retrying on sync. The book opens the local
 dictionary separately.
 
 On Mac, select a word or short phrase, right-click and choose **Services →

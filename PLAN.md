@@ -31,8 +31,8 @@ When linked, wait for an explicit tap to ask Words for a meaning. Send the exact
 spelling, enclosing sentence and position of the tap. For long sentences,
 keep up to 360 characters around the selection and adjust its position.
 Use the Words entry, meaning and status. Save the same occurrence and
-displayed pair. Discard conflicts and retry interrupted saves for up to
-24 hours, separately from ordinary sync. Keep taps out of the save queue.
+displayed pair. Discard conflicts and retry interrupted saves until acknowledged,
+separately from ordinary sync. Keep taps out of the save queue.
 Raw drafts and private fields stay out. After a retryable service failure,
 use the Words Android adapter once per explicit tap. Only the signed Words
 provider can request the fixed DeepSeek selection prompt through a keyring

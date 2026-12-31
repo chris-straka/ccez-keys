@@ -223,7 +223,7 @@ selection with the word and meaning shown. A mismatch cancels the change.
 For a selection from
 another app, Keys has only the selected text. It sends up to six words
 and 64 characters as one entry. Words chooses the base form and meaning.
-Pending changes retry on sync for up to 24 hours. With the words server
+Pending changes retry on sync until Words accepts or rejects them. With the words server
 disabled, Keys keeps the exact selection locally.
 
 For review, Keys checks custom meanings and dictionary entries for the
