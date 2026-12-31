@@ -67,10 +67,10 @@ class VoiceTest {
     @Test fun correctionStartsWithFreshAudioIncludingWhenItFollowsSilence() {
         val sound = SpeechAudio(held = false)
         sound.append(ByteArray(6400), 6400)
-        assertEquals(null, sound.drain())
+        assertFalse(sound.drain()!!.heard)
         val word = ByteArray(6400) { if (it % 2 == 0) 0 else 5 }
         sound.append(word, word.size)
-        assertTrue(word.contentEquals(sound.drain()))
+        assertTrue(word.contentEquals(sound.drain()!!.heardOnly()))
         assertEquals(null, sound.drain())
     }
 
@@ -164,7 +164,7 @@ class VoiceTest {
         assertFalse(p.heard)
         val held = SpeechAudio(held = true)
         held.append(ByteArray(32000), 32000)
-        assertEquals(null, held.drain())
+        assertEquals(null, held.drain()!!.heardOnly())
     }
 
     @Test fun quietSpeechBelowTheOldPeakCutoffReachesTheDecoder() {
@@ -174,7 +174,7 @@ class VoiceTest {
         val speech = ByteArray(640 * 10) { if (it % 2 == 1) 0 else if (it / 640 % 2 == 0) 38 else 75 }
         audio.append(speech, speech.size)
         assertEquals(1, audio.phrasesStarted)
-        assertTrue(audio.drain()!!.takeLast(speech.size).toByteArray().contentEquals(speech))
+        assertTrue(audio.drain()!!.pcm.takeLast(speech.size).toByteArray().contentEquals(speech))
     }
 
     @Test fun meterFollowsRealAudioAcrossLongPauses() {
@@ -221,7 +221,7 @@ class VoiceTest {
         audio.append(quiet, quiet.size)
         assertEquals(0f, audio.level)
         assertEquals(0, audio.phrasesStarted)
-        assertEquals(null, audio.drain())
+        assertFalse(audio.drain()!!.heard)
     }
 
     @Test fun androidMeterOnlyBoostsReportedActivity() {
@@ -568,12 +568,65 @@ class VoiceTest {
             repeat(8) { assertEquals(null, audio.append(quiet, quiet.size)) }
             val phrase = audio.append(quiet, quiet.size)
             assertEquals(index + 1, audio.phrasesStarted)
-            assertTrue(phrase != null && phrase.any { it != 0.toByte() })
+            assertTrue(phrase!!.heard && phrase.pcm.any { it != 0.toByte() })
             assertFalse(audio.full)
         }
-        assertEquals(null, audio.drain())
+        assertFalse(audio.drain()!!.heard)
         audio.append(speech, speech.size)
-        assertEquals(speech.size, audio.drain()?.size)
+        assertEquals(speech.size, audio.drain()?.pcm?.size)
+    }
+
+    // RMS of a room and of speech at arm's length, without gain control.
+    private fun sound(seconds: Double, vararg levels: Int): ByteArray {
+        val random = java.util.Random(7)
+        return ByteArray((seconds * 50).toInt() * 640).also { pcm ->
+            for (i in pcm.indices step 2) {
+                val sample = (random.nextGaussian() * levels[i / 640 / 2 % levels.size]).toInt()
+                pcm[i] = sample.toByte()
+                pcm[i + 1] = (sample shr 8).toByte()
+            }
+        }
+    }
+
+    private fun clips(audio: SpeechAudio, pcm: ByteArray) = buildList {
+        for (at in pcm.indices step 1280) {
+            val chunk = pcm.copyOfRange(at, minOf(at + 1280, pcm.size))
+            audio.append(chunk, chunk.size)?.let(::add)
+        }
+        audio.drain()?.let(::add)
+    }
+
+    @Test fun quieterSpeechAfterAPauseReachesTheDecoder() {
+        for (pause in listOf(0.5, 1.0, 2.0, 4.0)) {
+            val before = sound(0.5, 25) + sound(2.0, 200, 300, 90)
+            val softer = sound(3.0, 48, 40, 54)
+            val pcm = before + sound(pause, 25) + softer
+            val clips = clips(SpeechAudio(held = false), pcm)
+            assertTrue(clips.first().heard)
+            // The meter alone misses it, and Done comes right after the last word.
+            assertFalse(clips.last().heard)
+            assertTrue(clips.last().pcm.size >= softer.size - 28_800)
+            assertTrue(pcm.contentEquals(clips.map { it.pcm }.reduce(ByteArray::plus)))
+        }
+    }
+
+    @Test fun longSilenceIsHandedOverInPartsWithoutLosingAnything() {
+        val pcm = sound(50.0, 25) + sound(1.0, 200, 300, 90)
+        val clips = clips(SpeechAudio(held = false), pcm)
+        assertTrue(clips.all { it.pcm.size <= 640_000 })
+        assertEquals(listOf(false, false, true), clips.map { it.heard })
+        assertTrue(pcm.contentEquals(clips.map { it.pcm }.reduce(ByteArray::plus)))
+        // Whisper invents words in silence. It gets the phrase and a short lead-in.
+        assertTrue(clips.last().heardOnly()!!.size <= 96_000)
+        assertEquals(null, clips.first().heardOnly())
+    }
+
+    @Test fun aPhraseEndsInTheQuietNotInsideTheNextWord() {
+        val pcm = sound(0.5, 8) + sound(1.0, 200, 300, 90) + sound(0.6, 8) + sound(1.0, 14, 13)
+        val clips = clips(SpeechAudio(held = false), pcm)
+        assertEquals(2, clips.size)
+        val split = clips.first().pcm.size / 32_000.0
+        assertTrue("$split", split in 1.5..2.1)
     }
 
     @Test fun previewsCoalesceAndNeverConsumeOrCrossPhrases() {
@@ -583,15 +636,15 @@ class VoiceTest {
         assertTrue(audio.requestPreview())
         repeat(4) { audio.append(speech, speech.size) }
         assertFalse(audio.requestPreview())
-        assertEquals(14 * speech.size, audio.takePreview(1)?.size)
+        assertEquals(14 * speech.size, audio.takePreview(1)?.pcm?.size)
         assertFalse(audio.requestPreview())
         repeat(10) { audio.append(speech, speech.size) }
         assertTrue(audio.requestPreview())
-        assertEquals(24 * speech.size, audio.drain()?.size)
+        assertEquals(24 * speech.size, audio.drain()?.pcm?.size)
         repeat(10) { audio.append(speech, speech.size) }
         assertEquals(null, audio.takePreview(1))
         assertTrue(audio.requestPreview())
-        assertEquals(10 * speech.size, audio.takePreview(2)?.size)
+        assertEquals(10 * speech.size, audio.takePreview(2)?.pcm?.size)
     }
 
     @Test fun completeRecordingSupersedesOnlyTheUneditedPartial() {
@@ -612,6 +665,6 @@ class VoiceTest {
         val speech = ByteArray(3200) { if (it % 2 == 0) 0 else 10 }
         audio.append(speech, speech.size)
         repeat(40) { assertEquals(null, audio.append(ByteArray(3200), 3200)) }
-        assertEquals(41 * 3200, audio.drain()?.size)
+        assertEquals(41 * 3200, audio.drain()?.pcm?.size)
     }
 }

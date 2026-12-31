@@ -158,6 +158,12 @@ For a selection shared without context, send just the selection.
 - Detect soft speech relative to ambient sound. Preserve the signal for
   the decoder. A whisper is a way of speaking and works independently
   of the Whisper app. Check both quiet speech and actual whispers.
+- The level meter times phrases. It never decides what was said: someone
+  resuming more quietly after a pause can stay under it. Hand every recorded
+  byte to Models, whose Silero detector drops the silence. Check what followed
+  the last phrase before an auto-send. If it holds words, insert without sending.
+  Whisper and the private decoder invent words in silence, so they
+  still get only phrases the meter heard.
 - Make whispers visible on the waveform before transcription starts.
   Use measured levels only, with a logarithmic display scale above room
   noise. Cover both 40 ms reads in each 80 ms bar. Keep silence flat

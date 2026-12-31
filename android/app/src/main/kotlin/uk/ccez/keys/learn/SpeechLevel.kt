@@ -67,11 +67,23 @@ internal class SpeechLevel {
     private fun remember(history: Int, yes: Boolean) = ((history shl 1) or (if (yes) 1 else 0)) and 0x7fff
 }
 
-/** Hand off complete phrases to the offline decoder without closing or restarting the microphone. */
+/** The meter reads loudness alone, so it can miss someone resuming more quietly
+ * after a pause. Keep that audio for a decoder with its own speech detector.
+ * [from] is where the meter's phrase begins, or null when it heard nothing. */
+internal class SpeechClip(val pcm: ByteArray, private val from: Int?) {
+    val heard get() = from != null
+
+    /** For decoders that invent words in silence. */
+    fun heardOnly(): ByteArray? = from?.let { if (it == 0) pcm else pcm.copyOfRange(it, pcm.size) }
+}
+
+/** Hand off complete phrases to the offline decoder without closing or restarting the microphone.
+ * Every recorded byte belongs to exactly one clip. */
 internal class SpeechAudio(private val held: Boolean) {
     private val bytes = ByteArrayOutputStream()
     private var meter = SpeechLevel()
     private var total = 0
+    private var from = 0
     private var nextPreview = 0
     private var queued = false
     val full get() = total >= 16_000 * 2 * 600
@@ -81,7 +93,7 @@ internal class SpeechAudio(private val held: Boolean) {
     @Volatile var phrasesStarted = 0
         private set
 
-    fun append(pcm: ByteArray, n: Int): ByteArray? {
+    fun append(pcm: ByteArray, n: Int): SpeechClip? {
         bytes.write(pcm, 0, n)
         total += n
         val wasSpeaking = meter.heard
@@ -95,14 +107,37 @@ internal class SpeechAudio(private val held: Boolean) {
             nextPreview = bytes.size() + 24_000
         }
         if (held) return null
-        if (meter.betweenPhrases) return drain()
-        // Keep a little lead-in while waiting, instead of transcribing minutes of silence.
-        if (!meter.heard && bytes.size() >= 64000) {
-            val buffer = bytes.toByteArray()
-            bytes.reset()
-            bytes.write(buffer, buffer.size - 16000, 16000)
+        if (meter.betweenPhrases) return split(28_800).also { meter = SpeechLevel() }
+        if (!meter.heard) {
+            // Keep a little lead-in while waiting, instead of transcribing minutes of silence.
+            if (bytes.size() - from >= 64_000) from = bytes.size() - 16_000
+            if (bytes.size() >= 640_000) return split(96_000)
         }
         return null
+    }
+
+    /** Someone may already be speaking softly. Cut at the quietest 200 ms near
+     * the end, not through a word, and keep the rest for the next clip. */
+    private fun split(window: Int): SpeechClip {
+        val all = bytes.toByteArray()
+        val frames = (minOf(window, all.size) / 640)
+        val start = all.size - frames * 640
+        val energy = LongArray(frames) { frame ->
+            var sum = 0L
+            for (i in start + frame * 640 until start + (frame + 1) * 640 step 2) {
+                val sample = (all[i].toInt() and 255) or (all[i + 1].toInt() shl 8)
+                sum += sample * sample
+            }
+            sum
+        }
+        // The latest of equally quiet places.
+        val quietest = (0..frames - 10).minWith(compareBy<Int> { f -> (f until f + 10).sumOf { energy[it] } }.thenByDescending { it })
+        val cut = start + (quietest + 5) * 640
+        val clip = SpeechClip(all.copyOf(cut), from.takeIf { meter.heard })
+        bytes.reset()
+        bytes.write(all, cut, all.size - cut)
+        from = maxOf(0, from - cut)
+        return clip
     }
 
     // Queue a signal, never a backlog of audio copies. The decoder takes
@@ -113,39 +148,44 @@ internal class SpeechAudio(private val held: Boolean) {
         return true
     }
 
-    fun takePreview(phrase: Int): ByteArray? {
+    fun takePreview(phrase: Int): SpeechClip? {
         queued = false
         if (!meter.speaking || phrasesStarted != phrase || bytes.size() < nextPreview) return null
         // Space re-decodes further apart as an uninterrupted phrase grows.
-        nextPreview = bytes.size() + maxOf(32_000, bytes.size() / 3)
-        return bytes.toByteArray()
+        nextPreview = bytes.size() + maxOf(32_000, (bytes.size() - from) / 3)
+        return SpeechClip(bytes.toByteArray(), from)
     }
 
-    fun drain(): ByteArray? {
+    fun drain(): SpeechClip? {
         // A correction starts a new utterance, even if the preceding audio
         // was only a quiet lead-in or an incomplete frame.
-        val pcm = if (meter.heard) bytes.toByteArray() else null
+        val clip = if (bytes.size() > 0) SpeechClip(bytes.toByteArray(), from.takeIf { meter.heard }) else null
         bytes.reset()
+        from = 0
         meter = SpeechLevel()
-        return pcm
+        return clip
     }
 }
 
 /** A live Android recognizer can't replay a captured phrase. Retry the same PCM
- * with offline Whisper on failure only. An empty clean transcript is valid. */
+ * with offline Whisper on failure only. An empty clean transcript is valid.
+ * Only a decoder that detects speech itself gets audio the meter missed. */
 internal class RecordedSpeech(
     private var cohere: (suspend (ByteArray) -> String?)?,
+    private val detectsSpeech: Boolean,
     private val fallback: suspend () -> Unit,
     private val whisper: suspend (ByteArray) -> String?,
 ) {
-    suspend fun preview(pcm: ByteArray): String? = cohere?.invoke(pcm)
+    private fun audio(clip: SpeechClip) = if (detectsSpeech) clip.pcm else clip.heardOnly()
 
-    suspend fun hear(pcm: ByteArray): String? {
+    suspend fun preview(clip: SpeechClip): String? = audio(clip)?.let { cohere?.invoke(it) }
+
+    suspend fun hear(clip: SpeechClip): String? {
         cohere?.let { recognize ->
-            recognize(pcm)?.let { return it }
+            recognize(audio(clip) ?: return "")?.let { return it }
             cohere = null
             fallback()
         }
-        return whisper(pcm)
+        return whisper(clip.heardOnly() ?: return "")
     }
 }

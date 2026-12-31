@@ -9,6 +9,7 @@ import org.junit.rules.TemporaryFolder
 import uk.ccez.keys.learn.CohereModel
 import uk.ccez.keys.learn.matchesModel
 import uk.ccez.keys.learn.RecordedSpeech
+import uk.ccez.keys.learn.SpeechClip
 
 class CohereTest {
     @get:Rule val folder = TemporaryFolder()
@@ -36,8 +37,10 @@ class CohereTest {
     @Test fun onlyFailuresRetryTheSameAudioAndStayOnWhisper() = runBlocking {
         var attempts = 0
         var switches = 0
-        val audio = byteArrayOf(1, 2)
+        val pcm = byteArrayOf(1, 2)
+        val audio = SpeechClip(pcm, 0)
         val decoder = RecordedSpeech(
+            detectsSpeech = true,
             cohere = {
                 when (++attempts) {
                     1 -> "Bonsoir."
@@ -46,7 +49,7 @@ class CohereTest {
                 }
             },
             fallback = { switches++ },
-            whisper = { assertSame(audio, it); "Salut." },
+            whisper = { assertSame(pcm, it); "Salut." },
         )
         assertEquals("Bonsoir.", decoder.hear(audio))
         assertEquals("", decoder.hear(audio))
@@ -59,14 +62,28 @@ class CohereTest {
 
     @Test fun previewFailureDoesNotSwitchOrTranscribeTwice() = runBlocking {
         var calls = 0
-        val decoder = RecordedSpeech({ if (++calls == 1) null else "Bonsoir." }, { fail() }, { error("Whisper") })
-        val audio = byteArrayOf(1, 2)
+        val decoder = RecordedSpeech({ if (++calls == 1) null else "Bonsoir." }, true, { fail() }, { error("Whisper") })
+        val audio = SpeechClip(byteArrayOf(1, 2), 0)
         assertNull(decoder.preview(audio))
         assertEquals("Bonsoir.", decoder.hear(audio))
     }
 
     @Test fun explicitWhisperDoesNotTryCohere() = runBlocking {
-        val decoder = RecordedSpeech(null, { fail() }, { "Très bien." })
-        assertEquals("Très bien.", decoder.hear(byteArrayOf(1, 2)))
+        val decoder = RecordedSpeech(null, false, { fail() }, { "Très bien." })
+        assertEquals("Très bien.", decoder.hear(SpeechClip(byteArrayOf(1, 2), 0)))
+    }
+
+    @Test fun onlyADecoderThatDetectsSpeechGetsAudioTheMeterMissed() = runBlocking {
+        val pcm = byteArrayOf(1, 2, 3, 4)
+        val missed = SpeechClip(pcm, null)
+        val models = RecordedSpeech({ assertSame(pcm, it); "près de la fenêtre." }, true, { fail() }, { error("Whisper") })
+        assertEquals("près de la fenêtre.", models.hear(missed))
+        assertEquals("près de la fenêtre.", models.hear(SpeechClip(pcm, 2)))
+        val local = RecordedSpeech({ assertArrayEquals(byteArrayOf(3, 4), it); "Oui." }, false, { fail() }, { error("Whisper") })
+        assertEquals("", local.hear(missed))
+        assertEquals("Oui.", local.hear(SpeechClip(pcm, 2)))
+        // A failed decode never passes silence on to Whisper.
+        val failing = RecordedSpeech({ null }, true, {}, { error("Whisper") })
+        assertEquals("", failing.hear(missed))
     }
 }

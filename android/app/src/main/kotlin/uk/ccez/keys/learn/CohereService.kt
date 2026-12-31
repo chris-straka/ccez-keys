@@ -13,6 +13,7 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import uk.ccez.keys.App
+import uk.ccez.keys.keyring.DeviceModels
 import uk.ccez.keys.keyring.Keyring
 import uk.ccez.keys.keyring.MODELS
 import uk.ccez.keys.keyring.trustedModels
@@ -69,6 +70,9 @@ class CohereService : Service() {
 internal class CohereSession(private val app: Context) : AutoCloseable {
     private var binding: ServiceConnection? = null
     private var decode: ((ParcelFileDescriptor, String) -> String?)? = null
+    /** Models finds speech with Silero. Every version with its provider does. */
+    var detectsSpeech = false
+        private set
 
     private suspend fun connect(intent: Intent): IBinder? {
         val ready = CompletableDeferred<IBinder?>()
@@ -93,6 +97,7 @@ internal class CohereSession(private val app: Context) : AutoCloseable {
         val model = "cohere-nano"
         if (!runCatching { service.state(model) == 0 && service.prepare(model) }.getOrDefault(false)) return false
         decode = { read, lang -> service.hear(read, lang, model, false)?.trim() }
+        detectsSpeech = runCatching { DeviceModels.installed(app) }.getOrDefault(false)
         return true
     }
 

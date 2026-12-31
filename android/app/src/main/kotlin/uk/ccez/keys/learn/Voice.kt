@@ -121,19 +121,21 @@ class Voice(
     private var androidPhrase = 0
     private val latestPhrase get() = recording?.sound?.phrasesStarted ?: androidPhrase
     private var state: VoiceState? = null
-    private class Phrase(val pcm: ByteArray, val replacement: SpokenChoice?)
+    private class Phrase(val clip: SpeechClip, val replacement: SpokenChoice?)
     private class Capture(val mic: AudioRecord, val held: Boolean, var replacement: SpokenChoice?) {
         val sound = SpeechAudio(held)
         // Bounded by the session's ten minutes of PCM. One consumer keeps phrases in order.
         // A null requests a preview of the current phrase. Only one can be queued.
         val phrases = Channel<Phrase?>(Channel.UNLIMITED)
         @Volatile var previews = false
+        @Volatile var send = false
 
         // Under the capture lock. Tag the audio here so decoder latency
         // cannot move a correction into the sentence or vice versa.
-        fun enqueue(pcm: ByteArray) {
-            phrases.trySend(Phrase(pcm, replacement))
-            replacement = null
+        fun enqueue(clip: SpeechClip) {
+            phrases.trySend(Phrase(clip, replacement))
+            // Silence while waiting for a correction must not use it up.
+            if (clip.heard) replacement = null
         }
 
         fun boundary(next: SpokenChoice?) {
@@ -170,7 +172,7 @@ class Voice(
             draft.text.isBlank() || !quiet() || !canAutoSend()) return
         cancelSend()
         if (DictationSend.current() == DictationSend.IMMEDIATE) {
-            deliver(send = true)
+            autoSend()
             return
         }
         countdown = app.scope.launch(Dispatchers.Main) {
@@ -185,8 +187,16 @@ class Voice(
             if (live !== draft || state?.phase != VoicePhase.LISTENING ||
                 DictationSend.current() != DictationSend.COUNTDOWN || !canAutoSend() || !quiet())
                 return@launch cancelSend()
-            deliver(send = true)
+            autoSend()
         }
+    }
+
+    /** Check the audio since the last phrase before sending. The meter may
+     * have missed a quiet continuation. */
+    private fun autoSend() {
+        val capture = recording ?: return deliver(send = true)
+        capture.send = true
+        submit(capture)
     }
 
     fun selectWord(start: Int, word: String) {
@@ -459,6 +469,7 @@ class Voice(
                 capture.previews = session?.prepare() == true
                 val decoder = RecordedSpeech(
                     cohere = session?.let { local -> { pcm -> local.hear(pcm, lang) } },
+                    detectsSpeech = session?.detectsSpeech == true,
                     fallback = {
                         capture.previews = false
                         session?.close()
@@ -482,23 +493,29 @@ class Voice(
                         }
                         continue
                     }
-                    val phrase = ++transcribed
-                    val words = decoder.hear(item.pcm)
+                    val heard = item.clip.heard
+                    val phrase = if (heard) ++transcribed else transcribed
+                    val words = decoder.hear(item.clip)
+                    // Usually the quiet between phrases.
+                    if (!heard && words?.isBlank() == true) continue
                     withContext(Dispatchers.Main) {
                         if (live !== draft) return@withContext
                         val target = item.replacement
                         if (target != null) {
+                            synchronized(capture) { if (capture.replacement === target) capture.replacement = null }
                             state?.let { set(it.corrected(draft, target, words.orEmpty())) }
                             return@withContext
                         }
                         if (words == null) return@withContext problem("whisper")
                         draft.endRecording(words)
                         state?.let { set(it.copy(heard = draft.text)) }
+                        // More words turned up while sending. Leave the draft to the user.
+                        if (words.isNotBlank()) capture.send = false
                         // Never arm auto-send from a preview or from an older phrase.
-                        if (words.isNotBlank()) offerAutoSend(draft, phrase)
+                        if (heard && words.isNotBlank()) offerAutoSend(draft, phrase)
                     }
                 }
-                withContext(Dispatchers.Main) { if (live === draft) deliver() }
+                withContext(Dispatchers.Main) { if (live === draft) deliver(capture.send && canAutoSend()) }
             }
         }
         app.scope.launch {
