@@ -9,6 +9,7 @@ internal class SpeechDraft(private val lang: String) {
     private var stable = ""
     private var latestRaw = ""
     private var boundary: EditBoundary? = null
+    private var group = 0
     var text = ""
         private set
 
@@ -127,6 +128,38 @@ internal class SpeechDraft(private val lang: String) {
         unedited?.endRecording(words)
         text = stable
         complete(words, emptyList())
+    }
+
+    /** A phrase the decoder may still revise when more is said. Words from
+     * a new [group] leave everything before them as it is. */
+    fun preview(words: String, group: Int) {
+        enter(group)
+        preview(words)
+    }
+
+    /** As [endRecording], but the phrase stays open. */
+    fun settle(words: String, group: Int) {
+        enter(group)
+        rewrite(words)
+    }
+
+    private fun rewrite(words: String) {
+        unedited?.rewrite(words)
+        text = stable
+        revise(words)
+    }
+
+    private fun enter(next: Int) {
+        if (next != group) commit()
+        group = next
+    }
+
+    /** Nothing said later changes the draft so far. */
+    fun commit() {
+        unedited?.commit()
+        stable = text
+        boundary = null
+        latestRaw = ""
     }
 
     /** Some recognizers report no match after already showing a usable partial. */

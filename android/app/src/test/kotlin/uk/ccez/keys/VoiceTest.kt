@@ -667,4 +667,34 @@ class VoiceTest {
         repeat(40) { assertEquals(null, audio.append(ByteArray(3200), 3200)) }
         assertEquals(41 * 3200, audio.drain()?.pcm?.size)
     }
+
+    @Test fun aPhraseIsRewrittenAcrossAPauseButNotAcrossAGroup() {
+        val d = SpeechDraft("fr")
+        d.settle("Je ne sais pas si...", 0)
+        d.preview("Je ne sais pas si ma voix", 0)
+        d.settle("Je ne sais pas si ma voix passe.", 0)
+        assertEquals("Je ne sais pas si ma voix passe.", d.text)
+        d.preview("On verra", 1)
+        d.settle("On verra demain.", 1)
+        assertEquals("Je ne sais pas si ma voix passe. On verra demain.", d.text)
+    }
+
+    @Test fun anEditDuringAPauseSurvivesTheRestOfThePhrase() {
+        val d = SpeechDraft("fr")
+        d.settle("Je prends le train...", 0)
+        assertTrue(d.replace(d.select(13, "train")!!, "tram"))
+        d.preview("Je prends le train demain", 0)
+        d.settle("Je prends le train demain matin.", 0)
+        assertEquals("Je prends le tram demain matin.", d.text)
+    }
+
+    @Test fun aSpokenCorrectionClosesThePhraseAroundIt() {
+        val d = SpeechDraft("fr")
+        d.settle("Je prends le train.", 0)
+        val word = d.select(13, "train")!!
+        d.commit()
+        assertTrue(d.replaceSpoken(word, "Tram."))
+        d.settle("À demain.", 1)
+        assertEquals("Je prends le tram. À demain.", d.text)
+    }
 }

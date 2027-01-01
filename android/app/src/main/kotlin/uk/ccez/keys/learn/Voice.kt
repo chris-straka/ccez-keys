@@ -492,36 +492,44 @@ class Voice(
                             if (recording === capture && capture.previews) capture.sound.takePreview(phrase) else null
                         } ?: continue
                         val partial = decoder.preview(snapshot) ?: continue
-                        track(partial, final = false)
+                        track(partial.words, final = false)
                         withContext(Dispatchers.Main) {
                             if (live !== draft || recording !== capture || capture.sound.phrasesStarted != phrase)
                                 return@withContext
-                            draft.preview(partial)
+                            draft.preview(partial.words, partial.group)
                             state?.let { set(it.copy(heard = draft.text)) }
                         }
                         continue
                     }
                     val heard = item.clip.heard
                     val phrase = if (heard) ++transcribed else transcribed
-                    val words = decoder.hear(item.clip)
+                    val target = item.replacement
+                    val began = SystemClock.elapsedRealtime()
+                    val result = if (target != null) decoder.correct(item.clip)?.let { Heard(it, 0) } else decoder.hear(item.clip)
                     // Usually the quiet between phrases.
-                    if (!heard && words?.isBlank() == true) continue
-                    if (item.replacement == null) track(words.orEmpty(), final = true)
+                    if (!heard && result?.added == false) continue
+                    val words = result?.words
+                    if (target == null) {
+                        track(words.orEmpty(), final = true)
+                        app.log("info", "dictation-phrase", "audio_ms" to item.clip.pcm.size / 32,
+                            "ms" to SystemClock.elapsedRealtime() - began, "chars" to words.orEmpty().length,
+                            "group" to (result?.group ?: -1), "heard" to heard)
+                    }
                     withContext(Dispatchers.Main) {
                         if (live !== draft) return@withContext
-                        val target = item.replacement
                         if (target != null) {
+                            draft.commit()
                             synchronized(capture) { if (capture.replacement === target) capture.replacement = null }
                             state?.let { set(it.corrected(draft, target, words.orEmpty())) }
                             return@withContext
                         }
-                        if (words == null) return@withContext problem("whisper")
-                        draft.endRecording(words)
+                        if (result == null) return@withContext problem("whisper")
+                        draft.settle(result.words, result.group)
                         state?.let { set(it.copy(heard = draft.text)) }
                         // More words turned up while sending. Leave the draft to the user.
-                        if (words.isNotBlank()) capture.send = false
+                        if (result.added) capture.send = false
                         // Never arm auto-send from a preview or from an older phrase.
-                        if (heard && words.isNotBlank()) offerAutoSend(draft, phrase)
+                        if (heard && result.added) offerAutoSend(draft, phrase)
                     }
                 }
                 withContext(Dispatchers.Main) { if (live === draft) deliver(capture.send && canAutoSend()) }

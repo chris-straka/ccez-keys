@@ -51,11 +51,11 @@ class CohereTest {
             fallback = { switches++ },
             whisper = { assertSame(pcm, it); "Salut." },
         )
-        assertEquals("Bonsoir.", decoder.hear(audio))
-        assertEquals("", decoder.hear(audio))
+        assertEquals("Bonsoir.", decoder.hear(audio)?.words)
+        assertEquals("", decoder.hear(audio)?.words)
         assertEquals(0, switches)
-        assertEquals("Salut.", decoder.hear(audio))
-        assertEquals("Salut.", decoder.hear(audio))
+        assertEquals("Salut.", decoder.hear(audio)?.words)
+        assertEquals("Salut.", decoder.hear(audio)?.words)
         assertEquals(1, switches)
         assertEquals(3, attempts)
     }
@@ -65,25 +65,74 @@ class CohereTest {
         val decoder = RecordedSpeech({ if (++calls == 1) null else "Bonsoir." }, true, { fail() }, { error("Whisper") })
         val audio = SpeechClip(byteArrayOf(1, 2), 0)
         assertNull(decoder.preview(audio))
-        assertEquals("Bonsoir.", decoder.hear(audio))
+        assertEquals("Bonsoir.", decoder.hear(audio)?.words)
     }
 
     @Test fun explicitWhisperDoesNotTryCohere() = runBlocking {
         val decoder = RecordedSpeech(null, false, { fail() }, { "Très bien." })
-        assertEquals("Très bien.", decoder.hear(SpeechClip(byteArrayOf(1, 2), 0)))
+        assertEquals("Très bien.", decoder.hear(SpeechClip(byteArrayOf(1, 2), 0))?.words)
     }
 
     @Test fun onlyADecoderThatDetectsSpeechGetsAudioTheMeterMissed() = runBlocking {
         val pcm = byteArrayOf(1, 2, 3, 4)
         val missed = SpeechClip(pcm, null)
-        val models = RecordedSpeech({ assertSame(pcm, it); "près de la fenêtre." }, true, { fail() }, { error("Whisper") })
-        assertEquals("près de la fenêtre.", models.hear(missed))
-        assertEquals("près de la fenêtre.", models.hear(SpeechClip(pcm, 2)))
+        fun models() = RecordedSpeech({ assertSame(pcm, it); "près de la fenêtre." }, true, { fail() }, { error("Whisper") })
+        assertEquals("près de la fenêtre.", models().hear(missed)?.words)
+        assertEquals("près de la fenêtre.", models().hear(SpeechClip(pcm, 2))?.words)
         val local = RecordedSpeech({ assertArrayEquals(byteArrayOf(3, 4), it); "Oui." }, false, { fail() }, { error("Whisper") })
-        assertEquals("", local.hear(missed))
-        assertEquals("Oui.", local.hear(SpeechClip(pcm, 2)))
+        assertEquals("", local.hear(missed)?.words)
+        assertEquals("Oui.", local.hear(SpeechClip(pcm, 2))?.words)
         // A failed decode never passes silence on to Whisper.
         val failing = RecordedSpeech({ null }, true, {}, { error("Whisper") })
-        assertEquals("", failing.hear(missed))
+        assertEquals("", failing.hear(missed)?.words)
+    }
+
+    private fun clip(vararg b: Byte, heard: Boolean = true) = SpeechClip(b, if (heard) 0 else null)
+
+    @Test fun aPauseKeepsThePhraseOpen() = runBlocking {
+        val got = mutableListOf<List<Byte>>()
+        val replies = ArrayDeque(listOf("Je ne sais pas si...", "Je ne sais pas si ma voix", "", "Bonsoir."))
+        val decoder = RecordedSpeech({ got.add(it.toList()); replies.removeFirst() }, true, { fail() }, { error("Whisper") })
+        val first = decoder.hear(clip(1, 2))!!
+        val second = decoder.hear(clip(3, 4))!!
+        assertEquals("Je ne sais pas si ma voix", second.words)
+        assertEquals(first.group, second.group)
+        // Silence is read by itself, adds nothing and ends the phrase.
+        val silence = decoder.hear(clip(0, 0, heard = false))!!
+        assertFalse(silence.added)
+        assertEquals("Je ne sais pas si ma voix", silence.words)
+        assertTrue(decoder.hear(clip(5, 6))!!.group != second.group)
+        assertEquals(listOf<List<Byte>>(listOf(1, 2), listOf(1, 2, 3, 4), listOf(0, 0), listOf(5, 6)), got)
+    }
+
+    @Test fun noiseAfterAPhraseAddsNoWords() = runBlocking {
+        val replies = ArrayDeque(listOf("On arrive.", "On arrive"))
+        val decoder = RecordedSpeech({ replies.removeFirst() }, true, { fail() }, { error("Whisper") })
+        assertTrue(decoder.hear(clip(1, 2))!!.added)
+        assertFalse(decoder.hear(clip(3, 4))!!.added)
+    }
+
+    @Test fun aSpokenCorrectionIsReadAlone() = runBlocking {
+        val sizes = mutableListOf<Int>()
+        val decoder = RecordedSpeech({ sizes.add(it.size); "mot" }, true, { fail() }, { error("Whisper") })
+        decoder.hear(clip(1, 2))
+        assertEquals("mot", decoder.correct(clip(3, 4)))
+        decoder.hear(clip(5, 6))
+        assertEquals(listOf(2, 2, 2), sizes)
+    }
+
+    @Test fun longOrSlowPhrasesStartAfresh() = runBlocking {
+        val sizes = mutableListOf<Int>()
+        val long = RecordedSpeech({ sizes.add(it.size); "mot ${sizes.size}" }, true, { fail() }, { error("Whisper") })
+        val twenty = SpeechClip(ByteArray(20 * 32_000), 0)
+        assertTrue(long.hear(twenty)!!.group != long.hear(twenty)!!.group)
+        assertEquals(listOf(twenty.pcm.size, twenty.pcm.size), sizes)
+        sizes.clear()
+        var now = 0L
+        val slow = RecordedSpeech({ sizes.add(it.size); now += it.size * 40_000L; "mot ${sizes.size}" }, true, { fail() }, { error("Whisper") }, { now })
+        val second = SpeechClip(ByteArray(32_000), 0)
+        slow.hear(second)
+        slow.hear(second)
+        assertEquals(listOf(32_000, 32_000), sizes)
     }
 }

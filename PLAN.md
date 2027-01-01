@@ -173,6 +173,12 @@ For a selection shared without context, send just the selection.
   the last phrase before an auto-send. If it holds words, insert without sending.
   Whisper and the private decoder invent words in silence, so they
   still get only phrases the meter heard.
+- A pause never ends a sentence (2027-01-01). Read alone, "if my" and
+  "voice is being" came back as "if my..." and "Voices being". Cohere now
+  hears each phrase together with the ones before it and may revise them.
+  Start afresh after 30 seconds of speech, a 20-second silence or a spoken
+  correction, or when the phone would need over two seconds. Edits stay.
+  `keys log` has `dictation-phrase` with lengths and timing, never words.
 - Make whispers visible on the waveform before transcription starts.
   Use measured levels only, with a logarithmic display scale above room
   noise. Cover both 40 ms reads in each 80 ms bar. Keep silence flat

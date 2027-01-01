@@ -167,7 +167,16 @@ internal class SpeechAudio(private val held: Boolean) {
     }
 }
 
-/** A live Android recognizer can't replay a captured phrase. Retry the same PCM
+/** Words for everything said since [group] opened, including any earlier
+ * phrases in it. [added] is false when the newest clip held no new words. */
+internal class Heard(val words: String, val group: Int, val added: Boolean = words.isNotBlank())
+
+/** A pause for thought is not the end of a sentence. Read alone, "if my" and
+ * "voice is being" come back as "if my..." and "Voices being". So Cohere hears
+ * a phrase together with the ones before it, up to [LONGEST] and only while the
+ * phone can do that in about [BUDGET].
+ *
+ * A live Android recognizer can't replay a captured phrase. Retry the same PCM
  * with offline Whisper on failure only. An empty clean transcript is valid.
  * Only a decoder that detects speech itself gets audio the meter missed. */
 internal class RecordedSpeech(
@@ -175,17 +184,79 @@ internal class RecordedSpeech(
     private val detectsSpeech: Boolean,
     private val fallback: suspend () -> Unit,
     private val whisper: suspend (ByteArray) -> String?,
+    private val clock: () -> Long = System::nanoTime,
 ) {
+    private var group = 0
+    private var before = ByteArray(0)
+    private var said = ""
+    private var nanosPerByte = 0.0
+
     private fun audio(clip: SpeechClip) = if (detectsSpeech) clip.pcm else clip.heardOnly()
 
-    suspend fun preview(clip: SpeechClip): String? = audio(clip)?.let { cohere?.invoke(it) }
+    /** The next phrase starts afresh. */
+    fun close() {
+        if (before.isEmpty()) return
+        group++
+        before = ByteArray(0)
+        said = ""
+    }
 
-    suspend fun hear(clip: SpeechClip): String? {
+    private fun withEarlier(pcm: ByteArray): ByteArray {
+        val size = before.size + pcm.size
+        if (size > LONGEST || size * nanosPerByte > BUDGET) close()
+        return if (before.isEmpty()) pcm else before + pcm
+    }
+
+    private suspend fun timed(recognize: suspend (ByteArray) -> String?, pcm: ByteArray): String? {
+        val from = clock()
+        return recognize(pcm)?.also { nanosPerByte = (clock() - from).toDouble() / pcm.size.coerceAtLeast(1) }
+    }
+
+    suspend fun preview(clip: SpeechClip): Heard? {
+        val recognize = cohere ?: return null
+        val words = timed(recognize, withEarlier(audio(clip) ?: return null)) ?: return null
+        return Heard(words, group)
+    }
+
+    suspend fun hear(clip: SpeechClip): Heard? {
         cohere?.let { recognize ->
-            recognize(audio(clip) ?: return "")?.let { return it }
+            val pcm = audio(clip) ?: return Heard("", group)
+            // Usually silence. Don't read the earlier phrases again for it.
+            if (!clip.heard && before.isNotEmpty() && recognize(pcm)?.isBlank() == true) {
+                val silent = Heard(said, group, added = false)
+                close()
+                return silent
+            }
+            val all = withEarlier(pcm)
+            timed(recognize, all)?.let { words ->
+                val heard = Heard(words, group, added = letters(words) != letters(said))
+                // Noise alone is no context. Neither is a pass that lost everything.
+                if (words.isNotBlank()) {
+                    before = all
+                    said = words
+                }
+                return heard
+            }
+            close()
             cohere = null
             fallback()
         }
-        return whisper(clip.heardOnly() ?: return "")
+        return whisper(clip.heardOnly() ?: return Heard("", group))?.let { Heard(it, group++) }
+    }
+
+    /** A word spoken again on its own, not part of the sentence around it. */
+    suspend fun correct(clip: SpeechClip): String? {
+        close()
+        val words = hear(clip)?.words
+        if (words.isNullOrBlank()) return words
+        close()
+        return words
+    }
+
+    private fun letters(text: String) = text.filter(Char::isLetterOrDigit).lowercase()
+
+    private companion object {
+        const val LONGEST = 30 * 16_000 * 2
+        const val BUDGET = 2e9
     }
 }
