@@ -111,6 +111,12 @@ class Voice(
     private val canAutoSend: () -> Boolean,
     private val onText: (String, List<SpokenChoice>, Boolean) -> Unit,
 ) {
+    companion object {
+        /** Recordings whose field is gone but whose last words aren't read yet. */
+        private val waiting = java.util.concurrent.atomic.AtomicInteger()
+        val reading get() = waiting.get() > 0
+    }
+
     private val app = App.instance
     private var recognizer: SpeechRecognizer? = null
     private var live: SpeechDraft? = null
@@ -133,6 +139,8 @@ class Voice(
         @Volatile var submitted = false
         /** The field went away. Its speech is still read to the end, then saved here. */
         @Volatile var leave: ((String) -> Unit)? = null
+        /** A phrase could not be read. Show the draft instead of inserting it. */
+        var failed = false
         private var ended = false
 
         /** The reader, or a watchdog if the microphone stalls. Call under the lock. */
@@ -158,6 +166,9 @@ class Voice(
     @Volatile private var recording: Capture? = null
     /** Also while its last words are being read, after the microphone closed. */
     private var capture: Capture? = null
+    /** Hands Android's recognizer over to finish its phrase without us. */
+    private var detach: ((SpokenChoice?, (String) -> Unit) -> Unit)? = null
+    private var leaving: (() -> Unit)? = null
     /** The field was reset after Done. It may be another one now, so ask again. */
     private var confirm = false
     private var rms = 0f
@@ -288,6 +299,8 @@ class Voice(
 
     private fun start(initial: VoiceState, draft: SpeechDraft) {
         stop()
+        // Android listens to one at a time.
+        leaving?.invoke()
         val lang = initial.lang
         set(initial)
         if (!allowed()) return problem("mic")
@@ -305,6 +318,33 @@ class Voice(
         // The field may have been reset since.
         fun whisperInstead() =
             record(initial.copy(manualOnly = state?.manualOnly ?: initial.manualOnly), draft, cohere = false)
+        var left: ((String) -> Unit)? = null
+        var asked: SpokenChoice? = null
+        fun endLeft(words: String) {
+            val save = left ?: return
+            left = null
+            leaving = null
+            waiting.decrementAndGet()
+            val target = asked
+            if (target == null) draft.endPhrase(words) else {
+                draft.endPhrase()
+                draft.replaceSpoken(target, words)
+            }
+            runCatching { r.cancel() }
+            r.destroy()
+            save(draft.text)
+        }
+        detach = { target, save ->
+            left = save
+            asked = target
+            leaving = { endLeft("") }
+            waiting.incrementAndGet()
+            app.scope.launch(Dispatchers.Main) {
+                delay(2500)
+                endLeft("")
+            }
+            try { r.stopListening() } catch (_: RuntimeException) { endLeft("") }
+        }
         r.setRecognitionListener(object : RecognitionListener {
             private var speechStarted = false
             private var fastFailures = 0
@@ -321,6 +361,7 @@ class Voice(
             }
 
             override fun onPartialResults(b: Bundle?) {
+                if (left != null && asked == null) draft.preview(result(b))
                 if (recognizer !== r) return
                 val words = result(b)
                 if (words.isNotBlank()) speech()
@@ -336,6 +377,7 @@ class Voice(
             }
 
             override fun onResults(b: Bundle?) {
+                endLeft(result(b))
                 if (recognizer !== r) return
                 val words = result(b)
                 nextPhrase(words, alternatives(b, words))
@@ -373,6 +415,7 @@ class Voice(
             }
 
             override fun onError(error: Int) {
+                endLeft("")
                 if (recognizer !== r) return
                 if (state?.phase == VoicePhase.FINISHING) return deliver()
                 if (error == SpeechRecognizer.ERROR_NO_MATCH || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT) {
@@ -542,7 +585,11 @@ class Voice(
                     withContext(Dispatchers.Main) {
                         val left = capture.leave
                         if (left != null) {
-                            if (target == null && result != null) draft.settle(result.words, result.group)
+                            if (target != null) {
+                                draft.commit()
+                                draft.replaceSpoken(target, words.orEmpty())
+                            } else if (result != null) draft.settle(result.words, result.group)
+                            else draft.commit()
                             return@withContext
                         }
                         if (live !== draft) return@withContext
@@ -552,7 +599,13 @@ class Voice(
                             state?.let { set(it.corrected(draft, target, words.orEmpty())) }
                             return@withContext
                         }
-                        if (result == null) return@withContext problem("whisper")
+                        if (result == null) {
+                            // Keep its preview, and still read whatever was said since.
+                            draft.commit()
+                            capture.failed = true
+                            if (recording === capture) submit(capture)
+                            return@withContext
+                        }
                         draft.settle(result.words, result.group)
                         state?.let { set(it.copy(heard = draft.text)) }
                         // More words turned up while sending. Leave the draft to the user.
@@ -563,7 +616,8 @@ class Voice(
                 }
                 withContext(Dispatchers.Main) {
                     capture.leave?.let { return@withContext it(draft.text) }
-                    if (live === draft) deliver(capture.send && state?.manualOnly != true && canAutoSend())
+                    if (live === draft && capture.failed) problem("whisper")
+                    else if (live === draft) deliver(capture.send && state?.manualOnly != true && canAutoSend())
                 }
             } } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
@@ -604,7 +658,12 @@ class Voice(
                 if (done) {
                     withContext(Dispatchers.Main) {
                         if (recording === capture) {
-                            if (n <= 0) problem("error") else submit(capture)
+                            if (n <= 0) {
+                                if (capture.sound.phrasesStarted == 0) return@withContext problem("error")
+                                // The microphone broke. What it heard is still read, then shown.
+                                confirm = true
+                            }
+                            submit(capture)
                         }
                     }
                     if (!capture.submitted) return@launch
@@ -646,7 +705,7 @@ class Voice(
 
     private suspend fun whisper(pcm: ByteArray, lang: String): String? {
         val (service, conn) = kotlinx.coroutines.withTimeoutOrNull(10_000) { bind() } ?: return null
-        if (service == null) { conn?.let { runCatching { ctx.unbindService(it) } }; return null }
+        if (service == null) { conn?.let { runCatching { app.unbindService(it) } }; return null }
         return try {
             val json = hearSound(app.scope, pcm) { service.hear(it, lang) } ?: return null
             val segs = JSONObject(json).getJSONArray("segments")
@@ -657,7 +716,7 @@ class Voice(
             app.log("warn", "whisper", "error" to e.javaClass.simpleName)
             null
         } finally {
-            conn?.let { runCatching { ctx.unbindService(it) } }
+            conn?.let { runCatching { app.unbindService(it) } }
         }
     }
 
@@ -670,13 +729,13 @@ class Voice(
             override fun onServiceDisconnected(name: ComponentName?) {}
         }
         val ok = runCatching {
-            ctx.bindService(Intent("uk.ccez.whisper.HEAR").setPackage("uk.ccez.whisper"), conn, Context.BIND_AUTO_CREATE)
+            app.bindService(Intent("uk.ccez.whisper.HEAR").setPackage("uk.ccez.whisper"), conn, Context.BIND_AUTO_CREATE)
         }.getOrDefault(false)
         if (!ok) {
-            runCatching { ctx.unbindService(conn) }
+            runCatching { app.unbindService(conn) }
             if (cont.isActive) cont.resumeWith(Result.success(null to null))
         }
-        cont.invokeOnCancellation { runCatching { ctx.unbindService(conn) } }
+        cont.invokeOnCancellation { runCatching { app.unbindService(conn) } }
     }
 
     private fun deliver(send: Boolean = false) {
@@ -724,6 +783,7 @@ class Voice(
         live = null
         capture = null
         confirm = false
+        detach = null
         val r = recognizer
         recognizer = null
         r?.let { runCatching { it.cancel() }; it.destroy() }
@@ -748,13 +808,21 @@ class Voice(
     fun leave(save: (String) -> Unit) {
         if (state == null) return
         live?.dismissSelection()
+        val draft = live
+        // At once, in case the process ends first. Then again with the last words.
+        save(draft?.text ?: state?.heard.orEmpty())
         val capture = capture
         if (capture == null || pending?.isActive != true) {
-            val heard = live?.text ?: state?.heard.orEmpty()
-            finish()
-            return save(heard)
+            val asked = state?.takeIf { it.redoing }?.selected
+            detach?.takeIf { recognizer != null }?.let {
+                recognizer = null
+                it(asked, save)
+            }
+            return finish()
         }
         capture.leave = save
+        waiting.incrementAndGet()
+        pending?.invokeOnCompletion { waiting.decrementAndGet() }
         pending = null
         if (recording === capture) end(capture)
         finish()

@@ -200,7 +200,7 @@ class KeysService : InputMethodService(), LifecycleOwner, SavedStateRegistryOwne
         fills.clear()
         super.onFinishInputView(finishingInput)
         // The keyboard just closed: a good moment for an update.
-        Updater.closed(this) { !isInputViewShown }
+        Updater.closed(this) { !isInputViewShown && !uk.ccez.keys.learn.Voice.reading }
         typist.finish()
         if (lifecycleRegistry.currentState.isAtLeast(Lifecycle.State.RESUMED)) lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_PAUSE)
     }

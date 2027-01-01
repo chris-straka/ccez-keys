@@ -47,6 +47,16 @@ object Clips {
         return save(ctx, l.take(MAX))
     }
 
+    /** A fuller version of a text just added here. Returns what a later one may
+     * replace: nothing the reader already had, or has pinned since. */
+    @Synchronized fun renew(ctx: Context, text: String, earlier: String?): String? {
+        if (text == earlier) return earlier
+        val own = text !in all(ctx) && text !in pinned(ctx)
+        if (!add(ctx, text)) return earlier
+        if (earlier != null && earlier !in pinned(ctx)) save(ctx, all(ctx) - earlier)
+        return text.takeIf { own }
+    }
+
     private fun prefs(ctx: Context) = ctx.getSharedPreferences("clips", Context.MODE_PRIVATE)
 
     /** A picture copied (its address, while the app that copied it lets it be read). */

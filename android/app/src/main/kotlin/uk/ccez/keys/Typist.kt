@@ -79,19 +79,26 @@ class Typist(private val service: KeysService, private val ui: UiState) : Keyboa
 
     /** Words that never reached their field wait on the Clipboard page. */
     private fun keep(draft: String) {
-        if (!password && !noLearn) save(draft)
+        if (!password && !noLearn) saver()(draft)
     }
 
-    private fun save(draft: String) {
-        if (draft.isBlank() || uk.ccez.keys.core.looksSecret(draft)) return
-        uk.ccez.keys.learn.Clips.add(service, draft.trim())
-        app.log("info", "dictation-kept", "chars" to draft.length)
+    /** Saves one draft, then its fuller versions in the same place. An address
+     * in it looks like a secret, but these words were spoken into an open field. */
+    private fun saver(): (String) -> Unit {
+        var kept: String? = null
+        return { draft ->
+            val words = draft.trim()
+            if (words.isNotEmpty()) {
+                kept = uk.ccez.keys.learn.Clips.renew(app, words, kept)
+                app.log("info", "dictation-kept", "chars" to words.length)
+            }
+        }
     }
 
     /** The field is going. Cancel is the only way to throw a draft away. */
     private fun closeVoice() {
         // Ask now. By the time the last words are read, this is another field.
-        if (password || noLearn) voice.close() else voice.leave(::save)
+        if (password || noLearn) voice.close() else voice.leave(saver())
     }
 
     private fun canAutoSend(): Boolean {
