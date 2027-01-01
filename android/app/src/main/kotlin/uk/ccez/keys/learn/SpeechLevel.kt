@@ -174,8 +174,9 @@ internal class Heard(val words: String, val group: Int, val added: Boolean = wor
 /** A pause for thought is not the end of a sentence. Read alone, "if my" and
  * "voice is being" come back as "if my..." and "Voices being". So Cohere hears
  * a phrase together with the ones before it, while that is short and quick.
- * Reading again may improve earlier words. It may never lose or repeat any:
- * when it adds nothing, the phrase is read alone instead.
+ * Reading again may improve earlier words, never lose them. Two languages in
+ * one pass can cost a whole sentence, so a final is also read alone, and the
+ * joint words count only when they hold everything.
  *
  * A live Android recognizer can't replay a captured phrase. Retry the same PCM
  * with offline Whisper on failure only. An empty clean transcript is valid.
@@ -241,18 +242,17 @@ internal class RecordedSpeech(
     private suspend fun final(clip: SpeechClip): Heard? {
         cohere?.let { recognize ->
             val pcm = audio(clip) ?: return Heard(said, group, added = false)
-            // Usually silence. Don't read the earlier phrases again for it.
-            var alone = if (clip.heard) null else recognize(pcm)
-            if (alone?.isBlank() == true) return nothingNew()
-            val all = withEarlier(pcm)
-            if (before.isNotEmpty()) {
-                val words = timed(recognize, all)
-                if (words != null && letters(words) > letters(said)) return keep(all, words)
-            }
-            if (alone == null) alone = timed(recognize, pcm)
+            val alone = timed(recognize, pcm)
+            // Silence or noise. What was said stands.
+            if (alone?.isBlank() == true)
+                return Heard(said, group, added = false).also { if (!clip.heard) close() }
             if (alone != null) {
-                if (alone.isBlank()) return nothingNew()
-                close()
+                val all = withEarlier(pcm)
+                if (before.isNotEmpty()) {
+                    val joint = timed(recognize, all)
+                    if (joint != null && holds(joint, said, alone)) return keep(all, joint)
+                    close()
+                }
                 return keep(pcm, alone)
             }
             close()
@@ -261,9 +261,6 @@ internal class RecordedSpeech(
         }
         return whisper(clip.heardOnly() ?: return Heard("", group))?.let { Heard(it, group++) }
     }
-
-    /** Silence or noise. What was said stands. */
-    private fun nothingNew() = Heard(said, group, added = false).also { close() }
 
     private fun keep(pcm: ByteArray, words: String): Heard {
         before = pcm
@@ -277,7 +274,14 @@ internal class RecordedSpeech(
         return hear(clip)?.words.also { close() }
     }
 
-    private fun letters(text: String) = text.count(Char::isLetterOrDigit)
+    /** A few letters may go as "Voices" becomes "voice is". More may go only
+     * where "a hundred and" and "fifty" became "150". */
+    private fun holds(joint: String, said: String, alone: String): Boolean {
+        fun letters(text: String) = text.count(Char::isLetterOrDigit)
+        fun digits(text: String) = text.count(Char::isDigit)
+        val numbers = (digits(joint) - digits(said) - digits(alone)).coerceAtLeast(0)
+        return letters(joint) + 8 + 4 * numbers >= letters(said) + letters(alone)
+    }
 
     private companion object {
         const val SECOND = 16_000 * 2

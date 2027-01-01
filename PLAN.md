@@ -179,7 +179,8 @@ For a selection shared without context, send just the selection.
   Start afresh after 30 seconds of audio, a 20-second silence or a spoken
   correction, or when the phone would need over two seconds. Decide once per
   phrase: changing halfway repeated the words on screen (0.1.483). Edits stay.
-  If rereading adds nothing, read the new phrase alone, so no words are lost.
+  Read each finished phrase alone too, and use the joint words only when they
+  hold everything: two languages in one pass can lose a whole sentence.
   `keys log` has `dictation-phrase` with lengths and timing, never words.
 - Make whispers visible on the waveform before transcription starts.
   Use measured levels only, with a logarithmic display scale above room
