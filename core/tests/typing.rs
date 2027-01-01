@@ -436,6 +436,91 @@ fn english_its_depends_on_the_sentence() {
 }
 
 #[test]
+fn english_homophones_share_the_bar_without_replacing_valid_words() {
+    let e = engine_with_next(&["en", "fr"]);
+    let suggest = |word: &str, prev: &str| e.suggest_in("en".into(), word.into(), format!("{prev}{word}"));
+    for _ in 0..3 {
+        for (prev, word) in [("\n", "Your"), ("think", "your"), ("with", "your"), ("guess", "their")] {
+            e.learn("en".into(), prev.into(), word.into(), false);
+        }
+    }
+    for (prev, typed, first, second) in [
+        ("", "Your", "You're", "Your"), ("Paris. ", "Your", "You're", "Your"),
+        ("think ", "your", "you're", "your"), ("if ", "your", "you're", "your"),
+        ("check ", "your", "your", "you're"), ("with ", "your", "your", "you're"),
+        ("guess ", "their", "they're", "their"), ("lost ", "their", "their", "they're"),
+        ("over ", "there", "there", "they're"), ("", "Whose", "Who's", "Whose"),
+        ("in ", "whose", "whose", "who's"),
+    ] {
+        let s = suggest(typed, prev);
+        assert_eq!(&s.words[..2], [first, second]);
+        assert_eq!(s.prefer_first, first != typed);
+        assert_eq!(s.correction, None);
+    }
+    assert_eq!(&suggest("their", "guess ").words[..3], ["they're", "their", "there"]);
+    assert_eq!(suggest("there", "over ").words[2], "their");
+    for (prev, word) in [("\n", "You're"), ("think", "you're"), ("with", "your"), ("guess", "they're")] {
+        assert_eq!(e.predict("en".into(), prev.into())[0], word);
+    }
+    assert_eq!(suggest("Yo", "").words[0], "You're");
+    for (prev, typed, first) in [("", "You", "You're"), ("with ", "you", "your"), ("", "They", "They're"),
+        ("", "Who", "Who's"), ("", "Let", "Let's")] {
+        let s = suggest(typed, prev);
+        assert_eq!(s.words[0], first);
+        assert!(!s.prefer_first);
+        assert_eq!(s.correction, None);
+    }
+    for word in ["YOUR", "THEIR", "YourName", "you're", "they're", "who's", "yours", "theirs"] {
+        assert_eq!(suggest(word, "").correction, None);
+    }
+    e.set_setting("typing.autocorrect".into(), "false".into()).unwrap();
+    assert!(suggest("Your", "").prefer_first);
+    assert_eq!(suggest("Your", "").correction, None);
+}
+
+#[test]
+fn english_apostrophes_depend_on_the_previous_word() {
+    let e = engine_with_next(&["en", "de"]);
+    let suggest = |word: &str, prev: &str| e.suggest_in("en".into(), word.into(), format!("{prev}{word}"));
+    for (typed, prev, first) in [("Ill", "", "I'll"), ("ill", "think ", "I'll"), ("Lets", "", "Let's"),
+        ("Hows", "", "How's"), ("wheres", "then ", "where's"), ("were", "if ", "we're"),
+        ("well", "hope ", "we'll"), ("hell", "think ", "he'll"),
+        ("shell", "guess ", "she'll"), ("shed", "sure ", "she'd"), ("wed", "thought ", "we'd")] {
+        let s = suggest(typed, prev);
+        assert_eq!(s.correction.as_deref(), Some(first));
+        assert!(s.prefer_first);
+        assert_eq!(&s.words[..2], [first, typed]);
+    }
+    for (typed, prev, other) in [("ill", "feel ", "I'll"), ("lets", "she ", "let's"), ("were", "we ", "we're"),
+        ("were", "that ", "we're"), ("hows", "the ", "how's"), ("well", "as ", "we'll"), ("hell", "the ", "he'll"), ("shell", "a ", "she'll"),
+        ("shed", "the ", "she'd"), ("wed", "to ", "we'd")] {
+        let s = suggest(typed, prev);
+        assert_eq!(&s.words[..2], [typed, other]);
+        assert_eq!(s.correction, None);
+    }
+    assert_eq!(suggest("Were", "").words[0], "We're");
+    assert_eq!(suggest("well", "know ").correction, None);
+    for word in ["Were", "Well", "WED", "ILL", "SHELL"] {
+        assert_eq!(suggest(word, "").correction, None);
+    }
+    for word in ["ill", "were", "well", "lets"] {
+        assert_eq!(fix(&e, "en", word), None);
+    }
+    for (typed, expected) in [("youre", "you're"), ("Theyre", "They're"), ("whos", "who's"),
+        ("Youd", "You'd"), ("theyd", "they'd"), ("couldve", "could've"), ("shouldve", "should've")] {
+        e.learn("en".into(), "\n".into(), typed.into(), true);
+        let s = suggest(typed, "");
+        assert_eq!(s.words[0], expected);
+        assert_eq!(s.correction.as_deref(), Some(expected));
+    }
+    e.set_setting("typing.autocorrect".into(), "false".into()).unwrap();
+    let s = suggest("Lets", "");
+    assert!(s.prefer_first);
+    assert_eq!(s.words[0], "Let's");
+    assert_eq!(s.correction, None);
+}
+
+#[test]
 fn english_id_keeps_both_spellings_in_reach() {
     let e = engine_with_next(&["en", "fr"]);
     let suggest = |before: &str| e.suggest_in("en".into(), before.split_whitespace().last().unwrap().into(), before.into());

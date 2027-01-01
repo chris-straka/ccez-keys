@@ -14,6 +14,14 @@
   Count a Space correction once the undo window closes. On undo, learn
   only the spelling the typist restored.
 
+# Android English suggestions, 2027-01-01
+
+- Offer `your/you're`, `their/there/they're` and `whose/who's` together.
+  Use context to pick the middle suggestion. Keep the typed word on Space.
+- Use context for missing apostrophes in real words, including `ill`,
+  `lets`, `were` and `well`. Keep `you`, `they`, `let` and `who` intact.
+- Keep learned misspellings like `youre` out of the English suggestions.
+
 # Android English suggestions, 2026-12-31
 
 - Keep `dont` out of English predictions, including old learned counts.

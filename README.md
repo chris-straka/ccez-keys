@@ -191,10 +191,16 @@ together. Tap the suggestion to replace the typo.
 In English, typing `Its` at the start of a sentence puts `It's` in the
 middle, even if Keys learned `Its` before. Elsewhere, Keys favors `it's`
 unless the preceding word suggests a possessive. Both spellings stay
-one tap away. Space keeps `it` as typed.
+one tap away. Space keeps `it` as typed. Typing `Id` offers both `I'd` and `ID`.
 
-The middle choice also favors `don't` for `dont`. Typing `Id` offers both
-`I'd` and `ID`. With Autocorrect off, Space keeps what you typed. With it on,
+Keys also offers `your` and `you're`, `their`, `there` and `they're`, and
+`whose` and `who's` together. At a sentence start or after `think`,
+`You're` or `you're` comes first. After `with`, `your` comes first.
+Tap to switch. Space keeps the word you typed in these groups.
+
+With Autocorrect on, Space adds the apostrophe in `youre`, `dont` and
+similar spellings. For words like `ill`, `lets` and `were`, the preceding
+word helps Keys decide. With Autocorrect off, Space keeps what you typed.
 Backspace immediately after Space, or after the mark that ended the word,
 undoes the change for that word. Words in capitals keep their letters.
 
