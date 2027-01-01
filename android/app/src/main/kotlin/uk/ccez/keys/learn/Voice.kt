@@ -129,6 +129,8 @@ class Voice(
         val phrases = Channel<Phrase?>(Channel.UNLIMITED)
         @Volatile var previews = false
         @Volatile var send = false
+        /** Done was tapped. The reader takes what the microphone still holds, then ends the recording. */
+        @Volatile var submitted = false
 
         // Under the capture lock. Tag the audio here so decoder latency
         // cannot move a correction into the sentence or vice versa.
@@ -464,7 +466,8 @@ class Voice(
         live = draft
         pending = app.scope.launch {
             val session = if (cohere) CohereSession(app) else null
-            session.use {
+            // Whatever goes wrong, the draft stays on screen.
+            try { session.use {
                 // Start loading while the microphone is already capturing the first phrase.
                 capture.previews = session?.prepare() == true
                 val decoder = RecordedSpeech(
@@ -535,16 +538,37 @@ class Voice(
                         if (heard && result.added) offerAutoSend(draft, phrase)
                     }
                 }
-                withContext(Dispatchers.Main) { if (live === draft) deliver(capture.send && canAutoSend()) }
+                withContext(Dispatchers.Main) { if (live === draft) deliver(capture.send && state?.manualOnly != true && canAutoSend()) }
+            } } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                app.log("error", "dictation-failed", "error" to e.javaClass.simpleName)
+                withContext(Dispatchers.Main) { if (live === draft) problem("error") }
             }
         }
         app.scope.launch {
             val buf = ByteArray(1280)
-            while (recording === capture) {
-                val n = runCatching { mic.read(buf, 0, buf.size) }.getOrDefault(-1)
-                if (recording !== capture) return@launch
+            while (recording === capture || capture.submitted) {
+                // The last word often ends as Done is tapped.
+                val mode = if (capture.submitted) AudioRecord.READ_NON_BLOCKING else AudioRecord.READ_BLOCKING
+                val n = runCatching { mic.read(buf, 0, buf.size, mode) }.getOrDefault(-1)
+                if (capture.submitted) {
+                    synchronized(capture) {
+                        if (n > 0 && !capture.sound.full) {
+                            capture.sound.append(buf, n)?.let(capture::enqueue)
+                            return@synchronized
+                        }
+                        runCatching { mic.stop() }
+                        mic.release()
+                        capture.boundary(null)
+                        capture.phrases.close()
+                        return@launch
+                    }
+                    continue
+                }
+                // Done may land right here. These bytes still belong to the draft.
                 val done = n <= 0 || synchronized(capture) {
-                    if (recording !== capture) return@launch
+                    if (recording !== capture && !capture.submitted) return@launch
                     capture.sound.append(buf, n)?.let(capture::enqueue)
                     if (capture.previews && capture.replacement == null && capture.sound.requestPreview()) capture.phrases.trySend(null)
                     capture.sound.full
@@ -555,7 +579,7 @@ class Voice(
                             if (n <= 0) problem("error") else submit(capture)
                         }
                     }
-                    return@launch
+                    if (!capture.submitted) return@launch
                 }
             }
         }
@@ -576,32 +600,27 @@ class Voice(
 
     private fun submit(capture: Capture) {
         cancelSend()
-        stopMic()
+        synchronized(capture) {
+            capture.submitted = true
+            recording = null
+        }
         val current = state ?: return
         set(current.copy(phase = VoicePhase.FINISHING, selected = current.selected.takeIf { current.redoing }))
-        synchronized(capture) {
-            capture.boundary(null)
-            capture.phrases.close()
-        }
     }
 
     private suspend fun whisper(pcm: ByteArray, lang: String): String? {
         val (service, conn) = kotlinx.coroutines.withTimeoutOrNull(10_000) { bind() } ?: return null
         if (service == null) { conn?.let { runCatching { ctx.unbindService(it) } }; return null }
-        val pipe = ParcelFileDescriptor.createPipe()
         return try {
-            app.scope.launch(Dispatchers.IO) {
-                // Whisper may close its end early (an error): never a crash here.
-                runCatching { ParcelFileDescriptor.AutoCloseOutputStream(pipe[1]).use { it.write(pcm) } }
-            }
-            val json = service.hear(pipe[0], lang) ?: return null
+            val json = hearSound(app.scope, pcm) { service.hear(it, lang) } ?: return null
             val segs = JSONObject(json).getJSONArray("segments")
-            (0 until segs.length()).joinToString(" ") { segs.getJSONObject(it).getString("text").trim() }.trim()
+            (0 until segs.length()).joinToString(if (unspaced(lang)) "" else " ") {
+                segs.getJSONObject(it).getString("text").trim()
+            }.trim()
         } catch (e: Exception) {
             app.log("warn", "whisper", "error" to e.javaClass.simpleName)
             null
         } finally {
-            runCatching { pipe[0].close() }
             conn?.let { runCatching { ctx.unbindService(it) } }
         }
     }
@@ -685,4 +704,14 @@ class Voice(
     }
 
     fun close() = finish()
+
+    /** The words so far, before [close] in case they never reached a field. */
+    fun unfinished() = (live?.text ?: state?.heard.orEmpty()).trim()
+
+    /** The app reset the field the draft is for. Keep listening, but leave
+     * sending to the user: a web page may have moved the cursor elsewhere. */
+    fun fieldReset() {
+        cancelSend()
+        state?.let { set(it.copy(manualOnly = true)) }
+    }
 }

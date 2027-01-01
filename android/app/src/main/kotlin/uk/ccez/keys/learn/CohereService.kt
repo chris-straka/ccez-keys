@@ -7,10 +7,15 @@ import android.content.Intent
 import android.content.ServiceConnection
 import android.os.IBinder
 import android.os.ParcelFileDescriptor
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
 import uk.ccez.keys.App
 import uk.ccez.keys.keyring.DeviceModels
@@ -66,6 +71,26 @@ class CohereService : Service() {
     }
 }
 
+/** Hand over a whole recording, or fail: a pipe that breaks halfway must not
+ * pass for a shorter recording. A stuck service can't hold up the draft. */
+internal suspend fun <T : Any> hearSound(scope: CoroutineScope, pcm: ByteArray, recognize: (ParcelFileDescriptor) -> T?): T? {
+    val (read, write) = ParcelFileDescriptor.createReliablePipe()
+    // Always started, so both ends always close, even if the user cancels now.
+    scope.launch(Dispatchers.IO, CoroutineStart.ATOMIC) {
+        try {
+            java.io.FileOutputStream(write.fileDescriptor).write(pcm)
+            write.close()
+        } catch (_: Exception) {
+            runCatching { write.closeWithError("sound") }
+        }
+    }
+    val answer = scope.async(Dispatchers.IO, CoroutineStart.ATOMIC) { runCatching { read.use(recognize) } }
+    return withTimeout(hearingLimit(pcm.size)) { answer.await() }.getOrThrow()
+}
+
+/** Loading, a queue behind another app, then twice real time. */
+internal fun hearingLimit(bytes: Int) = 45_000L + bytes / 32 * 2
+
 /** A session holds the model for all phrases, including while the draft is edited. */
 internal class CohereSession(private val app: Context) : AutoCloseable {
     private var binding: ServiceConnection? = null
@@ -116,17 +141,24 @@ internal class CohereSession(private val app: Context) : AutoCloseable {
         return true
     }
 
-    suspend fun hear(pcm: ByteArray, lang: String): String? = coroutineScope {
-        val recognize = decode ?: return@coroutineScope null
-        try {
-            val (read, write) = ParcelFileDescriptor.createPipe()
-            launch(Dispatchers.IO) {
-                runCatching { ParcelFileDescriptor.AutoCloseOutputStream(write).use { it.write(pcm) } }
+    suspend fun hear(pcm: ByteArray, lang: String): String? {
+        repeat(2) { attempt ->
+            val recognize = decode ?: return null
+            try {
+                return hearSound(App.instance.scope, pcm) { recognize(it, lang) }
+            } catch (_: TimeoutCancellationException) {
+                return null
+            } catch (_: android.os.RemoteException) {
+                // Android may close the service for its memory. Open it again once.
+                close()
+                if (attempt > 0 || !prepare()) return null
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                return null
             }
-            read.use { recognize(it, lang) }
-        } catch (_: Exception) {
-            null
         }
+        return null
     }
 
     override fun close() {

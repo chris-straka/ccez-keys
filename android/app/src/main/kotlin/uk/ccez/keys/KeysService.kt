@@ -186,7 +186,7 @@ class KeysService : InputMethodService(), LifecycleOwner, SavedStateRegistryOwne
         super.onStartInputView(info, restarting)
         Updater.typing()
         if (lifecycleRegistry.currentState != Lifecycle.State.DESTROYED) lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_RESUME)
-        typist.start(info)
+        typist.start(info, restarting)
         if (ui.password || ui.privatePreview) wordChanges.stop() else wordChanges.start()
         uk.ccez.keys.learn.WordSync.maybe()
         App.instance.pendingInsert?.let { t ->
@@ -201,7 +201,6 @@ class KeysService : InputMethodService(), LifecycleOwner, SavedStateRegistryOwne
         super.onFinishInputView(finishingInput)
         // The keyboard just closed: a good moment for an update.
         Updater.closed(this) { !isInputViewShown }
-        typist.voice.close()
         typist.finish()
         if (lifecycleRegistry.currentState.isAtLeast(Lifecycle.State.RESUMED)) lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_PAUSE)
     }

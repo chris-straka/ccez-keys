@@ -20,6 +20,8 @@ import uk.ccez.keys.learn.spokenReplacement
 import uk.ccez.keys.learn.SpeechAudio
 import uk.ccez.keys.learn.SpeechLevel
 import uk.ccez.keys.learn.SpeechDraft
+import uk.ccez.keys.learn.capitalized
+import uk.ccez.keys.learn.hearingLimit
 import uk.ccez.keys.learn.installedSpeechTag
 import uk.ccez.keys.learn.recognizerBar
 
@@ -264,16 +266,16 @@ class VoiceTest {
         assertEquals(List(800) { "बार" }.joinToString(" "), draft.text)
     }
 
-    @Test fun capitalizedRestartAfterSilenceGetsOnePeriod() {
+    @Test fun aCapitalAfterAPauseGetsNoPeriod() {
         val d = SpeechDraft("fr")
         d.endPhrase("Je suis au parc")
         d.endPhrase()
         d.preview("Tu")
-        assertEquals("Je suis au parc. Tu", d.text)
+        assertEquals("Je suis au parc Tu", d.text)
         d.preview("Tu arrives")
         d.endPhrase("Tu arrives bientôt ?")
         d.endPhrase("À demain")
-        assertEquals("Je suis au parc. Tu arrives bientôt ? À demain", d.text)
+        assertEquals("Je suis au parc Tu arrives bientôt ? À demain", d.text)
     }
 
     @Test fun revisedSpeechAndExplicitPunctuationTakePrecedence() {
@@ -288,18 +290,18 @@ class VoiceTest {
         assertEquals("Je rentre, demain matin. Tu viens, Léa ?", d.text)
     }
 
-    @Test fun aPeriodDoesNotMoveCorrectionsOrDuplicateWhenEditingLive() {
+    @Test fun correctionsStayInPlaceWhenEditingLive() {
         val d = SpeechDraft("fr")
         d.endPhrase("On y va")
         d.preview("Elle vient en mai")
         assertTrue(d.replace(d.select(d.text.indexOf("Elle"), "Elle")!!, "Léa"))
         val phrase = "Elle vient en mai"
         d.endPhrase(phrase, listOf(SpokenChoice(phrase.indexOf("mai"), "mai", listOf("juin"))))
-        assertEquals("On y va. Léa vient en mai", d.text)
+        assertEquals("On y va Léa vient en mai", d.text)
         val choice = d.select(d.text.indexOf("mai"), "mai")!!
         assertEquals(listOf("juin"), choice.alternatives)
         assertTrue(d.replace(choice, "juin"))
-        assertEquals("On y va. Léa vient en juin", d.text)
+        assertEquals("On y va Léa vient en juin", d.text)
     }
 
     @Test fun noBreakInsideOneResultOrBetweenUnspacedPhrases() {
@@ -696,5 +698,17 @@ class VoiceTest {
         assertTrue(d.replaceSpoken(word, "Tram."))
         d.settle("À demain.", 1)
         assertEquals("Je prends le tram. À demain.", d.text)
+    }
+
+    @Test fun namesKeepTheirOwnCapitals() {
+        assertEquals("iPhone", capitalized("iPhone"))
+        assertEquals("Demain", capitalized("demain"))
+        assertEquals("À demain", capitalized("à demain"))
+        assertEquals("", capitalized(""))
+    }
+
+    @Test fun aStuckServiceGetsTimeForLongRecordingsButNotForever() {
+        assertEquals(47_000L, hearingLimit(32_000))
+        assertEquals(1_245_000L, hearingLimit(600 * 32_000))
     }
 }

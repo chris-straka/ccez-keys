@@ -139,8 +139,13 @@ For a selection shared without context, send just the selection.
   Cancel and Done at the bottom. Follow the latest words unless the
   reader scrolls back or selects a word. Keep the Tools mic in place
   during a long press so releasing it still ends the recording.
-- Separate a capitalized restart from an unfinished phrase with a period.
-  Respect existing punctuation, lowercase continuations and live edits.
+- Add no punctuation. The recognizer's marks are the only ones: a guessed
+  period landed mid-sentence before a name (owner, 2027-01-01).
+- Never lose a draft. An app resetting its field keeps the recording open
+  but turns auto-send off. A field that goes away leaves the draft on the
+  Clipboard page. Done takes the last sound still in the microphone. Hand
+  recordings over on a reliable pipe, with a time limit, and reopen a
+  speech service that Android closed.
 - Auto-send is opt-in for empty, non-private text fields with an explicit
   Send action. Offer immediate sending or a three-second countdown
   after a complete phrase. Default to manual insertion.

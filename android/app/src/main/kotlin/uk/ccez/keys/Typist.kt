@@ -45,6 +45,10 @@ sealed interface Bar {
     }
 }
 
+internal fun sameField(a: EditorInfo?, b: EditorInfo) = a != null && a.packageName == b.packageName &&
+    a.fieldId == b.fieldId && a.fieldName == b.fieldName && a.inputType == b.inputType &&
+    a.imeOptions == b.imeOptions && a.hintText?.toString() == b.hintText?.toString()
+
 /** Only a field explicitly offering Send can send hands-free. */
 internal fun dictationSendAllowed(enabled: Boolean, privateField: Boolean, inputType: Int, options: Int): Boolean =
     enabled && !privateField && (inputType and InputType.TYPE_MASK_CLASS) == InputType.TYPE_CLASS_TEXT &&
@@ -73,6 +77,20 @@ class Typist(private val service: KeysService, private val ui: UiState) : Keyboa
 
     private var spokenChoices = emptyList<SpokenChoice>()
 
+    /** Words that never reached their field wait on the Clipboard page. */
+    private fun keep(draft: String) {
+        if (draft.isBlank() || password || noLearn || uk.ccez.keys.core.looksSecret(draft)) return
+        uk.ccez.keys.learn.Clips.add(service, draft.trim())
+        app.log("info", "dictation-kept", "chars" to draft.length)
+    }
+
+    /** The field is going. Cancel is the only way to throw a draft away. */
+    private fun closeVoice() {
+        val draft = voice.unfinished()
+        voice.close()
+        keep(draft)
+    }
+
     private fun canAutoSend(): Boolean {
         val info = editor ?: return false
         if (!dictationSendAllowed(DictationSend.current() != DictationSend.MANUAL, noLearn, info.inputType, info.imeOptions) ||
@@ -86,8 +104,8 @@ class Typist(private val service: KeysService, private val ui: UiState) : Keyboa
     /** Dictated text, spaced and capitalised like typed text. */
     private fun dictated(text: String, choices: List<SpokenChoice>, send: Boolean) {
         // A delayed result belongs only to the field that opened the mic.
-        if (password || editor == null || service.currentInputEditorInfo !== editor || !service.isInputViewShown) return
-        val ic = ic ?: return
+        if (password || editor == null || service.currentInputEditorInfo !== editor || !service.isInputViewShown) return keep(text)
+        val ic = ic ?: return keep(text)
         acted()
         endWord(correct = false)
         ui.tools = false
@@ -96,7 +114,7 @@ class Typist(private val service: KeysService, private val ui: UiState) : Keyboa
         val insert = if (selected.isNotEmpty()) {
             spokenReplacement(selected, text, before, ic.getTextAfterCursor(4, 0)?.toString().orEmpty())
         } else {
-            val words = if (shift == Shift.OFF) text.trim() else text.trim().replaceFirstChar(Char::uppercase)
+            val words = if (shift == Shift.OFF) text.trim() else uk.ccez.keys.learn.capitalized(text.trim())
             spokenInsertion(words, before, ic.getTextAfterCursor(1, 0)?.firstOrNull(), noSpaces())
         }
         if (insert.isBlank()) return
@@ -282,9 +300,10 @@ class Typist(private val service: KeysService, private val ui: UiState) : Keyboa
 
     private var inbox: kotlinx.coroutines.Job? = null
 
-    fun start(info: EditorInfo) {
+    fun start(info: EditorInfo, restarting: Boolean = false) {
         spokenChoices = emptyList()
-        voice.close()
+        // Apps reset a field at any time, also while someone is dictating into it.
+        if (restarting && sameField(editor, info)) voice.fieldReset() else closeVoice()
         inbox?.cancel()
         editingWord = false
         deleting = false
@@ -439,7 +458,7 @@ class Typist(private val service: KeysService, private val ui: UiState) : Keyboa
         // (a password's too) went into it and Enter sent them to the AI.
         if (ui.ask != null) ask.close()
         // A held-mic answer still on its way isn't for the next field.
-        voice.close()
+        closeVoice()
         ui.allowReview(false)
         if (!noLearn) rememberLang()
         // What's composing stays as typed (it'd be replaced by the next field's text otherwise).

@@ -58,9 +58,8 @@ moves up as the draft grows. Scroll back to read earlier words, then scroll
 to the end to follow along again. Tap **✓** to insert the draft or **×** to
 discard it. While the last phrase finishes, a progress ring replaces
 **✓** and **×** stays in place. You can still cancel.
-When a new phrase starts with a capital after an unpunctuated word,
-Keys suggests a period in the draft. A lowercase continuation keeps the space.
-Leaving the field cancels the draft.
+Keys adds no punctuation of its own. Leaving the field keeps the draft on
+the Clipboard page, except in private fields. Only **×** discards it.
 
 The main mic prefers [Cohere Transcribe 2 Nano](https://huggingface.co/CohereLabs/cohere-transcribe-2.0-nano)
 on Android 9 and later. When dictation is enabled, Keys requests the

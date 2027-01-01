@@ -1,8 +1,14 @@
 package uk.ccez.keys.learn
 
+internal fun unspaced(lang: String) = lang == "zh" || lang == "ja" || lang == "th"
+
+/** "iPhone" and "eBay" keep their own first letter. */
+internal fun capitalized(text: String) =
+    if (text.length > 1 && text[1].isUpperCase()) text else text.replaceFirstChar(Char::uppercase)
+
 /** One tap can span many recognition requests. Only Done delivers the draft to the field. */
 internal class SpeechDraft(private val lang: String) {
-    private val joined = lang == "zh" || lang == "ja" || lang == "th"
+    private val joined = unspaced(lang)
     val choices = mutableListOf<SpokenChoice>()
     // A tap can happen in a phrase Android is still rewriting. Keep the draft
     // through that word stable and accept subsequent revisions after it.
@@ -46,15 +52,8 @@ internal class SpeechDraft(private val lang: String) {
         val raw = if (edit != null && from == 0) edit.restoreContinuation(trimmed) else trimmed
         latestRaw = raw
         val subject = if (lang == "en") questionSubject(raw) else null
-        // Infer a sentence break only between results. Recompute it as the partial
-        // changes so a revised first word or a spoken mark can replace the guess.
-        val gap = when {
-            from > 0 || joined || stable.isEmpty() || raw.first() in ",.!?…。，！？、:;،؛؟।" -> ""
-            edit != null -> " "
-            subject == 0 -> " "
-            stable.last().isLetterOrDigit() && raw.first().isUpperCase() -> ". "
-            else -> " "
-        }
+        // Marks come from the recognizer alone. A pause before "Anna" is no full stop.
+        val gap = if (from > 0 || joined || stable.isEmpty() || raw.first() in ",.!?…。，！？、:;،؛؟।") "" else " "
         val phrase = if (subject != null && subject >= from)
             raw.replaceRange(subject, subject + 1, raw[subject].lowercase()) else raw
         text = stable + gap + phrase.substring(from)
@@ -333,14 +332,14 @@ internal fun spokenReplacement(selected: String, replacement: String, before: Ch
     val words = when {
         token.matches(core) && (speechTokens(bare).singleOrNull() != null || amount.matches(bare)) ->
             fitSymbols(matchCase(core, bare), before, after)
-        core.first().isUpperCase() -> raw.replaceFirstChar(Char::uppercase)
+        core.first().isUpperCase() -> capitalized(raw)
         else -> raw
     }
     return selected.takeWhile { it.isWhitespace() } + words + selected.takeLastWhile { it.isWhitespace() }
 }
 
 private fun matchCase(original: String, raw: String) = when {
-    original.first().isUpperCase() -> raw.replaceFirstChar(Char::uppercase)
+    original.first().isUpperCase() -> capitalized(raw)
     original.first().isLowerCase() && raw.drop(1).none { it.isUpperCase() || it == '+' || it == '#' } ->
         raw.replaceFirstChar(Char::lowercase)
     else -> raw
