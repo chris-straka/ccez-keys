@@ -18,6 +18,17 @@ class WordChoicesTest {
         assertEquals(listOf("j'aime", "je", "jeune"), wordChoices("je", s, null).visible(null))
     }
 
+    @Test fun aCorrectionLeavesRoomForTheLiteralAndTheFirstAlternative() {
+        val known = Suggestions(listOf("jour", "juridique", "jure", "jury"), "sur", true, false)
+        assertEquals(listOf("jur", "sur", "jour"), wordChoices("jur", known, null).visible(null))
+
+        val missing = Suggestions(listOf("droits", "trois", "droit", "crois"), "crois", false, false)
+        val row = wordChoices("drois", missing, null)
+        assertEquals(listOf("drois", "crois", "droits"), row.visible(null))
+        assertEquals(listOf("drois", "crois", ":-)"), row.visible(":-)"))
+        assertEquals(listOf("drois", "crois", "🙏"), wordChoices("drois", missing, "🙏").visible(":-)"))
+    }
+
     @Test fun theWordInTheMiddleDoesNotRepeatWithAnotherApostrophe() {
         val s = Suggestions(listOf("j'ai", "jamais", "jardin"), null, true, false)
         assertEquals(listOf("jamais", "j’ai", "jardin"), wordChoices("j’ai", s, null).visible(null))

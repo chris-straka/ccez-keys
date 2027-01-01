@@ -766,6 +766,11 @@ fn rank(lang: &Lang, others: &[&Lang], typed: &str, ctx: &Context, keys: &Neighb
             // The English list is spelling-checked. A tempting split
             // of a real word can stay in the bar.
             Some(_) if lang.english && own.is_some() => single,
+            // A productive prefix or suffix can invent a compound. Prefer
+            // a close single-word repair that already passed the confidence
+            // check, unless the compound itself is listed or learned.
+            Some(j) if lang.english && j.word.contains('-') && !lang.knows(&j.word)
+                && single.as_deref().is_some_and(|word| close_spelling(word, &fixable)) => single,
             // A close call between single words isn't evidence for a split.
             // Keep a known pair with just a missing separator eligible.
             Some(j) if j.sure && !mid_word && (best.is_none_or(|b| j.score >= b + JOIN_MARGIN)
@@ -776,14 +781,21 @@ fn rank(lang: &Lang, others: &[&Lang], typed: &str, ctx: &Context, keys: &Neighb
             Some(j) if best.is_some_and(|b| j.score >= b + JOIN_MARGIN) => None,
             _ => single,
         };
-        // For longer unfinished words leave the completion order alone.
-        if !typed_known && n >= 3 && !mid_word && (result.is_some() || n <= 4)
+        // A second language can recognize the input even when English
+        // will correct it. In that case a side slot is still available.
+        let english_repair = lang.english && own.is_none() && result.is_some();
+        if (!typed_known || english_repair) && n >= 3 && (result.is_some() || n <= 4)
             && !words.iter().any(|w| w.contains(' '))
             && let Some(chosen) = result.as_ref().or_else(|| words.first())
             && !chosen.contains(' ')
         {
             let middle = spelling_key(chosen);
-            offer_alternative(typed, n, &middle, &fixable, &mut words, bonus);
+            if !mid_word {
+                offer_alternative(typed, n, &middle, &fixable, &mut words, bonus);
+            }
+            if english_repair && n >= 5 {
+                offer_missing_letter(typed, n, &middle, &mut words);
+            }
         }
         result
     };
@@ -1050,6 +1062,24 @@ struct Scored<'a> {
     word: &'a str,
 }
 
+fn close_spelling(word: &str, scored: &[Scored]) -> bool {
+    let key = spelling_key(word);
+    scored.iter().any(|c| !c.completion && c.whole_cost <= SWAP &&
+        c.word.chars().all(char::is_alphabetic) && spelling_key(c.word) == key)
+}
+
+// The caller has checked that the candidate is one letter longer.
+// Space rewards only interior or initial omissions. The bar can also
+// offer the last letter of an unfinished word.
+fn fills_gap(typed: &str, candidate: &str, allow_ending: bool) -> bool {
+    if !candidate.chars().all(char::is_alphabetic) {
+        return false;
+    }
+    let mut letters = candidate.chars().flat_map(char::to_lowercase);
+    typed.chars().flat_map(char::to_lowercase).all(|x| letters.any(|y| x == y))
+        && (allow_ending || letters.next().is_none())
+}
+
 // Space can prefer a single repair that keeps the letters: restore a
 // missing letter before the end, undo a swap or collapse a doubled tap.
 // Never use the bonus to displace a match missing just its accents or mark.
@@ -1064,10 +1094,7 @@ fn rank_repairs(typed: &str, n: usize, keys: &Neighbours, scored: &mut [Scored])
     let mut simple = f32::NEG_INFINITY;
     for c in scored.iter_mut().filter(|c| c.whole_cost <= 1.0) {
         let len = c.word.chars().count();
-        let inserted = len == n + 1 && c.word.chars().all(char::is_alphabetic) && {
-            let mut letters = c.word.chars().flat_map(char::to_lowercase);
-            typed.chars().flat_map(char::to_lowercase).all(|x| letters.any(|y| x == y)) && letters.next().is_none()
-        };
+        let inserted = len == n + 1 && fills_gap(typed, c.word, false);
         let swap = c.whole_cost == SWAP && extra.is_none_or(|score| (score - c.score).abs() >= CLEAR);
         let repeated = c.whole_cost == DOUBLED && len + 1 == n;
         if inserted || swap || repeated {
@@ -1180,6 +1207,21 @@ fn offer_alternative(
             words.insert(at, other);
             words.truncate(4);
         }
+    }
+}
+
+// Promote an existing candidate into the first free slot. Keep a
+// shorter exact prefix or a spelling that needs only punctuation.
+fn offer_missing_letter(typed: &str, n: usize, chosen: &str, words: &mut [String]) {
+    let Some(at) = words.iter().position(|w| spelling_key(w) != chosen) else { return };
+    let side = &words[at];
+    if same_letters(typed, side) || spelling_key(typed).starts_with(&spelling_key(side)) {
+        return;
+    }
+    if let Some(offset) = words[at..].iter().position(|w|
+        w.chars().count() == n + 1 && spelling_key(w) != chosen && fills_gap(typed, w, true))
+    {
+        words[at..=at + offset].rotate_right(1);
     }
 }
 

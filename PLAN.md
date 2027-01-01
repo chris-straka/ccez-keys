@@ -1,3 +1,13 @@
+# English spelling and alternatives, 2027-01-01
+
+- Prefer a confident single word to a guessed hyphen. Keep listed and
+  learned compounds eligible.
+- When English will correct a word that another language recognizes,
+  still compare alternatives. For five or more letters, keep a likely
+  missing letter in reach without displacing a prefix or punctuation fix.
+- Measure distant taps and pairs of errors separately with sentence
+  context. Count how often a wrong change leaves the target in the bar.
+
 # Android spelling, learning and undo, 2027-01-01
 
 - Preserve English dictionary words, possessives and apostrophe styles.

@@ -163,6 +163,36 @@ fn learning_a_split_counts_the_two_words_in_sequence() {
 }
 
 #[test]
+fn a_generated_hyphen_competes_with_a_close_single_word() {
+    let e = engine(&[]);
+    // Exercise the English ranking policy with a small French vocabulary.
+    let load = |words: &str| e.load_words("en".into(), format!("~re-\nvoir\n{words}"));
+    load("");
+    assert_eq!(fix(&e, "en", "revoir").as_deref(), Some("re-voir"));
+    load("devoir\t200");
+    assert_eq!(fix(&e, "en", "revoir").as_deref(), Some("devoir"));
+    load("devoir\t200\nre-voir\t8");
+    assert_eq!(fix(&e, "en", "revoir").as_deref(), Some("re-voir"));
+}
+
+#[test]
+fn a_missing_letter_or_foreign_match_can_use_the_remaining_slot() {
+    let e = engine(&["de"]);
+    e.load_words("en".into(), include_str!("../../data/words/fr.txt").into());
+    for (typed, known, center, side) in [
+        ("drois", false, "crois", "droits"),
+        ("jur", true, "sur", "jour"),
+    ] {
+        let s = e.suggest("en".into(), typed.into());
+        assert_eq!(s.typed_known, known);
+        assert_eq!(s.correction.as_deref(), Some(center));
+        assert_eq!(s.words.iter().find(|w| *w != center).unwrap(), side);
+    }
+    e.set_setting("typing.autocorrect".into(), "false".into()).unwrap();
+    assert_eq!(fix(&e, "en", "drois"), None);
+}
+
+#[test]
 fn a_competing_ending_stays_in_the_visible_alternative() {
     let e = engine_with_next(&["fr", "de"]);
     for (lang, typed, fix, other) in [

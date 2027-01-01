@@ -224,6 +224,11 @@ the correction. Words in capitals keep their letters. An English word
 in the dictionary keeps its letters even if a similar word or a split
 is much more common. You can still tap an alternative.
 
+English favors a close spelling over a guessed hyphen when the
+hyphenated word is missing from both the dictionary and your learned
+words. If you miss a letter, look for the longer word in the bar,
+even when another keyboard recognizes what you typed.
+
 Keys hides ordinary word suggestions in fields that disable them.
 Turning off Autocorrect also turns off automatic Japanese conversion
 on Space. You can still convert words on the Japanese keyboard.
@@ -365,6 +370,8 @@ See the [keyboard layout](docs/layout.html#preview) and [project notes](PLAN.md)
 
 - `core/`: Rust (autocorrect, suggestions, layouts, settings, log), to
   Kotlin through UniFFI. `cargo test -p ccez-keys-core --release`.
+  From `core/`, run `BENCH_LANGS=en,fr,de,es cargo test --release --test bench -- --ignored --nocapture --test-threads=1`
+  to measure ordinary typos, distant taps and pairs of mistakes separately.
 - `android/` contains the Kotlin keyboard and a private process for Cohere.
   Gradle builds the pinned [transcribe.cpp](https://github.com/anomalyco/transcribe.cpp)
   CPU backend with NDK 28.2.13676358 and CMake 3.22.1. The first build

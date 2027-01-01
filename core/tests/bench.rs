@@ -7,7 +7,7 @@
 //! Prints a table; the numbers to watch are `fixed` (higher is better),
 //! `wrong` (changed into another word) and `broke` (a right word changed).
 
-use ccez_keys_core::{Engine, Suggestions, layout::Layouts, words::Neighbours};
+use ccez_keys_core::{Engine, Suggestions, layout::{Layouts, Page}, words::Neighbours};
 use std::collections::{BTreeMap, HashSet};
 
 const LANGS: &[&str] = &["en", "fr", "de", "es", "pt", "it", "pl", "cs", "tr", "id", "no", "ro", "hu", "nl", "sv", "ru", "uk", "bg", "el"];
@@ -24,6 +24,23 @@ impl Rng {
     fn below(&mut self, n: usize) -> usize {
         (self.next() % n as u64) as usize
     }
+
+    // Keep the original benchmark's Zipf sampling and random sequence.
+    fn word<'a>(&mut self, words: &'a [String]) -> &'a String {
+        let r = ((words.len() as f64).ln() * (self.below(1_000_000) as f64 / 1e6)).exp() as usize - 1;
+        &words[r.min(words.len() - 1)]
+    }
+}
+
+fn targets(lang: &str) -> Vec<String> {
+    let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../data/words/");
+    std::fs::read_to_string(format!("{root}{lang}.txt")).unwrap()
+        .lines()
+        .filter(|l| !l.starts_with('#'))
+        .take(20000)
+        .map(|line| line.split_once('\t').map_or(line, |(word, _)| word).to_string())
+        .filter(|w| w.chars().count() >= 2 && w.chars().all(char::is_alphabetic))
+        .collect()
 }
 
 fn engine(langs: &[&str]) -> std::sync::Arc<Engine> {
@@ -174,15 +191,7 @@ fn autocorrect_bench() {
     for &lang in &langs {
         let mut kept = 0;
         let mut fails_here = |line: String| { if kept < 30 || line.contains(" broke ") { kept += 1; fails.push(line); } };
-        let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../data/words/");
-        let words: Vec<String> = std::fs::read_to_string(format!("{root}{lang}.txt"))
-            .unwrap()
-            .lines()
-            .filter(|l| !l.starts_with('#'))
-            .take(20000)
-            .map(|line| line.split_once('\t').map_or(line, |(word, _)| word).to_string())
-            .filter(|w| w.chars().count() >= 2 && w.chars().all(char::is_alphabetic))
-            .collect();
+        let words = targets(lang);
         let near = layouts.neighbours(lang);
         let mut rng = Rng(0x9E3779B97F4A7C15 ^ lang.bytes().fold(0u64, |a, b| a * 31 + b as u64));
         let (mut fixed, mut left, mut wrong, mut broke, mut shown, mut half) = (0, 0, 0, 0, 0, 0);
@@ -192,9 +201,7 @@ fn autocorrect_bench() {
         while tried < SAMPLE {
             attempts += 1;
             assert!(attempts <= SAMPLE * 100, "too few distinct typos for {lang}");
-            // As often as people write it (Zipf: rank r about 1/r of the time).
-            let r = ((words.len() as f64).ln() * (rng.below(1_000_000) as f64 / 1e6)).exp() as usize - 1;
-            let w = &words[r.min(words.len() - 1)];
+            let w = rng.word(&words);
             let Some((t, kind)) = typo(w, &near, &mut rng) else { continue };
             // A typo that is itself a word isn't autocorrect's to fix.
             if !seen.insert(t.to_lowercase()) { continue; }
@@ -212,8 +219,7 @@ fn autocorrect_bench() {
         }
         let mut halves = 0;
         while halves < SAMPLE {
-            let r = ((words.len() as f64).ln() * (rng.below(1_000_000) as f64 / 1e6)).exp() as usize - 1;
-            let w = &words[r.min(words.len() - 1)];
+            let w = rng.word(&words);
             let n = w.chars().count();
             if n < 6 { continue; }
             halves += 1;
@@ -237,6 +243,145 @@ fn autocorrect_bench() {
     let out = std::env::temp_dir().join("ccez-keys-bench-fails.txt");
     std::fs::write(&out, fails.join("\n")).unwrap();
     println!("\nexamples: {}", out.display());
+}
+
+// Keep these controls separate from the historical single-error sample.
+// Otherwise a rule rejecting every distant tap looks artificially good.
+#[derive(Clone, Copy, Debug)]
+enum Stress {
+    Distant, Stray, TwoSlips, ExtraSlip, TwoExtras, ClippedSlip,
+}
+
+fn letter_keys(layouts: &Layouts, lang: &str) -> Vec<char> {
+    layouts.layout(lang, Page::Letters).rows.into_iter().flat_map(|row| row.keys)
+        .filter_map(|key| key.text.parse::<char>().ok())
+        .filter(|c| c.is_alphabetic()).collect()
+}
+
+fn stress_typo(w: &str, kind: Stress, keys: &[char], near: &Neighbours, rng: &mut Rng) -> Option<String> {
+    use Stress::*;
+    let mut letters: Vec<_> = w.chars().collect();
+    if letters.len() < 3 || keys.is_empty() { return None; }
+    let lower = |c: char| c.to_lowercase().next().unwrap();
+    match kind {
+        Distant | Stray => {
+            let tap = keys[rng.below(keys.len())];
+            let far = |c| keys.contains(&lower(c)) && lower(c) != tap && !near.adjacent(lower(c)).contains(&tap);
+            if matches!(kind, Distant) {
+                let i = rng.below(letters.len());
+                if !far(letters[i]) { return None; }
+                letters[i] = tap;
+            } else {
+                let i = rng.below(letters.len() + 1);
+                if i > 0 && !far(letters[i - 1]) || i < letters.len() && !far(letters[i]) { return None; }
+                letters.insert(i, tap);
+            }
+        }
+        _ => {
+            if matches!(kind, ClippedSlip) { letters.pop(); }
+            let i = rng.below(letters.len());
+            let j = (i + 1 + rng.below(letters.len() - 1)) % letters.len();
+            let mut slip = |c| {
+                let options = near.adjacent(lower(c));
+                if options.is_empty() { return None; }
+                let tap = options[rng.below(options.len())];
+                tap.is_alphabetic().then_some(tap)
+            };
+            // Edit distinct source positions. Do substitutions before
+            // insertions so the second position doesn't drift.
+            if matches!(kind, TwoSlips) { letters[j] = slip(letters[j])?; }
+            if matches!(kind, TwoExtras) {
+                letters.insert(i.max(j), letters[i.max(j)]);
+                letters.insert(i.min(j), letters[i.min(j)]);
+            } else {
+                letters[i] = slip(letters[i])?;
+                if matches!(kind, ExtraSlip) { letters.insert(j, letters[j]); }
+            }
+        }
+    }
+    Some(letters.into_iter().collect())
+}
+
+#[test]
+fn stress_inputs_include_distant_keys_and_separate_errors() {
+    use Stress::*;
+    let layouts = Layouts::load();
+    let keys = letter_keys(&layouts, "fr");
+    let near = layouts.neighbours("fr");
+    let mut rng = Rng(42);
+    for kind in [Distant, Stray, TwoSlips, ExtraSlip, TwoExtras, ClippedSlip] {
+        let t = (0..32).find_map(|_| stress_typo("salut", kind, &keys, &near, &mut rng)).unwrap();
+        let changes: Vec<_> = "salut".chars().zip(t.chars()).filter(|(a, b)| a != b).collect();
+        match kind {
+            Distant => {
+                assert_eq!(changes.len(), 1);
+                assert!(!near.adjacent(changes[0].0).contains(&changes[0].1));
+            }
+            TwoSlips => assert_eq!(changes.len(), 2),
+            ClippedSlip => assert_eq!((t.chars().count(), changes.len()), (4, 1)),
+            Stray => {
+                let mut original = t.chars().collect::<Vec<_>>();
+                let at = "salut".chars().zip(&original).take_while(|(a, b)| *a == **b).count();
+                let tap = original.remove(at);
+                for &c in &original[at.saturating_sub(1)..(at + 1).min(original.len())] {
+                    assert_ne!(tap, c);
+                    assert!(!near.adjacent(c).contains(&tap));
+                }
+                assert_eq!(original.into_iter().collect::<String>(), "salut");
+            }
+            ExtraSlip | TwoExtras => {
+                let mut original = t.chars().collect::<Vec<_>>();
+                let double = matches!(kind, TwoExtras);
+                assert_eq!(original.len(), if double { 7 } else { 6 });
+                original.dedup();
+                assert_eq!(original.len(), 5);
+                let slips = "salut".chars().zip(original).filter(|(a, b)| a != b).count();
+                assert_eq!(slips, if double { 0 } else { 1 });
+            }
+        }
+    }
+}
+
+/// Run with BENCH_LANGS=en,fr,de,es for the startup dictionaries.
+/// Supply the editor's sentence-start context and keep a separate
+/// count of wrong corrections that can be fixed from the ordinary row.
+#[test]
+#[ignore]
+fn stress_bench() {
+    use Stress::*;
+    let only = std::env::var("BENCH_LANGS").ok();
+    let langs = only.as_deref().map(|s| s.split(',').collect()).unwrap_or_else(|| LANGS.to_vec());
+    let e = engine(&langs);
+    let layouts = Layouts::load();
+    println!("lang  error          fixed kept wrong tappable_among_wrong");
+    for lang in langs {
+        let keys = letter_keys(&layouts, lang);
+        let near = layouts.neighbours(lang);
+        let words = targets(lang);
+        let mut rng = Rng(0x87fb418c02);
+        let mut seen = HashSet::new();
+        for kind in [Distant, Stray, TwoSlips, ExtraSlip, TwoExtras, ClippedSlip] {
+            let (mut fixed, mut left, mut wrong, mut tappable) = (0, 0, 0, 0);
+            for _ in 0..SAMPLE * 100 {
+                if fixed + left + wrong == SAMPLE { break; }
+                let w = rng.word(&words);
+                let Some(t) = stress_typo(w, kind, &keys, &near, &mut rng) else { continue };
+                if !seen.insert(t.to_lowercase()) || e.knows_word(lang.into(), t.clone()) { continue; }
+                let s = e.suggest_in(lang.into(), t.clone(), t.clone());
+                match &s.correction {
+                    Some(g) if g.to_lowercase() == w.to_lowercase() => fixed += 1,
+                    None => left += 1,
+                    _ => {
+                        wrong += 1;
+                        if offered(&s, &t, w) { tappable += 1; }
+                    }
+                }
+            }
+            assert_eq!(fixed + left + wrong, SAMPLE, "too few distinct {kind:?} inputs for {lang}");
+            let name = format!("{kind:?}");
+            println!("{lang:4}  {name:13} {fixed:5} {left:4} {wrong:5} {tappable:5}");
+        }
+    }
 }
 
 /// Two words typed as one, per language: a word the language writes with a
