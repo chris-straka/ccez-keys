@@ -123,27 +123,31 @@ impl Lang {
         self.english && crate::plural::regular_stem(&word.to_ascii_lowercase()).is_some_and(|stem| self.knows(stem))
     }
 
-    /// Sentence starts and clear clause openings outweigh old counts from
-    /// keyboards that routinely accepted a missing apostrophe. Elsewhere a
-    /// repeated pair can teach us which spelling belongs after this word.
-    fn prefer_possessive(&self, key: &str, history: &History) -> bool {
+    /// Only clear clause openings justify changing a real word on Space.
+    /// Each built-in row has just five entries. A missing possessive is
+    /// weak evidence, even when the contraction is a useful suggestion.
+    fn its_choice(&self, key: &str, history: &History) -> Choice {
+        use Choice::*;
         let next = self.next.get(key).map(Vec::as_slice).unwrap_or_default();
         if matches!(key, "\n" | "if" | "when" | "because" | "whether" | "that" |
-            "think" | "know" | "hope" | "guess" | "sure")
-            || next.iter().any(|w| w == "it's")
+            "think" | "know" | "hope" | "guess" | "sure") || next.iter().any(|w| w == "it's")
         {
-            return false;
+            return Correct;
         }
         let possessive = history.priority("its").0;
         let contraction = history.priority("it's").0;
         if possessive != contraction {
-            return possessive > contraction;
+            return if possessive > contraction { Keep } else { Suggest };
         }
-        // Each built-in row has only five entries. Other possessives are
-        // useful evidence too, especially after verbs like "lost".
-        matches!(key, "at" | "by" | "for" | "from" | "in" | "into" | "of" | "on" | "to" | "with" | "without" |
-            "has" | "had" | "have" | "use" | "uses" | "used" | "using" | "lost" | "needs" | "takes" | "makes")
+        if matches!(key, "at" | "by" | "for" | "from" | "in" | "into" | "of" | "on" | "to" | "with" | "without" |
+            "before" | "after" | "over" | "under" | "through" | "around" | "during" | "against" | "between" |
+            "has" | "had" | "have" | "use" | "uses" | "used" | "using" | "lost" | "needs" | "takes" | "makes" | "wagged")
             || next.iter().any(|w| matches!(w.as_str(), "its" | "my" | "your" | "his" | "our" | "their"))
+        {
+            Keep
+        } else {
+            Suggest
+        }
     }
 
     /// The bar can favor a contraction without silently changing a real
@@ -151,7 +155,7 @@ impl Lang {
     fn contraction(&self, bare: &str, key: &str, history: &History) -> Option<(&'static str, Choice)> {
         use Choice::*;
         let word = match bare {
-            "its" => return Some(("it's", if self.prefer_possessive(key, history) { Keep } else { Correct })),
+            "its" => return Some(("it's", self.its_choice(key, history))),
             "your" => "you're", "their" | "there" => "they're", "whose" => "who's",
             "hows" => "how's", "wheres" => "where's",
             "ill" => "I'll", "lets" => "let's", "were" => "we're", "well" => "we'll",
@@ -163,34 +167,34 @@ impl Lang {
         let clause = matches!(key, "think" | "hope" | "guess" | "sure" | "glad" | "know" | "bet" | "maybe" |
             "assume" | "believe" | "suppose" | "realize" | "thought" | "said" | "says");
         let subject = clause || matches!(key, "if" | "when" | "because" | "whether" | "that" | "unless" | "while" | "since");
-        let learned = history.priority(word).0 > history.priority(bare).0;
+        let literal = history.priority(bare).0;
+        let learned = history.priority(word).0;
         let choice = match bare {
+            _ if literal > learned => Keep,
             "there" => Keep, // "there is" can start exactly the same clauses as "they're"
             "your" | "their" if start || subject => Suggest,
             "whose" if start || matches!(key, "guess" | "know" | "wonder" | "see" | "ask") => Suggest,
-            "ill" if start || clause || matches!(key, "promise" | "tomorrow") => Correct,
-            "lets" if start || matches!(key, "ok" | "okay" | "now" | "then" | "please" | "so") => Correct,
+            "ill" | "lets" if start => Correct,
+            "ill" if clause || matches!(key, "promise" | "tomorrow") => Suggest,
+            "lets" if matches!(key, "ok" | "okay" | "now" | "then" | "please" | "so") => Suggest,
             "hows" | "wheres" if !matches!(key, "the" | "and" | "or") => Correct,
             "were" if key == "that" => Keep, // relative clause
             "were" if start => Suggest, // also a question
             "were" if subject => Correct,
-            "well" if matches!(key, "know" | "said" | "thought") => Suggest,
             "hell" | "shell" | "shed" if start => Suggest,
-            "shed" | "wed" if key == "if" => Correct,
-            "well" | "hell" | "shell" | "shed" | "wed" if clause => Correct,
-            _ if learned || next => Suggest,
+            "shed" | "wed" if key == "if" => Suggest,
+            "well" | "hell" | "shell" | "shed" | "wed" if clause => Suggest,
+            _ if learned > literal || next => Suggest,
             _ => Keep,
         };
         Some((word, choice))
     }
 
-    /// Short prefixes and next-word predictions can surface old counts
-    /// before the typist reaches the full word.
+    // Repair stale counts for "its" only in strong contexts. Tentative
+    // bar choices must never inherit a different spelling's learned rank.
     fn restore_apostrophe(&self, word: &mut String, key: &str, history: &History) {
-        if word.is_ascii() && !all_capitals(word) && !leave_alone(word)
-            && let Some((spelling, Choice::Suggest | Choice::Correct)) = self.contraction(&word.to_ascii_lowercase(), key, history)
-        {
-            *word = with_case(word, spelling);
+        if matches!(word.as_str(), "its" | "Its") && self.its_choice(key, history) == Choice::Correct {
+            word.insert(2, '\'');
         }
     }
 
@@ -214,12 +218,18 @@ impl Lang {
             };
             return (words.into_iter().map(String::from).collect(), Correct);
         }
+        // Polish "itd." must survive Space even before its dictionary
+        // loads. Unconditional fixes count as English for detection too.
+        if typed.eq_ignore_ascii_case("itd") && !leave_alone(typed) {
+            return (vec![with_case(typed, "it'd")], Keep);
+        }
         if !ctx.has_context || all_capitals(typed) || leave_alone(typed) {
             return (vec![], Keep);
         }
         let lower = typed.to_ascii_lowercase();
         let bare = match lower.as_str() {
             "it" => "its", "you" => "your", "let" => "lets", "who" => "whose",
+            "thei" => return (vec![with_case(typed, "their")], Keep),
             "they" => return (vec![with_case(typed, "they're")], Keep),
             w => w,
         };
@@ -230,12 +240,18 @@ impl Lang {
         if choice != Keep {
             words.swap(0, 1);
         }
+        if lower != bare {
+            // The shorter word takes the middle slot. Leave one side
+            // for the best ordinary completion, including learned pairs.
+            words.truncate(1);
+            return (words, Keep);
+        }
         match bare {
             "their" => words.push(with_case(typed, "there")),
             "there" => words.push(with_case(typed, "their")),
             _ => {}
         }
-        (words, if lower == bare { choice } else { Keep })
+        (words, choice)
     }
 
     /// A word here, as written (case aside), unless taken out of the suggestions.
@@ -261,7 +277,7 @@ pub fn fixes(lang: &str) -> HashMap<String, String> {
         ("theyre", "they're"), ("theyve", "they've"), ("theyll", "they'll"), ("weve", "we've"), ("thats", "that's"),
         ("whats", "what's"), ("theres", "there's"), ("heres", "here's"), ("whos", "who's"), ("shes", "she's"), ("hes", "he's"),
         ("itll", "it'll"), ("thatll", "that'll"), ("youd", "you'd"), ("theyd", "they'd"), ("hed", "he'd"),
-        ("itd", "it'd"), ("thatd", "that'd"), ("whod", "who'd"), ("wholl", "who'll"), ("whove", "who've"),
+        ("thatd", "that'd"), ("whod", "who'd"), ("wholl", "who'll"), ("whove", "who've"),
         ("wouldve", "would've"), ("couldve", "could've"), ("shouldve", "should've"), ("mustve", "must've"),
         ("mightve", "might've"), ("alot", "a lot"),
     ];
@@ -292,7 +308,7 @@ impl Context {
         let head: String = chars[..keep].iter().collect();
         let prev = crate::text::word_before(head.clone(), 0);
         let para = head.rsplit(['\n', '\r', '\u{2029}']).next().unwrap_or("");
-        let near = para.split(|c: char| !crate::text::is_word_char(c)).filter(|w| w.chars().count() >= 3).map(str::to_lowercase).collect();
+        let near = para.split(|c: char| !crate::text::is_word_char(c)).filter(|w| w.chars().count() >= 3).map(spelling_key).collect();
         // An absent editor snapshot (suggest without context) isn't a new sentence.
         let has_context = before.ends_with(typed);
         let sentence_start = has_context && crate::text::starts_sentence(head);
@@ -308,6 +324,13 @@ impl UserWords {
     }
 }
 
+/// Compare punctuation variants without stripping accents or changing
+/// the spelling that the user sees.
+fn spelling_key(word: &str) -> String {
+    let lower = word.to_lowercase();
+    if lower.is_ascii() { lower } else { lower.replace(['’', '‘', 'ʼ'], "'") }
+}
+
 struct History<'a> {
     user: &'a UserWords,
     after: HashMap<String, u32>,
@@ -319,7 +342,7 @@ impl<'a> History<'a> {
         // Existing word files can have both sentence and ordinary capitals.
         if let Some(row) = user.next.get(key) {
             for (word, &n) in row {
-                let total = after.entry(word.to_lowercase()).or_insert(0u32);
+                let total = after.entry(spelling_key(word)).or_insert(0u32);
                 *total = total.saturating_add(n);
             }
         }
@@ -328,7 +351,7 @@ impl<'a> History<'a> {
 
     fn priority(&self, word: &str) -> (u32, u32) {
         let repeated = |n| if n >= ACCEPT { n } else { 0 };
-        (repeated(self.after.get(&word.to_lowercase()).copied().unwrap_or(0)), repeated(self.user.uses(word)))
+        (repeated(self.after.get(&spelling_key(word)).copied().unwrap_or(0)), repeated(self.user.uses(word)))
     }
 }
 
@@ -381,11 +404,11 @@ const SHOW_FIRST: f32 = 2.5;
 const SHOW_COMPLETION: f32 = 0.8;
 
 fn context_bonus(lang: &Lang, ctx: &Context, history: &History, key: &str, word: &str) -> f32 {
-    let lower = word.to_lowercase();
+    let lower = spelling_key(word);
     let mut b: f32 = 0.0;
     if history.after.contains_key(&lower) {
         b += AFTER_MINE;
-    } else if lang.next.get(key).is_some_and(|n| n.iter().any(|w| w.to_lowercase() == lower)) {
+    } else if lang.next.get(key).is_some_and(|n| n.iter().any(|w| spelling_key(w) == lower)) {
         b += AFTER_USUAL;
     }
     if ctx.near.contains(&lower) {
@@ -405,8 +428,8 @@ fn context_words<'a>(lang: &'a Lang, ctx: &Context, key: &str, typed: &str) -> V
         if f.len() <= t.len() || !f.starts_with(&t) {
             continue;
         }
-        let lower = w.to_lowercase();
-        if let Some(e) = lang.lex.same_folded(w).find(|e| e.word.to_lowercase() == lower)
+        let lower = spelling_key(w);
+        if let Some(e) = lang.lex.same_folded(w).find(|e| spelling_key(&e.word) == lower)
             && !out.iter().any(|x| x.word == e.word)
         {
             out.push(e);
@@ -556,10 +579,11 @@ fn rank(lang: &Lang, others: &[&Lang], typed: &str, ctx: &Context, keys: &Neighb
             break;
         }
         let mut w = with_case(typed, word);
-        if lang.english && ctx.has_context && typed.len() < w.len() && w.starts_with(typed) {
+        if lang.english && ctx.has_context && matches!(typed, "i" | "I") {
             lang.restore_apostrophe(&mut w, &key, &history);
         }
-        if !words.iter().any(|x| x.to_lowercase() == w.to_lowercase()) {
+        let spelling = spelling_key(&w);
+        if !words.iter().any(|x| spelling_key(x) == spelling) {
             words.push(w);
         }
     }
@@ -574,9 +598,8 @@ fn rank(lang: &Lang, others: &[&Lang], typed: &str, ctx: &Context, keys: &Neighb
         words.truncate(4);
     }
     if editing {
-        let spelling = |s: &str| s.to_lowercase().replace('’', "'");
-        let mut seen = HashSet::from([spelling(typed)]);
-        words.retain(|w| seen.insert(spelling(w)));
+        let mut seen = HashSet::from([spelling_key(typed)]);
+        words.retain(|w| seen.insert(spelling_key(w)));
         words.truncate(3);
     }
     // Keep the first single-word match. A less certain pair is a tap
@@ -1156,7 +1179,7 @@ pub fn predict(lang: &Lang, code: &str, prev: &str) -> Vec<String> {
             }
         }
     }
-    out.retain(|w| !lang.literal_only(w) && !lang.removed(w) && seen.insert(w.to_lowercase()));
+    out.retain(|w| !lang.literal_only(w) && !lang.removed(w) && seen.insert(spelling_key(w)));
     out.truncate(3);
     out
 }

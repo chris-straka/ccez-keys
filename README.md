@@ -188,21 +188,22 @@ Backspace into a word to see spelling fixes. If a key above Space joined
 two words and nearby letters were mistyped, the bar can offer both words
 together. Tap the suggestion to replace the typo.
 
-In English, typing `Its` at the start of a sentence puts `It's` in the
-middle, even if Keys learned `Its` before. Elsewhere, Keys favors `it's`
-unless the preceding word suggests a possessive. Both spellings stay
-one tap away. Space keeps `it` as typed. Typing `Id` offers both `I'd` and `ID`.
+In English, typing `Its` at a sentence start puts `It's` in the middle,
+even with older counts for `Its`. After a word that suggests possession,
+`its` comes first. Both stay one tap away. Space keeps `it` as typed.
 
-Keys also offers `your` and `you're`, `their`, `there` and `they're`, and
-`whose` and `who's` together. At a sentence start or after `think`,
-`You're` or `you're` comes first. After `with`, `your` comes first.
-Tap to switch. Space keeps the word you typed in these groups.
+Keys offers `your/you're`, `their/there/they're`, `whose/who's` and `I'd/ID`
+together. The previous word and repeated choices help pick the middle
+suggestion. Shorter words like `you` leave room for a learned completion.
+Straight and curly apostrophes count as the same spelling.
 
-With Autocorrect on, Space adds the apostrophe in `youre`, `dont` and
-similar spellings. For words like `ill`, `lets` and `were`, the preceding
-word helps Keys decide. With Autocorrect off, Space keeps what you typed.
-Backspace immediately after Space, or after the mark that ended the word,
-undoes the change for that word. Words in capitals keep their letters.
+With Autocorrect on, Space adds missing apostrophes in `youre` and `dont`.
+It also accepts `It's` and `Let's` at a sentence start. In uncertain cases
+the middle suggestion takes a tap. Space keeps the spelling you typed,
+including the Polish abbreviation `itd.`. Tap the literal spelling to
+keep it for this edit. With Autocorrect off, Space always keeps your text.
+Backspace immediately after Space or the mark that ended the word undoes
+the correction. Words in capitals keep their letters.
 
 The face key opens the [emoji picker](docs/layout.html#emoji). Its tabs
 take the place of suggestions between Paste and Settings, leaving room for

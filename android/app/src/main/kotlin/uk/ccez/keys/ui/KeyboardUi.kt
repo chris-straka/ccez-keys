@@ -143,7 +143,7 @@ fun KeyboardUi(ui: UiState, typist: Typist) {
     val version by App.instance.settingsVersion.collectAsState()
     LaunchedEffect(version) {
         if (version > 0) {
-            typist.refresh()
+            typist.settingsChanged()
             typist.strip.settingsChanged()
         }
     }

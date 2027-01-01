@@ -16,6 +16,12 @@
 
 # Android English suggestions, 2027-01-01
 
+- Keep ambiguous words on Space. Offer the contraction for a tap.
+  Preserve Polish `itd.` even before the dictionary loads.
+- Keep learned spellings in predictions. Reserve a side slot for ranked
+  completions of short words. Match apostrophes across keyboard styles.
+- Keep the literal spelling tappable during the current edit. Refresh
+  in-progress suggestions when Autocorrect changes.
 - Offer `your/you're`, `their/there/they're` and `whose/who's` together.
   Use context to pick the middle suggestion. Keep the typed word on Space.
 - Use context for missing apostrophes in real words, including `ill`,

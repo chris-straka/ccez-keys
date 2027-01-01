@@ -27,6 +27,7 @@ import uk.ccez.keys.core.Key
 import uk.ccez.keys.core.KeyKind
 import uk.ccez.keys.core.Layout
 import uk.ccez.keys.core.Page
+import uk.ccez.keys.core.Suggestions
 
 /** What the bar above the keys shows. */
 sealed interface Bar {
@@ -43,6 +44,27 @@ sealed interface Bar {
         fun visible(face: String?): List<String> =
             listOfNotNull(left, mid, emoji ?: face ?: right).distinct()
     }
+}
+
+private fun String.choiceKey() = lowercase().replace('’', '\'').replace('‘', '\'').replace('ʼ', '\'')
+
+/** Keep a literal tap target for this edit, even for spellings excluded
+ * from the dictionary and future predictions. */
+internal fun wordChoices(typed: String, s: Suggestions, emoji: String?): Bar.Words {
+    val first = s.words.firstOrNull() ?: typed
+    val mid = if (s.preferFirst) first else s.correction ?: if (s.typedKnown) typed else first
+    val middle = mid.choiceKey()
+    val literal = typed.choiceKey()
+    val rest = s.words.filterNot { it.choiceKey() == middle }
+    val left = when {
+        s.preferFirst && middle == literal -> rest.firstOrNull()
+        s.preferFirst -> rest.firstOrNull { it.choiceKey() == literal } ?: typed
+        s.correction != null || !s.typedKnown && mid != typed -> typed
+        else -> rest.firstOrNull()
+    }
+    val other = left?.choiceKey()
+    val right = rest.firstOrNull { it.choiceKey().let { key -> key != other && key != literal } }
+    return Bar.Words(left, mid, right, typed, emoji)
 }
 
 internal fun sameField(a: EditorInfo?, b: EditorInfo) = a != null && a.packageName == b.packageName &&
@@ -487,7 +509,12 @@ class Typist(private val service: KeysService, private val ui: UiState) : Keyboa
         engine.save()
     }
 
-    /** Layout, size and labels again (after a setting or language change). */
+    /** A setting can change the bar and what Space will do to an unfinished word. */
+    fun settingsChanged() {
+        refresh()
+        if (word.isNotEmpty()) updateBar()
+    }
+
     fun refresh() {
         // `keys use` may have changed it.
         if (lang != engine.currentLanguage() && word.isEmpty() && conv.isEmpty() && romaji.isEmpty()) {
@@ -943,12 +970,12 @@ class Typist(private val service: KeysService, private val ui: UiState) : Keyboa
     }
 
     /** The last suggestions asked for: a word's are asked while typing it and again as it ends. */
-    private var lastSuggest: Triple<String, String, uk.ccez.keys.core.Suggestions>? = null
+    private var lastSuggest: Triple<String, String, Suggestions>? = null
 
     /** Ordered with the text before in mind (the word before, the paragraph). */
-    private fun suggestFor(typed: String): uk.ccez.keys.core.Suggestions {
+    private fun suggestFor(typed: String): Suggestions {
         val before = ic?.getTextBeforeCursor(CachedInput.READ, 0)?.toString().orEmpty()
-        val key = "$lang\u0000$before"
+        val key = "${app.settingsVersion.value}\u0000$lang\u0000$before"
         val suggestions = lastSuggest?.takeIf { it.first == key && it.second == typed }?.third
             ?: engine.suggestIn(lang, typed, before).also { lastSuggest = Triple(key, typed, it) }
         // Let a spelling restored with Backspace survive the next Space,
@@ -1610,7 +1637,7 @@ class Typist(private val service: KeysService, private val ui: UiState) : Keyboa
                     val s = suggestFor(whole)
                     if (s.correction == null && s.typedKnown) emptyList()
                     else (listOfNotNull(s.correction) + s.words).filterNot { it.equals(whole, ignoreCase = true) }
-                        .distinctBy { it.lowercase().replace('’', '\'') }
+                        .distinctBy { it.choiceKey() }
                 }
                 if (offered.isNotEmpty()) {
                     around = tail to head
@@ -1623,17 +1650,9 @@ class Typist(private val service: KeysService, private val ui: UiState) : Keyboa
             val typed = lastWordOf(word.toString()).second
             val s = suggestFor(typed)
             val emoji = if (learnsHere() && !insideWord) Emoji.forWord(typed)?.takeIf { app.flag("buttons.face") } else null
-            if (s.preferFirst) {
-                ui.bar = Bar.Words(s.words.getOrNull(1), s.words.firstOrNull(), s.words.getOrNull(2), typed, emoji)
-                return
-            }
-            val mid = s.correction ?: if (s.typedKnown) typed else s.words.firstOrNull() ?: typed
-            val rest = s.words.filter { !it.equals(mid, ignoreCase = true) }
-            val left = if (s.correction != null || !s.typedKnown && mid != typed) typed else rest.getOrNull(0)
-            val right = rest.firstOrNull { !it.equals(left, ignoreCase = true) && !it.equals(typed, ignoreCase = true) }
-            val bar = Bar.Words(left, mid, right, typed, emoji)
+            val bar = wordChoices(typed, s, emoji)
             ui.bar = if (typed != dismissedTyped) bar else {
-                val remaining = listOfNotNull(left, mid, right).filterNot { it.equals(typed, ignoreCase = true) }
+                val remaining = listOfNotNull(bar.left, bar.mid, bar.right).filterNot { it.equals(typed, ignoreCase = true) }
                 if (remaining.isEmpty() && emoji == null) Bar.Buttons
                 else Bar.Words(remaining.getOrNull(1), remaining.firstOrNull(), remaining.getOrNull(2), typed, emoji)
             }
