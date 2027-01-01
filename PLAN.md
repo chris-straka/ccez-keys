@@ -142,8 +142,9 @@ For a selection shared without context, send just the selection.
 - Add no punctuation. The recognizer's marks are the only ones: a guessed
   period landed mid-sentence before a name (owner, 2027-01-01).
 - Never lose a draft. An app resetting its field keeps the recording open
-  but turns auto-send off. A field that goes away leaves the draft on the
-  Clipboard page. Done takes the last sound still in the microphone. Hand
+  but turns auto-send off. A field that goes away leaves the whole draft on
+  the Clipboard page, once the last words are read. A reset after Done asks
+  for another Done: the field may be a different one. Done takes the last sound still in the microphone. Hand
   recordings over on a reliable pipe, with a time limit, and reopen a
   speech service that Android closed.
 - Auto-send is opt-in for empty, non-private text fields with an explicit
