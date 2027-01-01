@@ -119,6 +119,74 @@ fn german_capitals() {
 }
 
 #[test]
+fn learning_a_capital_does_not_teach_an_override() {
+    let e = engine(&["de"]);
+    let reload = || {
+        assert!(e.unload("de".into()));
+        e.load_words("de".into(), include_str!("../../data/words/de.txt").into());
+    };
+    for _ in 0..2 {
+        e.learn("de".into(), "das".into(), "Haus".into(), false);
+    }
+    assert_eq!(fix(&e, "de", "haus").as_deref(), Some("Haus"));
+    reload();
+    assert_eq!(fix(&e, "de", "haus").as_deref(), Some("Haus"));
+    e.learn("de".into(), "".into(), "haus".into(), true);
+    assert_eq!(fix(&e, "de", "haus"), None);
+    reload();
+    assert_eq!(fix(&e, "de", "haus"), None);
+}
+
+#[test]
+fn apostrophe_variants_match_without_changing_the_typed_marks() {
+    let e = engine(&[]);
+    e.load_words("fr".into(), "j'ai\nl'eau\naujourd'hui".into());
+    for w in ["j’ai", "l’eau", "aujourdʼhui"] {
+        let s = e.suggest("fr".into(), w.into());
+        assert!(s.typed_known && e.knows_word("fr".into(), w.into()));
+        assert_eq!(s.correction, None);
+        assert!(s.words.iter().any(|x| x == w));
+    }
+}
+
+#[test]
+fn learning_a_split_counts_the_two_words_in_sequence() {
+    let e = engine(&["fr"]);
+    for _ in 0..2 {
+        e.learn("fr".into(), "alors".into(), "je suis".into(), false);
+        e.learn("fr".into(), "ici".into(), "donnez-moi l'eau".into(), false);
+    }
+    for (prev, next) in [("alors", "je"), ("je", "suis"), ("ici", "donnez-moi"), ("donnez-moi", "l'eau")] {
+        assert_eq!(e.predict("fr".into(), prev.into())[0], next);
+    }
+    assert!(!e.knows_word("fr".into(), "je suis".into()));
+}
+
+#[test]
+fn a_competing_ending_stays_in_the_visible_alternative() {
+    let e = engine_with_next(&["fr", "de"]);
+    for (lang, typed, fix, other) in [
+        ("fr", "aautonome", "autonome", "autonomes"),
+        ("fr", "ddivisio", "divisions", "division"),
+        ("de", "gegeen", "gegen", "gegeben"),
+    ] {
+        let s = e.suggest(lang.into(), typed.into());
+        assert_eq!(s.correction.as_deref(), Some(fix), "{typed}");
+        assert_eq!(s.words.iter().find(|w| *w != fix).unwrap(), other, "{typed}");
+    }
+    let s = e.suggest("fr".into(), "pats".into());
+    assert_eq!(s.correction, None);
+    assert!(s.words.iter().take(2).any(|w| w == "pays"));
+    // Adding a dictionary that lists the input must not turn an
+    // ambiguous French spelling into an automatic deletion.
+    e.load_words("en".into(), include_str!("../../data/words/en.txt").into());
+    let s = e.suggest_in("fr".into(), "Pats".into(), "Pats".into());
+    assert!(s.typed_known);
+    assert_eq!(s.correction, None);
+    assert!(s.words.iter().take(2).any(|w| w == "Pays"));
+}
+
+#[test]
 fn completions_while_typing() {
     let e = engine(&["fr"]);
     let s = e.suggest("fr".into(), "bonj".into());
@@ -1033,7 +1101,7 @@ fn a_close_correction_needs_a_clear_winner_in_either_dictionary_order() {
 }
 
 #[test]
-fn repeated_choices_disambiguate_nearby_fixes_and_an_undo_protects_the_original() {
+fn a_repeated_pair_can_outweigh_a_clear_winner_but_unrelated_uses_cannot() {
     let e = engine(&[]);
     let list = "chat\nchut\t15000";
     e.load_words("fr".into(), list.into());
@@ -1041,7 +1109,11 @@ fn repeated_choices_disambiguate_nearby_fixes_and_an_undo_protects_the_original(
     for _ in 0..5 {
         e.learn("fr".into(), "".into(), "chut".into(), false);
     }
-    assert_eq!(fix(&e, "fr", "chot").as_deref(), Some("chut"));
+    assert_eq!(fix(&e, "fr", "chot").as_deref(), Some("chat"));
+    for _ in 0..2 {
+        e.learn("fr".into(), "alors".into(), "chut".into(), false);
+    }
+    assert_eq!(e.suggest_in("fr".into(), "chot".into(), "alors chot".into()).correction.as_deref(), Some("chut"));
     assert_eq!(fix(&e, "fr", "chat"), None);
     for _ in 0..2 {
         e.learn("fr".into(), "le".into(), "chat".into(), false);

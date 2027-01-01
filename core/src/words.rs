@@ -13,6 +13,12 @@ use std::cmp::Ordering;
 use unicode_normalization::UnicodeNormalization;
 use unicode_normalization::char::is_combining_mark;
 
+/// Accents matter for identity. Keyboard apostrophe styles do not.
+pub(crate) fn spelling_key(word: &str) -> String {
+    let lower = word.to_lowercase();
+    if lower.is_ascii() { lower } else { lower.nfc().map(|c| match c { '’' | '‘' | 'ʼ' => '\'', _ => c }).collect() }
+}
+
 /// Lower case, accents off, ligatures and ß spelled out, curly apostrophes straight.
 pub fn fold(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
@@ -363,7 +369,7 @@ impl Lexicon {
         if self.starts.is_empty() {
             return false;
         }
-        let lower = word.to_lowercase().replace(['’', 'ʼ', '‘'], "'");
+        let lower = spelling_key(word);
         self.starts.binary_search_by(|&at| {
             let candidate = self.exact[at as usize..].split_once('\n').unwrap().0;
             candidate.cmp(&lower)
@@ -417,8 +423,8 @@ impl Lexicon {
 
     /// Is this exactly a word here (case aside)?
     pub fn knows(&self, word: &str) -> bool {
-        let lower = word.to_lowercase();
-        self.same_folded(word).any(|e| e.word.to_lowercase() == lower) || self.exact_only(word)
+        let lower = spelling_key(word);
+        self.same_folded(word).any(|e| spelling_key(&e.word) == lower) || self.exact_only(word)
     }
 
     /// Only the shipped list. A learned spelling lives in the extra trie,

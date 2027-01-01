@@ -1,3 +1,16 @@
+# Android spelling, learning and undo, 2027-01-01
+
+- Preserve English dictionary words, possessives and apostrophe styles.
+  Keep the sentence-start contraction preference. Offer ambiguous forms
+  on a tap and respect repeated choices in context.
+- Weigh complete spellings against short prefixes and stray taps. Keep
+  competing endings visible. Check other languages before changing case.
+- Keep capitalized words distinct from deliberate lowercase overrides.
+  Learn a split in sequence and count a resumed pair once.
+- Recheck clipped editor text and the caret before correcting. Respect
+  suggestion and autocorrect settings, preserve quotes after picks and
+  keep the capital and language of the final swipe choice.
+
 # Android corrections on Space, 2027-01-01
 
 - Keep separate costs for matching a prefix and the entire word. Prefer

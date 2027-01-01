@@ -1,5 +1,6 @@
 package uk.ccez.keys
 
+import android.text.InputType
 import android.view.inputmethod.InputConnection
 import java.lang.reflect.Proxy
 import org.junit.Assert.assertEquals
@@ -80,5 +81,74 @@ class EditorEditsTest {
         assertFalse(periodShortcut(1000, 1100, true))
         assertFalse(periodShortcut(1000, 2000, false))
         assertTrue(periodShortcut(1000, 1100, false))
+    }
+
+    @Test fun onlyShortOffsetSnapshotsRequireAnotherRead() {
+        assertTrue(clippedPrefix(3, 4))
+        assertTrue(clippedPrefix(21, 0))
+        assertFalse(clippedPrefix(0, 4))
+        assertFalse(clippedPrefix(3, CachedInput.READ))
+    }
+
+    @Test fun aCorrectionNeedsAnUndoPositionBeforeItCanCommit() {
+        assertEquals(null, correctionEnd(null, "deja", "déjà"))
+        assertEquals(null, correctionEnd(4 to 7, "deja", "déjà"))
+        assertEquals(null, correctionEnd(3 to 3, "deja", "déjà"))
+        assertEquals(10, correctionEnd(9 to 9, "jai", "j'ai"))
+        val wordEnd = checkNotNull(correctionEnd(9 to 9, "saluutt", "salut"))
+        val e = Editor("À salut ", 8)
+        assertTrue(e.input.replaceAtCaret(8, "salut ", replacement = "saluutt", expectedEnd = wordEnd + 1))
+        assertEquals("À saluutt", e.text)
+    }
+
+    @Test fun anEditorCanDisableSuggestionsSeparatelyFromAutocorrection() {
+        val text = InputType.TYPE_CLASS_TEXT
+        assertTrue(allowsSuggestions(text))
+        assertFalse(allowsSuggestions(text or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS))
+    }
+
+    @Test fun automaticJapaneseConversionRespectsSettingsAndUndo() {
+        val raw = "Arigatou"
+        assertTrue(autoRomaji(true, false, raw, null))
+        assertFalse(autoRomaji(false, false, raw, null))
+        assertFalse(autoRomaji(true, true, raw, null))
+        assertFalse(autoRomaji(true, false, raw, raw))
+        assertTrue(autoRomaji(true, false, "Arigato", raw))
+    }
+
+    @Test fun tappingAResumedWordDoesNotCountTheSamePairTwice() {
+        for (prev in listOf("\n", "mon")) {
+            assertEquals(prev, pickContext(prev, null, "ami"))
+            assertEquals("", pickContext(prev, "ami", "ami"))
+            assertEquals(prev, pickContext(prev, "ami", "avis"))
+        }
+    }
+
+    @Test fun everySwipeAlternativeKeepsTheOriginalShift() {
+        val words = listOf("pour", "pur", "par")
+        assertEquals(listOf("Pour", "Pur", "Par"), swipeChoices(words, true))
+        assertEquals(words, swipeChoices(words, false))
+    }
+
+    @Test fun aSuffixCanOnlyRejoinAtTheSpaceAddedByThePick() {
+        for (mark in listOf("'", "’")) {
+            val picked = PickedWord("geht", 9)
+            val suffix = mark + "s"
+            assertFalse(picked.takes(mark))
+            assertFalse(picked.takes(mark + "t"))
+            assertFalse(picked.takes(mark + "à"))
+            assertFalse(picked.takes(mark + "salut"))
+            assertFalse(picked.takes(mark + "salut" + mark))
+            assertTrue(picked.takes(suffix))
+            val e = Editor("Wie geht $suffix", 11)
+            assertFalse(e.input.replaceAtCaret(11, "geht $suffix", replacement = "geht$suffix", expectedEnd = 10))
+            assertTrue(e.input.replaceAtCaret(11, "geht $suffix", replacement = "geht$suffix",
+                composing = true, expectedEnd = picked.end + suffix.length))
+            assertEquals("Wie geht$suffix", e.text)
+        }
+        assertTrue(closesSingleQuote("‘Bonjour Paris "))
+        assertTrue(closesSingleQuote("'J'aime Paris "))
+        assertFalse(closesSingleQuote("J’aime Paris "))
+        assertFalse(closesSingleQuote("‘Oui’ Paris "))
     }
 }

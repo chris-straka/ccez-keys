@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 use unicode_normalization::UnicodeNormalization;
 
 use crate::words::{DOUBLED, Lexicon, Neighbours, SLIP, SWAP, fold, with_case};
+pub(crate) use crate::words::spelling_key;
 
 /// Times a word the lists lack must be typed (and kept) before it's trusted.
 pub const ACCEPT: u32 = 2;
@@ -171,7 +172,7 @@ impl Lang {
     fn index_personal(&mut self) {
         self.lex.clear_personal();
         for (word, &n) in self.user.words.iter().chain(&self.user.used) {
-            if n >= ACCEPT && !self.literal_only(word) && !self.removed(word) {
+            if n >= ACCEPT && !word.contains(char::is_whitespace) && !self.literal_only(word) && !self.removed(word) {
                 let spelling = if self.english && word.eq_ignore_ascii_case("id") { "ID" } else { word };
                 self.lex.remember(spelling, n);
             }
@@ -191,15 +192,11 @@ impl Lang {
         self.english && crate::plural::regular_stem(&word.to_ascii_lowercase()).is_some_and(|stem| self.knows(stem))
     }
 
-    /// Only clear clause openings justify changing a real word on Space.
-    /// Each built-in row has just five entries. A missing possessive is
-    /// weak evidence, even when the contraction is a useful suggestion.
+    /// Only strong cues justify changing a real word on Space. A verb
+    /// such as "know" can take a direct object as well as a clause.
     fn its_choice(&self, key: &str, history: &History) -> Choice {
         use Choice::*;
-        let next = self.following(key).map(Vec::as_slice).unwrap_or_default();
-        if matches!(key, "\n" | "if" | "when" | "because" | "whether" | "that" |
-            "think" | "know" | "hope" | "guess" | "sure") || next.iter().any(|w| w == "it's")
-        {
+        if matches!(key, "\n" | "think" | "maybe" | "if" | "because") {
             return Correct;
         }
         let possessive = history.priority("its").0;
@@ -207,6 +204,9 @@ impl Lang {
         if possessive != contraction {
             return if possessive > contraction { Keep } else { Suggest };
         }
+        // A five-word prediction row can suggest possession but cannot
+        // rule it out, even when the contraction is listed.
+        let next = self.following(key).map(Vec::as_slice).unwrap_or_default();
         if matches!(key, "at" | "by" | "for" | "from" | "in" | "into" | "of" | "on" | "to" | "with" | "without" |
             "before" | "after" | "over" | "under" | "through" | "around" | "during" | "against" | "between" |
             "has" | "had" | "have" | "use" | "uses" | "used" | "using" | "lost" | "needs" | "takes" | "makes" | "wagged")
@@ -234,21 +234,22 @@ impl Lang {
         let next = self.following(key).is_some_and(|row| row.iter().any(|w| w == word));
         let clause = matches!(key, "think" | "hope" | "guess" | "sure" | "glad" | "know" | "bet" | "maybe" |
             "assume" | "believe" | "suppose" | "realize" | "thought" | "said" | "says");
-        let subject = clause || matches!(key, "if" | "when" | "because" | "whether" | "that" | "unless" | "while" | "since");
+        let conjunction = matches!(key, "if" | "when" | "because" | "whether" | "that" | "unless" | "while" | "since");
         let literal = history.priority(bare).0;
         let learned = history.priority(word).0;
         let choice = match bare {
             _ if literal > learned => Keep,
             "there" => Keep, // "there is" can start exactly the same clauses as "they're"
-            "your" | "their" if start || subject => Suggest,
+            "your" | "their" if start || clause || conjunction => Suggest,
             "whose" if start || matches!(key, "guess" | "know" | "wonder" | "see" | "ask") => Suggest,
             "ill" | "lets" if start => Correct,
             "ill" if clause || matches!(key, "promise" | "tomorrow") => Suggest,
             "lets" if matches!(key, "ok" | "okay" | "now" | "then" | "please" | "so") => Suggest,
             "hows" | "wheres" if !matches!(key, "the" | "and" | "or") => Correct,
             "were" if key == "that" => Keep, // relative clause
-            "were" if start => Suggest, // also a question
-            "were" if subject => Correct,
+            // Questions and relative clauses can still need the past tense.
+            "were" if start || key == "when" || clause => Suggest,
+            "were" if conjunction => Correct,
             "hell" | "shell" | "shed" if start => Suggest,
             "shed" | "wed" if key == "if" => Suggest,
             "well" | "hell" | "shell" | "shed" | "wed" if clause => Suggest,
@@ -413,11 +414,13 @@ impl UserWords {
     }
 }
 
-/// Compare punctuation variants without stripping accents or changing
-/// the spelling that the user sees.
-pub(crate) fn spelling_key(word: &str) -> String {
-    let lower = word.to_lowercase();
-    if lower.is_ascii() { lower } else { lower.nfc().map(|c| match c { '’' | '‘' | 'ʼ' => '\'', _ => c }).collect() }
+/// Keep the apostrophes already in the editor when supplying a capital
+/// or correcting a different letter in the same word.
+fn preserve_quotes(typed: &str, word: &mut String) {
+    if typed.contains(['’', '‘', 'ʼ']) && word.contains('\'') {
+        let mut marks = typed.chars().filter(|c| matches!(c, '\'' | '’' | '‘' | 'ʼ'));
+        *word = word.chars().map(|c| if c == '\'' { marks.next().unwrap_or(c) } else { c }).collect();
+    }
 }
 
 struct History<'a> {
@@ -628,15 +631,18 @@ fn rank(lang: &Lang, others: &[&Lang], typed: &str, ctx: &Context, keys: &Neighb
     ranked.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| b.1.total_cmp(&a.1)).then_with(|| a.2.cmp(b.2)));
     // A fix taken back (backspace after it) teaches the word as typed: trusted from then on.
     let literal_only = lang.literal_only(typed);
+    // Learning a noun in its dictionary capitals must not teach its
+    // lowercase spelling. A literal lowercase pick gets its own count.
     let taught = !literal_only && (lang.user.uses(typed) >= ACCEPT ||
         (!lang.user.used.is_empty() || !lang.user.words.is_empty()) &&
-        lang.learned_spelling(typed).is_some_and(|w| lang.user.uses(w) >= ACCEPT));
+        lang.learned_spelling(typed).is_some_and(|w| lang.user.uses(w) >= ACCEPT &&
+            (!w.starts_with(char::is_uppercase) || typed.starts_with(char::is_uppercase))));
     let (mut words, choice) = lang.english_choices(ctx, &key, typed, &history);
     let prefer_first = literal_only || choice != Choice::Keep;
     let keep_typed = !words.is_empty() && choice != Choice::Correct;
     let preferred = words.first().filter(|_| choice == Choice::Correct).cloned();
     let fix = preferred.or_else(|| {
-        lang.fixes.get(&typed.to_lowercase()).filter(|f| !taught && !lang.removed(f)).map(|f| with_case(typed, f))
+        lang.fixes.get(&spelling_key(typed)).filter(|f| !taught && !lang.removed(f)).map(|f| with_case(typed, f))
     }).or_else(|| {
         // If the best match drops both final s's, keep the one that
         // makes a regular plural, even when only the stem is listed.
@@ -715,9 +721,9 @@ fn rank(lang: &Lang, others: &[&Lang], typed: &str, ctx: &Context, keys: &Neighb
         None
     } else if let Some(f) = fix {
         Some(f).filter(|f| f != typed)
-    } else if taught || plural || exact {
+    } else if taught || plural || exact || lang.english && typed.ends_with(['\'', '’', '‘', 'ʼ']) {
         None
-    } else if run_together && joined.is_some() {
+    } else if !lang.english && run_together && joined.is_some() {
         joined.as_ref().map(|j| j.word.clone())
     } else {
         // A word written with a hyphen or an apostrophe is put in for one typed
@@ -745,14 +751,21 @@ fn rank(lang: &Lang, others: &[&Lang], typed: &str, ctx: &Context, keys: &Neighb
             }
         }
         let mid_word = scored.first().is_some_and(|c| c.completion && c.word.chars().count() >= n + 2);
-        if !typed_known && n >= 3 && !mid_word && !joined.as_ref().is_some_and(|j| j.sure) {
-            rank_repairs(typed, n, &mut fixable);
+        // A rare entry in a second dictionary shouldn't bypass the
+        // active language's confidence check. Common ones stay protected.
+        if own.is_none() && other.is_none_or(|f| f <= COMMON) && n >= 3 && !mid_word
+            && !joined.as_ref().is_some_and(|j| j.sure)
+        {
+            rank_repairs(typed, n, keys, &mut fixable);
         }
         let usual = if ctx.has_context && !ctx.sentence_start {
             lang.following(&key).and_then(|row| row.first()).map(String::as_str)
         } else { None };
-        let single = correct(typed, n, own, other, &fixable, &history, usual);
-        match &joined {
+        let single = correct(typed, n, own, other, &fixable, &history, usual, lang.english);
+        let result = match &joined {
+            // The English list is spelling-checked. A tempting split
+            // of a real word can stay in the bar.
+            Some(_) if lang.english && own.is_some() => single,
             // A close call between single words isn't evidence for a split.
             // Keep a known pair with just a missing separator eligible.
             Some(j) if j.sure && !mid_word && (best.is_none_or(|b| j.score >= b + JOIN_MARGIN)
@@ -762,10 +775,26 @@ fn rank(lang: &Lang, others: &[&Lang], typed: &str, ctx: &Context, keys: &Neighb
             // ("quilfait" isn't "quittait"), the two words first in the bar.
             Some(j) if best.is_some_and(|b| j.score >= b + JOIN_MARGIN) => None,
             _ => single,
+        };
+        // For longer unfinished words leave the completion order alone.
+        if !typed_known && n >= 3 && !mid_word && (result.is_some() || n <= 4)
+            && !words.iter().any(|w| w.contains(' '))
+            && let Some(chosen) = result.as_ref().or_else(|| words.first())
+            && !chosen.contains(' ')
+        {
+            let middle = spelling_key(chosen);
+            offer_alternative(typed, n, &middle, &fixable, &mut words, bonus);
         }
+        result
     };
     // Check the actual replacement, including joined words and rare-word fixes.
-    let correction = correction.filter(|f| (!all_capitals(typed) || same_letters(typed, f)) && keeps_marks(typed, f, typed_known));
+    let mut correction = correction;
+    if !typed.is_ascii() {
+        for word in words.iter_mut().chain(correction.iter_mut()) {
+            preserve_quotes(typed, word);
+        }
+    }
+    let correction = correction.filter(|f| f != typed && (!all_capitals(typed) || same_letters(typed, f)) && keeps_marks(typed, f, typed_known));
     Suggestions { words, correction, typed_known, prefer_first }
 }
 
@@ -1024,7 +1053,7 @@ struct Scored<'a> {
 // Space can prefer a single repair that keeps the letters: restore a
 // missing letter before the end, undo a swap or collapse a doubled tap.
 // Never use the bonus to displace a match missing just its accents or mark.
-fn rank_repairs(typed: &str, n: usize, scored: &mut [Scored]) {
+fn rank_repairs(typed: &str, n: usize, keys: &Neighbours, scored: &mut [Scored]) {
     if scored.iter().any(|c| c.whole_cost <= JOIN_COST) {
         return;
     }
@@ -1053,16 +1082,104 @@ fn rank_repairs(typed: &str, n: usize, scored: &mut [Scored]) {
     // start of "mayor"). Charge for the ending against a credible single
     // edit ("mayo"). Leave isolated two-error repairs available.
     for c in scored.iter_mut().filter(|c| c.completion && c.whole_cost > 1.0 && c.word.chars().count() == n + 1) {
-        let overlap = if c.whole_cost > edit_limit(n) { REPAIR_BONUS + CLEAR } else { CLEAR };
-        if c.score <= simple + overlap {
+        let outside = c.whole_cost > edit_limit(n);
+        let overlap = if outside { REPAIR_BONUS + CLEAR } else { CLEAR };
+        if simple.is_finite() && (outside && n <= 4 || c.score <= simple + overlap) {
             c.score = c.logf - EDIT_WEIGHT * c.whole_cost - FAR_WEIGHT * (c.whole_cost - 1.0);
             c.cost = c.whole_cost;
             c.completion = false;
             changed = true;
         }
     }
+    // A stray tap next to either surrounding key is easier to explain
+    // than one elsewhere. Require a competing single repair first.
+    // For longer words, do not let this penalty alone turn an uncertain
+    // deletion into an automatic substitution.
+    if extra.is_some_and(|score| score > simple || n <= 4) && simple.is_finite() {
+        for c in scored.iter_mut().filter(|c| c.whole_cost == 1.0 && c.word.chars().count() + 1 == n) {
+            if c.score <= simple + REPAIR_BONUS && detached_tap(typed, c.word, keys) {
+                c.score -= CLEAR;
+                changed = true;
+            }
+        }
+    }
     if changed {
         scored.sort_by(|a, b| b.score.total_cmp(&a.score));
+    }
+}
+
+fn detached_tap(typed: &str, word: &str, keys: &Neighbours) -> bool {
+    let mut input = typed.chars().flat_map(char::to_lowercase).peekable();
+    let mut target = word.chars().flat_map(char::to_lowercase).peekable();
+    let mut prev = None;
+    while let Some(c) = input.next() {
+        if target.peek() != Some(&c) {
+            return !prev.is_some_and(|p| keys.near(p, c)) && !input.peek().is_some_and(|p| keys.near(*p, c))
+                && input.eq(target);
+        }
+        prev = target.next();
+    }
+    false
+}
+
+// Android reserves one cell for the literal and one for the middle choice.
+// Give the remaining cell to a plausible full spelling, including a
+// competing ending after a slip. This never changes the Space decision.
+fn offer_alternative(
+    typed: &str, n: usize, chosen: &str, scored: &[Scored], words: &mut Vec<String>,
+    bonus: impl Fn(&str) -> f32,
+) {
+    // Keep an existing close ending in reach while the word is growing.
+    if let Some(side) = words.iter().find(|w| spelling_key(w) != chosen) {
+        let other = spelling_key(side);
+        if other.strip_prefix(chosen).is_some_and(|s| s.chars().count() == 1)
+            || other.chars().count() == n + 1 && (n >= 5 || chosen.chars().count() == n + 1)
+        {
+            return;
+        }
+    }
+    // After collapsing a doubled key, a one-letter ending of that same
+    // word is a useful alternative to the shorter automatic correction.
+    if n >= 5 && chosen.chars().count() + 1 == n
+        && scored.iter().any(|c| c.whole_cost == DOUBLED && spelling_key(c.word) == chosen)
+        && let Some(index) = words.iter().position(|w|
+            spelling_key(w).strip_prefix(chosen).is_some_and(|s| s.chars().count() == 1))
+    {
+        let at = usize::from(spelling_key(&words[0]) == chosen);
+        words[at..=index].rotate_right(1);
+        return;
+    }
+    let mut best = None;
+    let mut highest = f32::NEG_INFINITY;
+    for c in scored.iter().filter(|c| c.whole_cost <= edit_limit(n)) {
+        // Even an ending with a waived edit cost cannot beat this.
+        if c.score + CONTEXT_MAX <= highest {
+            continue;
+        }
+        let spelling = spelling_key(c.word);
+        if spelling == chosen {
+            continue;
+        }
+        let ending = spelling.strip_prefix(chosen).is_some_and(|s| s.chars().count() == 1);
+        let cost = if ending { c.cost } else { c.whole_cost };
+        let score = c.score - SHOW_EDIT * (cost - c.cost) - (SHOW_EDIT - EDIT_WEIGHT) * cost;
+        if score + CONTEXT_MAX <= highest {
+            continue;
+        }
+        let score = score + bonus(c.word);
+        if score > highest && keeps_marks(typed, c.word, false) {
+            best = Some(c.word);
+            highest = score;
+        }
+    }
+    if let Some(other) = best {
+        let other = with_case(typed, other);
+        let at = usize::from(words.first().is_some_and(|w| spelling_key(w) == chosen));
+        if words.get(at) != Some(&other) {
+            words.retain(|w| w != &other);
+            words.insert(at, other);
+            words.truncate(4);
+        }
     }
 }
 
@@ -1123,15 +1240,15 @@ fn own_logf(lang: &Lang, typed: &str) -> Option<f32> {
     if lang.removed(typed) {
         return None;
     }
-    let lower = typed.to_lowercase();
-    lang.lex.same_folded(typed).filter(|e| e.word.to_lowercase() == lower).map(|e| e.logf).reduce(f32::max)
+    let lower = spelling_key(typed);
+    lang.lex.same_folded(typed).filter(|e| spelling_key(&e.word) == lower).map(|e| e.logf).reduce(f32::max)
 }
 
 /// `other`: how common the word is, as typed, in another language typed
 /// in. A word common there ("the" while on French) changes only to a
 /// spelling about as common here or more ("deja" → déjà, though "deja"
 /// is Spanish too).
-fn correct(typed: &str, n: usize, own: Option<f32>, other: Option<f32>, scored: &[Scored], history: &History, usual: Option<&str>) -> Option<String> {
+fn correct(typed: &str, n: usize, own: Option<f32>, other: Option<f32>, scored: &[Scored], history: &History, usual: Option<&str>, english: bool) -> Option<String> {
     let pick = |w: &str| Some(with_case(typed, w)).filter(|w| w != typed);
     // Blocked only when the other language's word is clearly the commoner
     // ("the" over "thé"); near-equal ones go to the language being typed
@@ -1149,10 +1266,13 @@ fn correct(typed: &str, n: usize, own: Option<f32>, other: Option<f32>, scored: 
         // change, and only to a spelling far commoner ("deja" → déjà,
         // "jai" → j'ai, "i" → I, "haus" → Haus).
         Some(own) => {
-            let lower = typed.to_lowercase();
+            let lower = spelling_key(typed);
             let near = scored.iter().filter(|c| !c.completion && c.cost <= 0.3).max_by(|a, b| a.logf.partial_cmp(&b.logf).unwrap_or(std::cmp::Ordering::Equal))?;
-            let only_capitals = near.word.to_lowercase() == lower && near.word.chars().any(char::is_uppercase) && !scored.iter().any(|c| c.word == lower);
+            let only_capitals = spelling_key(near.word) == lower && near.word.chars().any(char::is_uppercase) && !scored.iter().any(|c| c.word == lower);
             if only_capitals {
+                if english && blocked(near.logf) {
+                    return None;
+                }
                 return pick(near.word);
             }
             if blocked(near.logf) {
@@ -1161,7 +1281,9 @@ fn correct(typed: &str, n: usize, own: Option<f32>, other: Option<f32>, scored: 
             if near.logf >= own + MUCH_COMMONER {
                 return pick(near.word);
             }
-            // A rare word one slip or swap from a far commoner one ("teh").
+            // English excludes misspellings from its ranked list.
+            if english { return None; }
+            // Elsewhere the frequency list can include a common typo.
             let slip = scored.iter().find(|c| !c.completion && c.cost > 0.0 && c.cost <= 0.7)?;
             if own < COMMON && slip.logf >= own + 5.5 && !elsewhere { pick(slip.word) } else { None }
         }
@@ -1184,7 +1306,9 @@ fn correct(typed: &str, n: usize, own: Option<f32>, other: Option<f32>, scored: 
             if close && (other.is_none() || usual.is_some()) {
                 for c in scored.iter().filter(|c| !c.completion && c.cost == best.cost) {
                     let weight = history.priority(c.word);
-                    if weight > priority {
+                    // Only a repeated pair can cross the usual confidence
+                    // margin. An unrelated word count can break a tie.
+                    if weight > priority && (weight.0 > 0 || best.score - c.score < CLEAR) {
                         preferred = c;
                         priority = weight;
                     }
@@ -1272,7 +1396,20 @@ pub fn remove(lang: &mut Lang, code: &str, word: &str) -> bool {
 /// it, or picked it as typed: trusted at once (and back in the
 /// suggestions if it was taken out).
 pub fn learn(lang: &mut Lang, prev: &str, word: &str, strong: bool) {
-    if lang.literal_only(word) || !word.chars().any(|c| c.is_alphabetic()) || word.chars().count() > 40 || crate::text::secret(word) {
+    // Space and a tap can both accept a missing-space repair. Check
+    // the entire replacement before learning any part of it.
+    if word.chars().count() > 40 || crate::text::secret(word) {
+        return;
+    }
+    let mut previous = prev;
+    for part in word.split_whitespace() {
+        learn_word(lang, previous, part, strong);
+        previous = part;
+    }
+}
+
+fn learn_word(lang: &mut Lang, prev: &str, word: &str, strong: bool) {
+    if lang.literal_only(word) || !word.chars().any(|c| c.is_alphabetic()) {
         return;
     }
     let lower = spelling_key(word);
@@ -1286,7 +1423,9 @@ pub fn learn(lang: &mut Lang, prev: &str, word: &str, strong: bool) {
     // spelling as the rest of the owner's uses, including learned words.
     let found = lang.learned_spelling(word);
     let is_new = found.is_none() && !lang.lex.exact_only(word);
-    let spelling = found.unwrap_or(word).to_string();
+    let deliberate_lower = strong && word.starts_with(char::is_lowercase) &&
+        found.is_some_and(|w| w.starts_with(char::is_uppercase));
+    let spelling = if deliberate_lower { word } else { found.unwrap_or(word) }.to_string();
     let is_new = is_new || lang.user.words.contains_key(&spelling);
     let counts = if is_new { &mut lang.user.words } else { &mut lang.user.used };
     let n = counts.entry(spelling.clone()).or_default();
@@ -1382,7 +1521,8 @@ pub fn predict(lang: &Lang, code: &str, prev: &str) -> Vec<String> {
             }
         }
     }
-    out.retain(|w| !lang.literal_only(w) && !lang.removed(w) && seen.insert(spelling_key(w)));
+    // Older keyboards stored a split as a single learned word.
+    out.retain(|w| !w.contains(char::is_whitespace) && !lang.literal_only(w) && !lang.removed(w) && seen.insert(spelling_key(w)));
     out.truncate(3);
     out
 }

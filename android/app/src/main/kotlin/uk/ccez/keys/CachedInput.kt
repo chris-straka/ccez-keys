@@ -5,6 +5,11 @@ import android.view.KeyEvent
 import android.view.inputmethod.InputConnection
 import android.view.inputmethod.InputConnectionWrapper
 
+/** A short window with a positive offset omits text even when it contains
+ * the whole composing word. Try a direct read before inferring a sentence start. */
+internal fun clippedPrefix(offset: Int, length: Int): Boolean =
+    offset > 0 && length < CachedInput.READ
+
 /**
  * The app's text connection, remembering the text around the cursor until
  * something changes it: each read is a call into the app, and one key used
@@ -19,8 +24,16 @@ class CachedInput(target: InputConnection) : InputConnectionWrapper(target, fals
     private var supportsSurrounding = android.os.Build.VERSION.SDK_INT >= 31
     /** It holds everything before the cursor (the field's start is in it). */
     private var whole = false
+    private var minimumBefore = 0
 
-    fun forget() { before = null; after = null }
+    /** The direct read can be clipped as well. Keep the visible text for
+     * editing, but never pass a partial opening to prediction as the field start. */
+    fun predictionContext(n: Int): String? {
+        val text = getTextBeforeCursor(n, 0)?.toString() ?: return null
+        return text.takeUnless { it.length < minOf(n, minimumBefore) }
+    }
+
+    fun forget() { before = null; after = null; minimumBefore = 0 }
 
     /** Suggestions read both sides after every letter. One trip to the editor
      * suffices when it supports surrounding text. Only prime a collapsed,
@@ -36,6 +49,10 @@ class CachedInput(target: InputConnection) : InputConnectionWrapper(target, fals
         if (pos != snapshot.selectionEnd || pos !in 0..snapshot.text.length) return
         val prefix = snapshot.text.subSequence(0, pos).toString()
         if (!prefix.endsWith(composing)) return
+        if (clippedPrefix(snapshot.offset, pos)) {
+            minimumBefore = snapshot.offset + pos
+            return
+        }
         before = prefix
         whole = prefix.length < READ
         after = snapshot.text.subSequence(pos, snapshot.text.length).toString()

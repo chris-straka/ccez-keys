@@ -179,15 +179,18 @@ keeps the marks you typed.
 Swipe right on Space for the next language and left to go back. The
 active language uses the previous word to help settle close corrections.
 For example, German can read `ich hae` as `ich habe` and `sie hae` as
-`sie hat`. Repeated choices take priority. A longer completion can stay
-in the bar while Space accepts a closer spelling or keeps your input.
+`sie hat`. Repeated word pairs carry more weight than a word you use
+often elsewhere. If two endings fit, look for the other one in the bar.
+Picking a swipe alternative keeps the sentence capital.
 
 If you undo an autocorrection with Backspace, only the spelling you
 restored gets credit, even at the start of a new sentence. Keys keeps
 the counts on your device and includes them in Keys backups. It skips
 passwords and fields that disable learning. Keys also checks words and
 their context for strings that resemble secrets before learning them.
-It filters older word histories on load and backup.
+It filters older word histories on load and backup. When a correction
+adds a space, Keys learns the two words in order. Accepting a dictionary
+capital repeatedly keeps that capital in future corrections.
 
 Tapping a Keys suggestion gives one keyboard tick when **Vibrate** is on.
 One or two suggestions use the whole space between the two buttons.
@@ -207,7 +210,9 @@ even with older counts for `Its`. After a word that suggests possession,
 Keys offers `your/you're`, `their/there/they're`, `whose/who's` and `I'd/ID`
 together. The previous word and repeated choices help pick the middle
 suggestion. Shorter words like `you` leave room for a learned completion.
-Straight and curly apostrophes count as the same spelling.
+Straight and curly apostrophes count as the same spelling. Keys keeps
+the mark you typed. After a suggestion adds a space, finish typing a
+contraction and Keys joins the suffix to the word.
 
 With Autocorrect on, Space adds missing apostrophes in `youre` and `dont`.
 It also accepts `It's` and `Let's` at a sentence start. In uncertain cases
@@ -215,7 +220,13 @@ the middle suggestion takes a tap. Space keeps the spelling you typed,
 including the Polish abbreviation `itd.`. Tap the literal spelling to
 keep it for this edit. With Autocorrect off, Space always keeps your text.
 Backspace immediately after Space or the mark that ended the word undoes
-the correction. Words in capitals keep their letters.
+the correction. Words in capitals keep their letters. An English word
+in the dictionary keeps its letters even if a similar word or a split
+is much more common. You can still tap an alternative.
+
+Keys hides ordinary word suggestions in fields that disable them.
+Turning off Autocorrect also turns off automatic Japanese conversion
+on Space. You can still convert words on the Japanese keyboard.
 
 The face key opens the [emoji picker](docs/layout.html#emoji). Its tabs
 take the place of suggestions between Paste and Settings, leaving room for
