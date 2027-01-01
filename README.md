@@ -77,8 +77,8 @@ Use `keys set dictation.cohere false` to prefer Android speech packs.
 Cohere supports Arabic, Chinese, Dutch, English, French, German, Greek,
 Italian, Japanese, Korean, Polish, Portuguese, Spanish and Vietnamese.
 Keys periodically previews the current phrase and finalizes it on a pause
-or **✓**. Only completed phrases can trigger auto-send. Cohere's clean mode
-reduces fillers, repetitions and false starts. There is no separate rewrite.
+or **✓**. Only completed phrases can trigger auto-send. The text is
+word for word, fillers and repetitions included. Nothing rewrites it.
 Keys listens for quiet speech above the background level automatically.
 With the Models app, speech too soft for that still reaches the draft with the
 next phrase or **✓**, such as a quieter second half after a break.

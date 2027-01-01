@@ -149,11 +149,13 @@ For a selection shared without context, send just the selection.
   must not arm either mode. A checkmark always inserts without sending. Never fall
   back to an Enter keystroke.
 - Use the space bar's language and keep speech offline. The main mic
-  prefers Cohere Transcribe 2 Nano in clean mode when enabled, supported
+  prefers Cohere Transcribe 2 Nano word for word when enabled, supported
   and downloaded. Show provisional words while recording. Decode the
   full phrase at a pause or Done. Discard unconfirmed previews on an empty
-  final result. Only completed phrases can arm auto-send. Reduce stumbles
-  without a separate rewrite or shortening step. Keep model names off the panel.
+  final result. Only completed phrases can arm auto-send. Never
+  remove stumbles, rewrite or shorten (owner, 2027-01-01). `keys log` notes
+  `dictation-shrank` with lengths when a later pass returns less text.
+  Keep model names off the panel.
 - Models owns Nano. Offer the existing read-only file on upgrade and wait
   for a verified receipt before retiring it. Resume an existing partial
   transfer before migrating. An enabled keyboard can request an unmetered

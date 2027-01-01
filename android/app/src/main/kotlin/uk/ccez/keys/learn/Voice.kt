@@ -478,6 +478,13 @@ class Voice(
                     whisper = { whisper(it, lang) },
                 )
                 var transcribed = 0
+                // Lengths only, never words: shows whether a later pass cut the draft.
+                var shown = 0
+                fun track(words: String, final: Boolean) {
+                    if (shown - words.length > 12)
+                        app.log("info", "dictation-shrank", "from" to shown, "to" to words.length, "final" to final)
+                    shown = if (final) 0 else words.length
+                }
                 for (item in capture.phrases) {
                     if (item == null) {
                         val phrase = transcribed + 1
@@ -485,6 +492,7 @@ class Voice(
                             if (recording === capture && capture.previews) capture.sound.takePreview(phrase) else null
                         } ?: continue
                         val partial = decoder.preview(snapshot) ?: continue
+                        track(partial, final = false)
                         withContext(Dispatchers.Main) {
                             if (live !== draft || recording !== capture || capture.sound.phrasesStarted != phrase)
                                 return@withContext
@@ -498,6 +506,7 @@ class Voice(
                     val words = decoder.hear(item.clip)
                     // Usually the quiet between phrases.
                     if (!heard && words?.isBlank() == true) continue
+                    if (item.replacement == null) track(words.orEmpty(), final = true)
                     withContext(Dispatchers.Main) {
                         if (live !== draft) return@withContext
                         val target = item.replacement

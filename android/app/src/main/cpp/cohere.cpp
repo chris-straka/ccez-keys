@@ -49,7 +49,7 @@ Java_uk_ccez_keys_learn_CohereNative_decode(JNIEnv * env, jobject, jbyteArray pc
         params.language = env->GetStringUTFChars(lang, nullptr);
         if (!params.language) return nullptr;
         params.timestamps = TRANSCRIBE_TIMESTAMPS_NONE;
-        params.transcript_style = TRANSCRIBE_TRANSCRIPT_STYLE_CLEAN;
+        params.transcript_style = TRANSCRIBE_TRANSCRIPT_STYLE_VERBATIM;
         const auto result = transcribe_run(session, samples.data(), size / 2, &params);
         env->ReleaseStringUTFChars(lang, params.language);
         if (result != TRANSCRIBE_OK || transcribe_was_truncated(session)) return nullptr;
