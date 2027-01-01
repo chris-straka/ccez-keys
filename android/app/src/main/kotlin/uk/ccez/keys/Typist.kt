@@ -79,16 +79,19 @@ class Typist(private val service: KeysService, private val ui: UiState) : Keyboa
 
     /** Words that never reached their field wait on the Clipboard page. */
     private fun keep(draft: String) {
-        if (draft.isBlank() || password || noLearn || uk.ccez.keys.core.looksSecret(draft)) return
+        if (!password && !noLearn) save(draft)
+    }
+
+    private fun save(draft: String) {
+        if (draft.isBlank() || uk.ccez.keys.core.looksSecret(draft)) return
         uk.ccez.keys.learn.Clips.add(service, draft.trim())
         app.log("info", "dictation-kept", "chars" to draft.length)
     }
 
     /** The field is going. Cancel is the only way to throw a draft away. */
     private fun closeVoice() {
-        val draft = voice.unfinished()
-        voice.close()
-        keep(draft)
+        // Ask now. By the time the last words are read, this is another field.
+        if (password || noLearn) voice.close() else voice.leave(::save)
     }
 
     private fun canAutoSend(): Boolean {
@@ -120,6 +123,7 @@ class Typist(private val service: KeysService, private val ui: UiState) : Keyboa
         if (insert.isBlank()) return
         val start = if (choices.isEmpty() || noLearn || noCorrect) null else selectionNow()?.let { minOf(it.first, it.second) }
         val committed = ic.commitText(if (send) insert.trimEnd() else insert, 1)
+        if (!committed) return keep(text)
         // As with a suggestion, a following comma goes before our space.
         // Never swap a space belonging to the original selection.
         autoSpace = committed && !send && selected.isEmpty() && insert.endsWith(' ')
@@ -345,8 +349,9 @@ class Typist(private val service: KeysService, private val ui: UiState) : Keyboa
         // Japanese words, to notice Japanese typed in romaji on another keyboard.
         if ("ja" in engine.typingLanguages()) app.scope.launch { app.ensureWords("ja") }
         romajiSwitch = null
-        ui.panel = Panel.KEYS
-        ui.tools = false
+        // A recording that outlived a reset keeps its panel, and a held mic its button.
+        ui.panel = if (ui.voice != null) Panel.VOICE else Panel.KEYS
+        ui.tools = ui.voice?.held == true
         ui.face = null
         ui.pictureNotice = null
         ui.suggestionNotice = null
@@ -439,7 +444,7 @@ class Typist(private val service: KeysService, private val ui: UiState) : Keyboa
 
     /** After a recovered error: the word as typed so far, and a clean slate. */
     fun recover() {
-        voice.close()
+        closeVoice()
         runCatching { ic?.finishComposingText() }
         clearWord()
         fix = null

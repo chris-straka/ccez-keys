@@ -131,6 +131,16 @@ class Voice(
         @Volatile var send = false
         /** Done was tapped. The reader takes what the microphone still holds, then ends the recording. */
         @Volatile var submitted = false
+        /** The field went away. Its speech is still read to the end, then saved here. */
+        @Volatile var leave: ((String) -> Unit)? = null
+        private var ended = false
+
+        /** The reader, or a watchdog if the microphone stalls. Call under the lock. */
+        fun endMic(release: Boolean) {
+            if (ended) return
+            runCatching { mic.stop() }
+            if (release) { mic.release(); ended = true }
+        }
 
         // Under the capture lock. Tag the audio here so decoder latency
         // cannot move a correction into the sentence or vice versa.
@@ -146,6 +156,10 @@ class Voice(
         }
     }
     @Volatile private var recording: Capture? = null
+    /** Also while its last words are being read, after the microphone closed. */
+    private var capture: Capture? = null
+    /** The field was reset after Done. It may be another one now, so ask again. */
+    private var confirm = false
     private var rms = 0f
     private var lastRms = 0L
 
@@ -288,6 +302,9 @@ class Voice(
         recognizer = r
         val request = intent(lang)
         live = draft
+        // The field may have been reset since.
+        fun whisperInstead() =
+            record(initial.copy(manualOnly = state?.manualOnly ?: initial.manualOnly), draft, cohere = false)
         r.setRecognitionListener(object : RecognitionListener {
             private var speechStarted = false
             private var fastFailures = 0
@@ -367,7 +384,7 @@ class Voice(
                     SpeechRecognizer.ERROR_SERVER_DISCONNECTED, SpeechRecognizer.ERROR_SERVER,
                     SpeechRecognizer.ERROR_NETWORK, SpeechRecognizer.ERROR_NETWORK_TIMEOUT,
                     SpeechRecognizer.ERROR_CLIENT -> {
-                        if (speechStarted || draft.text.isNotEmpty()) problem("error") else record(initial, draft, cohere = false)
+                        if (speechStarted || draft.text.isNotEmpty()) problem("error") else whisperInstead()
                     }
                     SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> problem("mic")
                     else -> problem("error")
@@ -395,10 +412,10 @@ class Voice(
             val installed = if (Build.VERSION.SDK_INT >= 33) installedLanguages(r, request) else null
             if (recognizer !== r) return@launch
             if (installed != null) {
-                val tag = installedSpeechTag(lang, installed) ?: return@launch record(initial, draft, cohere = false)
+                val tag = installedSpeechTag(lang, installed) ?: return@launch whisperInstead()
                 request.putExtra(RecognizerIntent.EXTRA_LANGUAGE, tag)
             }
-            try { r.startListening(request) } catch (_: RuntimeException) { record(initial, draft, cohere = false) }
+            try { r.startListening(request) } catch (_: RuntimeException) { whisperInstead() }
         }
     }
 
@@ -456,6 +473,7 @@ class Voice(
         }
         val capture = Capture(mic, held, initial.selected.takeIf { initial.redoing })
         recording = capture
+        this.capture = capture
         val started = runCatching {
             mic.startRecording()
             mic.recordingState == AudioRecord.RECORDSTATE_RECORDING
@@ -522,6 +540,11 @@ class Voice(
                             "group" to (result?.group ?: -1), "heard" to heard)
                     }
                     withContext(Dispatchers.Main) {
+                        val left = capture.leave
+                        if (left != null) {
+                            if (target == null && result != null) draft.settle(result.words, result.group)
+                            return@withContext
+                        }
                         if (live !== draft) return@withContext
                         if (target != null) {
                             draft.commit()
@@ -538,12 +561,18 @@ class Voice(
                         if (heard && result.added) offerAutoSend(draft, phrase)
                     }
                 }
-                withContext(Dispatchers.Main) { if (live === draft) deliver(capture.send && state?.manualOnly != true && canAutoSend()) }
+                withContext(Dispatchers.Main) {
+                    capture.leave?.let { return@withContext it(draft.text) }
+                    if (live === draft) deliver(capture.send && state?.manualOnly != true && canAutoSend())
+                }
             } } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Exception) {
                 app.log("error", "dictation-failed", "error" to e.javaClass.simpleName)
-                withContext(Dispatchers.Main) { if (live === draft) problem("error") }
+                withContext(Dispatchers.Main) {
+                    capture.leave?.let { return@withContext it(draft.text) }
+                    if (live === draft) problem("error")
+                }
             }
         }
         app.scope.launch {
@@ -558,8 +587,7 @@ class Voice(
                             capture.sound.append(buf, n)?.let(capture::enqueue)
                             return@synchronized
                         }
-                        runCatching { mic.stop() }
-                        mic.release()
+                        capture.endMic(release = true)
                         capture.boundary(null)
                         capture.phrases.close()
                         return@launch
@@ -600,12 +628,20 @@ class Voice(
 
     private fun submit(capture: Capture) {
         cancelSend()
+        end(capture)
+        val current = state ?: return
+        set(current.copy(phase = VoicePhase.FINISHING, selected = current.selected.takeIf { current.redoing }))
+    }
+
+    private fun end(capture: Capture) {
         synchronized(capture) {
             capture.submitted = true
             recording = null
         }
-        val current = state ?: return
-        set(current.copy(phase = VoicePhase.FINISHING, selected = current.selected.takeIf { current.redoing }))
+        app.scope.launch {
+            delay(500)
+            synchronized(capture) { capture.endMic(release = false) }
+        }
     }
 
     private suspend fun whisper(pcm: ByteArray, lang: String): String? {
@@ -649,6 +685,7 @@ class Voice(
         live?.dismissSelection()
         val text = live?.text ?: state?.heard.orEmpty()
         if (text.isBlank()) return problem("none")
+        if (confirm) return problem("error")
         val choices = live?.choices.orEmpty()
         finish()
         onText(text, choices, send)
@@ -685,6 +722,8 @@ class Voice(
         timeout = null
         rms = 0f
         live = null
+        capture = null
+        confirm = false
         val r = recognizer
         recognizer = null
         r?.let { runCatching { it.cancel() }; it.destroy() }
@@ -705,13 +744,28 @@ class Voice(
 
     fun close() = finish()
 
-    /** The words so far, before [close] in case they never reached a field. */
-    fun unfinished() = (live?.text ?: state?.heard.orEmpty()).trim()
+    /** The field is gone. Finish reading what was said, then [save] it. */
+    fun leave(save: (String) -> Unit) {
+        if (state == null) return
+        live?.dismissSelection()
+        val capture = capture
+        if (capture == null || pending?.isActive != true) {
+            val heard = live?.text ?: state?.heard.orEmpty()
+            finish()
+            return save(heard)
+        }
+        capture.leave = save
+        pending = null
+        if (recording === capture) end(capture)
+        finish()
+    }
 
     /** The app reset the field the draft is for. Keep listening, but leave
      * sending to the user: a web page may have moved the cursor elsewhere. */
     fun fieldReset() {
         cancelSend()
-        state?.let { set(it.copy(manualOnly = true)) }
+        val current = state ?: return
+        confirm = current.phase == VoicePhase.FINISHING
+        set(current.copy(manualOnly = true))
     }
 }

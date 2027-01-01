@@ -88,6 +88,12 @@ internal suspend fun <T : Any> hearSound(scope: CoroutineScope, pcm: ByteArray, 
     return withTimeout(hearingLimit(pcm.size)) { answer.await() }.getOrThrow()
 }
 
+/** Opening a model waits for whatever the service is reading. Not forever. */
+private suspend fun opens(model: () -> Boolean): Boolean {
+    val answer = App.instance.scope.async(Dispatchers.IO) { runCatching(model).getOrDefault(false) }
+    return withTimeoutOrNull(30_000) { answer.await() } == true
+}
+
 /** Loading, a queue behind another app, then twice real time. */
 internal fun hearingLimit(bytes: Int) = 45_000L + bytes / 32 * 2
 
@@ -120,7 +126,7 @@ internal class CohereSession(private val app: Context) : AutoCloseable {
         val intent = Intent("uk.ccez.whisper.SPEECH").setClassName(MODELS, "$MODELS.ModelsService")
         val service = ISpeech.Stub.asInterface(connect(intent) ?: return false) ?: return false
         val model = "cohere-nano"
-        if (!runCatching { service.state(model) == 0 && service.prepare(model) }.getOrDefault(false)) return false
+        if (!opens { service.state(model) == 0 && service.prepare(model) }) return false
         decode = { read, lang -> service.hear(read, lang, model, false)?.trim() }
         detectsSpeech = runCatching { DeviceModels.installed(app) }.getOrDefault(false)
         return true
@@ -136,7 +142,7 @@ internal class CohereSession(private val app: Context) : AutoCloseable {
         }
         val binder = connect(Intent(app, CohereService::class.java)) ?: return false
         val local = ICohere.Stub.asInterface(binder) ?: return false
-        if (!runCatching { local.prepare() }.getOrDefault(false)) return false
+        if (!opens { local.prepare() }) return false
         decode = local::hear
         return true
     }
@@ -147,11 +153,16 @@ internal class CohereSession(private val app: Context) : AutoCloseable {
             try {
                 return hearSound(App.instance.scope, pcm) { recognize(it, lang) }
             } catch (_: TimeoutCancellationException) {
+                // Don't wait as long again for every phrase.
+                decode = null
                 return null
             } catch (_: android.os.RemoteException) {
                 // Android may close the service for its memory. Open it again once.
+                val found = detectsSpeech
                 close()
                 if (attempt > 0 || !prepare()) return null
+                // The private decoder invents words in the silence this recording sends.
+                if (found && !detectsSpeech) { close(); return null }
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
@@ -165,5 +176,6 @@ internal class CohereSession(private val app: Context) : AutoCloseable {
         binding?.let { runCatching { app.unbindService(it) } }
         binding = null
         decode = null
+        detectsSpeech = false
     }
 }
