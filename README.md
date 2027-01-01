@@ -188,9 +188,13 @@ Backspace into a word to see spelling fixes. If a key above Space joined
 two words and nearby letters were mistyped, the bar can offer both words
 together. Tap the suggestion to replace the typo.
 
-In English, the middle choice favors `don't` for `dont` and `it's` at the
-start of a sentence. `Its` stays beside it. Typing `Id` offers both `I'd`
-and `ID`. With Autocorrect off, Space keeps what you typed. With it on,
+In English, typing `Its` at the start of a sentence puts `It's` in the
+middle, even if Keys learned `Its` before. Elsewhere, Keys favors `it's`
+unless the preceding word suggests a possessive. Both spellings stay
+one tap away. Space keeps `it` as typed.
+
+The middle choice also favors `don't` for `dont`. Typing `Id` offers both
+`I'd` and `ID`. With Autocorrect off, Space keeps what you typed. With it on,
 Backspace immediately after Space, or after the mark that ended the word,
 undoes the change for that word. Words in capitals keep their letters.
 

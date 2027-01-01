@@ -381,27 +381,51 @@ fn words_in_capitals_keep_their_letters() {
 fn english_its_depends_on_the_sentence() {
     let e = engine_with_next(&["en", "fr"]);
     let suggest = |word: &str, before: &str| e.suggest_in("en".into(), word.into(), before.into());
-    // A possessive used elsewhere shouldn't make the contraction disappear.
+    // Older keyboards learned the missing apostrophe, even at sentence starts.
     for _ in 0..3 {
         e.learn("en".into(), "on".into(), "its".into(), false);
+        e.learn("en".into(), "\n".into(), "Its".into(), false);
+        e.learn("en".into(), "think".into(), "its".into(), false);
+    }
+    let predict = |prev: &str| e.predict("en".into(), prev.into());
+    assert_eq!(predict("\n")[0], "It's");
+    assert_eq!(predict("think")[0], "it's");
+    assert_eq!(predict("on")[0], "its");
+    for before in ["I", "I think I"] {
+        let initial = suggest("I", before);
+        assert!(initial.words.iter().any(|w| w == "It's"));
+        assert!(!initial.words.iter().any(|w| w == "Its"));
     }
     for (typed, before, expected) in [("Its", "Its", "It's"), ("its", "its", "it's"), ("Its", "Oui. Its", "It's"),
-        ("Its", "Paris\nIts", "It's"), ("its", "I think its", "it's"), ("its", "Maybe its", "it's")] {
+        ("Its", "Paris\nIts", "It's"), ("its", "I think its", "it's"), ("its", "Maybe its", "it's"),
+        ("its", "Oui, its", "it's"), ("its", "if its", "it's"), ("its", "because its", "it's")] {
         let s = suggest(typed, before);
         assert_eq!(s.correction.as_deref(), Some(expected), "{before}");
         assert!(s.prefer_first);
-        assert_eq!(s.words[0], expected);
+        assert_eq!(&s.words[..2], [expected, typed]);
     }
-    for before in ["on its", "in its", "lost its", "Paris and its", "with its"] {
+    for before in ["on its", "in its", "lost its", "Paris and its", "with its", "at its", "has its", "wagging its"] {
         let s = suggest("its", before);
+        assert_eq!(&s.words[..2], ["its", "it's"], "{before}");
         assert!(!s.prefer_first);
         assert_eq!(s.correction, None, "{before}");
     }
+    assert_eq!(suggest("it's", "on it's").correction, None);
+    assert_eq!(suggest("it", "on it").correction, None);
+    assert_eq!(suggest("it", "on it").words[0], "its");
     assert_eq!(suggest("ITS", "ITS").correction, None);
     assert_eq!(suggest("It", "It").correction, None);
     assert_eq!(suggest("It", "It").words[0], "It's");
     assert!(!suggest("It", "It").prefer_first);
     assert!(suggest("Its", "Its").typed_known);
+    // Outside a clear clause opening, a repeated pair can change the default.
+    for _ in 0..2 {
+        assert_eq!(suggest("its", "Imagine its").correction.as_deref(), Some("it's"));
+        e.learn("en".into(), "Imagine".into(), "its".into(), true);
+    }
+    assert_eq!(suggest("its", "Imagine its").correction, None);
+    assert_eq!(predict("Imagine")[0], "its");
+    assert_eq!(suggest("Its", "Paris. Its").correction.as_deref(), Some("It's"));
     e.set_setting("typing.autocorrect".into(), "false".into()).unwrap();
     for (word, before, expected) in [("Its", "Its", "It's"), ("dont", "Why dont", "don't")] {
         let s = suggest(word, before);

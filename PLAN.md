@@ -17,8 +17,10 @@
 # Android English suggestions, 2026-12-31
 
 - Keep `dont` out of English predictions, including old learned counts.
-  Keep it in French. Favor `it's` at sentence starts and where the
-  next-word list predicts it. Offer `I'd` and `ID` together.
+  Keep it in French. Offer `I'd` and `ID` together.
+- Favor `it's` at sentence starts even with old counts for `Its`. Use
+  the previous word, repeated pairs and the built-in next-word list
+  to recognize possessives. Offer both spellings and leave `it` alone.
 - Generate the [English dictionary](docs/english.md) from ESDB and
   chat abbreviations. Use wordfreq for ranking only. Keep rare words
   in exact lookup and recognize regular plurals of listed and learned words.

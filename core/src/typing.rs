@@ -115,19 +115,52 @@ impl Lang {
         self.english && crate::plural::regular_stem(&word.to_ascii_lowercase()).is_some_and(|stem| self.knows(stem))
     }
 
+    /// Sentence starts and clear clause openings outweigh old counts from
+    /// keyboards that routinely accepted a missing apostrophe. Elsewhere a
+    /// repeated pair can teach us which spelling belongs after this word.
+    fn prefer_possessive(&self, key: &str, history: &History) -> bool {
+        let next = self.next.get(key).map(Vec::as_slice).unwrap_or_default();
+        if matches!(key, "\n" | "if" | "when" | "because" | "whether" | "that" |
+            "think" | "know" | "hope" | "guess" | "sure")
+            || next.iter().any(|w| w == "it's")
+        {
+            return false;
+        }
+        let possessive = history.priority("its").0;
+        let contraction = history.priority("it's").0;
+        if possessive != contraction {
+            return possessive > contraction;
+        }
+        // Each built-in row has only five entries. Other possessives are
+        // useful evidence too, especially after verbs like "lost".
+        matches!(key, "at" | "by" | "for" | "from" | "in" | "into" | "of" | "on" | "to" | "with" | "without" |
+            "has" | "had" | "have" | "use" | "uses" | "used" | "using" | "lost" | "needs" | "takes" | "makes")
+            || next.iter().any(|w| matches!(w.as_str(), "its" | "my" | "your" | "his" | "our" | "their"))
+    }
+
+    /// A learned spelling can reach the bar before the second letter.
+    fn restore_apostrophe(&self, word: &mut String, key: &str, history: &History) {
+        if matches!(word.as_str(), "its" | "Its") && !self.prefer_possessive(key, history) {
+            word.insert(2, '\'');
+        }
+    }
+
     /// The alternatives must stay together in the bar, including when
     /// autocorrect is off or the literal word is common in another language.
-    fn english_choices(&self, ctx: &Context, typed: &str, history: &History) -> &'static [&'static str] {
+    fn english_choices(&self, ctx: &Context, key: &str, typed: &str, history: &History) -> &'static [&'static str] {
         if !self.english {
             return &[];
         }
         // The same word can need different punctuation in different phrases.
         let after = |word: &str| history.priority(word).0;
         match typed {
-            "It" | "it" | "Its" | "its" if after("its") > after("it's") => &[],
-            "It" | "it" | "Its" | "its" if after("it's") > after("its") || ctx.sentence_start
-                || self.next.get(&fold(&ctx.prev)).is_some_and(|next| next.iter().any(|w| w == "it's")) => {
-                if typed.starts_with('I') { &["It's", "Its"] } else { &["it's", "its"] }
+            "It" | "it" | "Its" | "its" if ctx.has_context => {
+                match (self.prefer_possessive(key, history), typed.starts_with('I')) {
+                    (true, true) => &["Its", "It's"],
+                    (true, false) => &["its", "it's"],
+                    (false, true) => &["It's", "Its"],
+                    (false, false) => &["it's", "its"],
+                }
             }
             "ID" => &["ID", "I'd"],
             "Id" | "id" if after("id") > after("i'd") => &["ID", "I'd"],
@@ -179,6 +212,8 @@ pub fn fixes(lang: &str) -> HashMap<String, String> {
 pub struct Context {
     pub prev: String,
     pub sentence_start: bool,
+    /// The editor supplied the current word, even if punctuation precedes it.
+    pub has_context: bool,
     /// Lower case.
     pub near: HashSet<String>,
 }
@@ -194,8 +229,9 @@ impl Context {
         let para = head.rsplit(['\n', '\r', '\u{2029}']).next().unwrap_or("");
         let near = para.split(|c: char| !crate::text::is_word_char(c)).filter(|w| w.chars().count() >= 3).map(str::to_lowercase).collect();
         // An absent editor snapshot (suggest without context) isn't a new sentence.
-        let sentence_start = before.ends_with(typed) && crate::text::starts_sentence(head);
-        Context { prev, near, sentence_start }
+        let has_context = before.ends_with(typed);
+        let sentence_start = has_context && crate::text::starts_sentence(head);
+        Context { prev, near, sentence_start, has_context }
     }
 }
 
@@ -416,9 +452,9 @@ fn rank(lang: &Lang, others: &[&Lang], typed: &str, ctx: &Context, keys: &Neighb
     // A fix taken back (backspace after it) teaches the word as typed: trusted from then on.
     let literal_only = lang.literal_only(typed);
     let taught = !literal_only && lang.user.uses(typed) >= ACCEPT;
-    // Offer "it's" one key early, but keep "it" itself on space.
-    let choices = lang.english_choices(ctx, typed, &history);
-    let preferred = choices.first().filter(|_| !typed.eq_ignore_ascii_case("it"));
+    // Offer both spellings one key early. Keep "it" and a likely possessive on space.
+    let choices = lang.english_choices(ctx, &key, typed, &history);
+    let preferred = choices.first().filter(|w| !typed.eq_ignore_ascii_case("it") && !w.eq_ignore_ascii_case("its"));
     let prefer_first = literal_only || preferred.is_some();
     let fix = preferred.map(|w| w.to_string()).or_else(|| {
         lang.fixes.get(&typed.to_lowercase()).filter(|f| !taught && !lang.removed(f)).map(|f| with_case(typed, f))
@@ -456,7 +492,10 @@ fn rank(lang: &Lang, others: &[&Lang], typed: &str, ctx: &Context, keys: &Neighb
         if words.len() == 4 {
             break;
         }
-        let w = with_case(typed, word);
+        let mut w = with_case(typed, word);
+        if lang.english && ctx.has_context && matches!(typed, "i" | "I") {
+            lang.restore_apostrophe(&mut w, &key, &history);
+        }
         if !words.iter().any(|x| x.to_lowercase() == w.to_lowercase()) {
             words.push(w);
         }
@@ -1049,6 +1088,8 @@ pub fn predict(lang: &Lang, code: &str, prev: &str) -> Vec<String> {
         for w in &mut out {
             if w.eq_ignore_ascii_case("id") {
                 w.make_ascii_uppercase();
+            } else {
+                lang.restore_apostrophe(w, &key, &history);
             }
         }
     }
