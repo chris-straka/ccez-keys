@@ -25,6 +25,8 @@ val buildRustCore by tasks.registering(Exec::class) {
     coreInputs.forEach { inputs.files(coreDir.file(it).asFile) }
     inputs.dir(dataDir.dir("layouts"))
     inputs.file(dataDir.file("words/en.txt"))
+    // Another target folder has no library yet.
+    inputs.property("target", cargoTarget.absolutePath)
     inputs.file(dataDir.file("meanings.tsv"))
     outputs.dir(rustJniLibs)
     commandLine(
