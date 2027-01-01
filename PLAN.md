@@ -1,3 +1,15 @@
+# Android corrections on Space, 2027-01-01
+
+- Keep separate costs for matching a prefix and the entire word. Prefer
+  a missing letter, swap or doubled tap when it explains the input.
+  Consider competing endings and keep uncertain corrections tappable.
+- Use the previous word for close repairs in the active language. Preserve
+  repeated choices, explicit marks and undo. Require evidence for a split
+  even when two single words tie.
+- Share key geometry between correction and the typo benchmark. Include
+  short words, first-letter slips and extra taps. Count the slots left
+  after the literal input and the proposed correction are placed.
+
 # Android suggestions and word history, 2027-01-01
 
 - Preserve accents in next-word context, including personal pairs and

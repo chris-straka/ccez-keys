@@ -1054,6 +1054,72 @@ fn repeated_choices_disambiguate_nearby_fixes_and_an_undo_protects_the_original(
 }
 
 #[test]
+fn space_compares_whole_words_even_when_the_bar_completes_a_prefix() {
+    let e = engine_with_next(&["fr", "de", "es", "pl", "pt", "ru"]);
+    for (lang, typed, intended) in [
+        ("fr", "blessurs", "blessures"), ("es", "hacr", "hacer"),
+        ("de", "bauue", "baue"), ("pl", "plna", "plan"),
+    ] {
+        assert_eq!(fix(&e, lang, typed).as_deref(), Some(intended), "{typed}");
+    }
+    let s = e.suggest("es".into(), "msyo".into());
+    assert!(s.words.iter().any(|w| w == "mayor"));
+    assert_eq!(s.correction.as_deref(), Some("mayo"));
+    // A plausible plural, an extra key and two close endings need a tap.
+    for (lang, typed) in [("fr", "femms"), ("fr", "coupre"), ("pl", "wiel")] {
+        assert_eq!(fix(&e, lang, typed), None, "{typed}");
+    }
+    // Repeated use of an explicit spelling still wins over a repair.
+    e.learn("es".into(), "".into(), "hacr".into(), true);
+    assert_eq!(fix(&e, "es", "hacr"), None);
+}
+
+#[test]
+fn close_edits_use_the_previous_word_before_personal_history_is_available() {
+    let e = engine_with_next(&["de", "ru"]);
+    let after = |lang: &str, prev: &str, typed: &str| {
+        e.suggest_in(lang.into(), typed.into(), format!("{prev} {typed}")).correction
+    };
+    for (lang, prev, typed, expected) in [
+        ("de", "ich", "hae", "habe"), ("de", "sie", "hae", "hat"),
+        ("ru", "прошлом", "годв", "году"), ("ru", "три", "годв", "года"),
+        ("ru", "хочу", "быто", "быть"), ("ru", "нужно", "быто", "было"),
+    ] {
+        assert_eq!(after(lang, prev, typed).as_deref(), Some(expected), "{prev}");
+    }
+    assert_eq!(fix(&e, "de", "hae"), None);
+    assert_eq!(after("de", "ich.", "hae"), fix(&e, "de", "hae"));
+    assert_eq!(after("de", "ich", "hat"), None);
+    // The other startup dictionaries include a rare spelling of this
+    // German typo. It must not disable the German context.
+    for lang in ["en", "fr", "es"] {
+        let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../data/words/");
+        e.load_words(lang.into(), std::fs::read_to_string(format!("{root}{lang}.txt")).unwrap());
+    }
+    assert_eq!(after("de", "ich", "hae").as_deref(), Some("habe"));
+    for _ in 0..2 {
+        e.learn("de".into(), "sie".into(), "habe".into(), false);
+    }
+    assert_eq!(after("de", "sie", "hae").as_deref(), Some("habe"));
+    e.set_setting("typing.autocorrect".into(), "false".into()).unwrap();
+    assert_eq!(after("ru", "хочу", "быто"), None);
+}
+
+#[test]
+fn a_close_single_word_does_not_force_an_unrelated_join() {
+    let e = engine_with_next(&["fr", "pt"]);
+    for (lang, typed, expected, unwanted) in [
+        ("fr", "commenca", "commença", "comme ça"), ("pt", "mnos", "menos", "m-nos"),
+    ] {
+        let s = e.suggest(lang.into(), typed.into());
+        assert!(s.words.iter().any(|w| w == expected));
+        assert_ne!(s.correction.as_deref(), Some(unwanted));
+    }
+    assert_eq!(fix(&e, "fr", "lombre").as_deref(), Some("l'ombre"));
+    assert_eq!(fix(&e, "pt", "chamase").as_deref(), Some("chama-se"));
+}
+
+#[test]
 fn the_text_before_orders_suggestions() {
     let e = engine(&["de"]);
     let first = |before: &str, typed: &str| e.suggest_in("de".into(), typed.into(), format!("{before}{typed}")).words.first().cloned();

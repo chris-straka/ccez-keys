@@ -176,6 +176,12 @@ Accents distinguish words in these pairs. For example, `tu` and `tú`
 get separate Spanish predictions. Space can add missing accents and
 keeps the marks you typed.
 
+Swipe right on Space for the next language and left to go back. The
+active language uses the previous word to help settle close corrections.
+For example, German can read `ich hae` as `ich habe` and `sie hae` as
+`sie hat`. Repeated choices take priority. A longer completion can stay
+in the bar while Space accepts a closer spelling or keeps your input.
+
 If you undo an autocorrection with Backspace, only the spelling you
 restored gets credit, even at the start of a new sentence. Keys keeps
 the counts on your device and includes them in Keys backups. It skips

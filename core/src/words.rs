@@ -198,25 +198,34 @@ fn walk_to<T: Trie>(t: &T, folded: &str) -> Option<usize> {
 
 /// Which keys sit next to which, from a layout's letter rows.
 #[derive(Default, Clone)]
-pub struct Neighbours(HashMap<char, Vec<char>>, Vec<char>);
+pub struct Neighbours {
+    touching: HashMap<char, Vec<char>>,
+    over_space: Vec<char>,
+    separate: Vec<char>,
+}
 
 impl Neighbours {
-    /// Rows of letters; each row is shifted the way a phone keyboard
-    /// staggers them (second row by half a key, third by one and a half).
+    /// Match KeyboardView.placeKeys. Letter rows are centered. The last
+    /// stretches across the keyboard with Shift and Backspace at its ends.
     pub fn from_rows(rows: &[Vec<String>]) -> Self {
-        let offsets = [0.0f32, 0.5, 1.5, 2.0];
-        let mut at: Vec<(char, f32, f32)> = Vec::new();
+        let last = rows.len().saturating_sub(1);
+        let span = rows[..last].iter().map(Vec::len).max().unwrap_or(0).max(10) as f32;
+        let mut at = Vec::new();
         for (r, row) in rows.iter().enumerate() {
+            let width = if r == last { span / (row.len() + 3) as f32 } else { 1.0 };
+            let start = (span - row.len() as f32 * width) / 2.0;
             for (i, k) in row.iter().enumerate() {
                 if let Some(c) = k.chars().next() {
-                    at.push((c, i as f32 + offsets.get(r).copied().unwrap_or(0.0), r as f32));
+                    let left = start + i as f32 * width;
+                    at.push((c, r, left, left + width));
                 }
             }
         }
         let mut map: HashMap<char, Vec<char>> = HashMap::new();
-        for &(a, ax, ay) in &at {
-            for &(b, bx, by) in &at {
-                if a != b && (ax - bx).abs() <= 1.0 && (ay - by).abs() <= 1.0 {
+        for &(a, ay, left, right) in &at {
+            for &(b, by, x, end) in &at {
+                // Touching corners count. Allow for rounding in scaled rows.
+                if a != b && ay.abs_diff(by) <= 1 && x <= right + 0.00001 && left <= end + 0.00001 {
                     map.entry(a).or_default().push(b);
                 }
             }
@@ -229,31 +238,57 @@ impl Neighbours {
             .find(|r| r.len() >= 5)
             .map(|r| r[2..r.len() - 1].iter().filter_map(|k| k.chars().next()).filter(|c| c.is_alphabetic()).collect())
             .unwrap_or_default();
-        Neighbours(map, over_space)
+        let separate = map.keys().copied().filter(|c| {
+            let key = c.to_string();
+            fold(&key) != key
+        }).collect();
+        Neighbours { touching: map, over_space, separate }
     }
 
     /// A thumb going for space lands on this letter often enough ("thisbis").
     pub fn over_space(&self, c: char) -> bool {
-        self.1.contains(&c)
+        self.over_space.contains(&c)
     }
 
     pub(crate) fn near(&self, a: char, b: char) -> bool {
-        self.0.get(&a).is_some_and(|v| v.contains(&b))
+        self.adjacent(a).contains(&b)
+    }
+
+    pub fn adjacent(&self, key: char) -> &[char] {
+        self.touching.get(&key).map_or(&[], Vec::as_slice)
+    }
+
+    // The trie folds й to и, but a slip from ф to й must use the
+    // location of й. Only revisit actual one-key substitutions.
+    fn substitution(&self, typed: &str, word: &str) -> Option<f32> {
+        let mut input = typed.nfc().flat_map(char::to_lowercase);
+        let mut cost = None;
+        for target in word.nfc().flat_map(char::to_lowercase) {
+            let tap = input.next()?;
+            if target == tap { continue; }
+            if cost.is_some() || !(self.separate.contains(&target) || self.separate.contains(&tap)) {
+                return None;
+            }
+            cost = Some(if self.near(target, tap) { SLIP } else { 1.0 });
+        }
+        if input.next().is_none() { cost } else { None }
     }
 }
 
 /// Edit costs. One whole edit is 1.0.
 pub(crate) const SLIP: f32 = 0.55; // a neighbouring key
-const SWAP: f32 = 0.7; // two letters the wrong way round
-const DOUBLED: f32 = 0.5; // a letter typed twice ("helllo")
+pub(crate) const SWAP: f32 = 0.7; // two letters the wrong way round
+pub(crate) const DOUBLED: f32 = 0.5; // a letter typed twice ("helllo")
 const UNDOUBLED: f32 = 0.5; // a double letter typed once ("admited", "realy")
 const MARK: f32 = 0.3; // a left-out apostrophe or hyphen ("jai" for "j'ai")
 
 #[derive(Clone, Copy, Debug)]
 pub struct Cand {
     pub id: u32,
-    /// The cost of reading the whole typed word as this word.
+    /// Cheapest match for the bar, possibly only the prefix.
     pub cost: f32,
+    /// Cost of the entire word. Infinite outside the search radius.
+    pub whole_cost: f32,
     /// True when this is a longer word that starts like what's typed.
     pub completion: bool,
 }
@@ -420,6 +455,16 @@ impl Lexicon {
             walk.visit(0, &mut rows, &mut path, f32::INFINITY);
         }
         let mut out: Vec<Cand> = found.into_values().collect();
+        if !keys.separate.is_empty() {
+            for c in &mut out {
+                if !c.completion && (c.cost == SLIP || c.cost == 1.0)
+                    && let Some(cost) = keys.substitution(typed, &self.entries[c.id as usize].word)
+                {
+                    c.cost = cost;
+                    c.whole_cost = cost;
+                }
+            }
+        }
         out.sort_by(|a, b| a.cost.partial_cmp(&b.cost).unwrap_or(Ordering::Equal));
         out
     }
@@ -477,10 +522,14 @@ struct Walk<'a> {
 }
 
 impl Walk<'_> {
-    fn keep(&mut self, c: Cand) {
-        let e = self.found.entry(c.id).or_insert(c);
-        if c.cost < e.cost {
-            *e = c;
+    fn keep(&mut self, id: u32, cost: f32, completion: bool) {
+        let e = self.found.entry(id).or_insert(Cand { id, cost, completion, whole_cost: f32::INFINITY });
+        if !completion {
+            e.whole_cost = cost;
+        }
+        if cost < e.cost || cost == e.cost && !completion {
+            e.cost = cost;
+            e.completion = completion;
         }
     }
 
@@ -491,7 +540,7 @@ impl Walk<'_> {
         let whole = row[n];
         if whole <= self.max {
             for &id in self.trie.ends(node) {
-                self.keep(Cand { id, cost: whole, completion: false });
+                self.keep(id, whole, false);
             }
         }
         // Everything typed reads as the start of this path: offer the
@@ -501,7 +550,7 @@ impl Walk<'_> {
             best_prefix = whole;
             for id in self.lex.top_under(self.trie, node, self.completions) {
                 if self.lex.entries[id as usize].folded_len as usize > n {
-                    self.keep(Cand { id, cost: whole, completion: true });
+                    self.keep(id, whole, true);
                 }
             }
         }

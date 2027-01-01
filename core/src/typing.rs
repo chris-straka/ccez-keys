@@ -8,7 +8,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use serde::{Deserialize, Serialize};
 use unicode_normalization::UnicodeNormalization;
 
-use crate::words::{Lexicon, Neighbours, SLIP, fold, with_case};
+use crate::words::{DOUBLED, Lexicon, Neighbours, SLIP, SWAP, fold, with_case};
 
 /// Times a word the lists lack must be typed (and kept) before it's trusted.
 pub const ACCEPT: u32 = 2;
@@ -17,6 +17,8 @@ const EDIT_WEIGHT: f32 = 3.0;
 const COMPLETION_PENALTY: f32 = 0.4;
 /// Each edit past the first, on top of EDIT_WEIGHT.
 const FAR_WEIGHT: f32 = 3.0;
+const CLEAR: f32 = 0.5;
+const REPAIR_BONUS: f32 = 1.0;
 
 #[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -589,7 +591,7 @@ fn rank(lang: &Lang, others: &[&Lang], typed: &str, ctx: &Context, keys: &Neighb
             // Each edit past the first counts far more: one slip from a rarer word beats
             // two from a very common one ("foood" → food, not for; "κάτιι" → κάτι, not και).
             let score = e.logf - EDIT_WEIGHT * c.cost - FAR_WEIGHT * (c.cost - 1.0).max(0.0) - if c.completion { COMPLETION_PENALTY } else { 0.0 };
-            Scored { score, logf: e.logf, cost: c.cost, completion: c.completion, word: &e.word }
+            Scored { score, logf: e.logf, cost: c.cost, whole_cost: c.whole_cost, completion: c.completion, word: &e.word }
         })
         .filter(|c| !lang.removed(c.word))
         .collect();
@@ -742,11 +744,20 @@ fn rank(lang: &Lang, others: &[&Lang], typed: &str, ctx: &Context, keys: &Neighb
                 fixable.retain(|c| !same(c) || keeps_marks(typed, c.word, false));
             }
         }
-        let single = correct(typed, n, own, other, &fixable, &history);
         let mid_word = scored.first().is_some_and(|c| c.completion && c.word.chars().count() >= n + 2);
+        if !typed_known && n >= 3 && !mid_word && !joined.as_ref().is_some_and(|j| j.sure) {
+            rank_repairs(typed, n, &mut fixable);
+        }
+        let usual = if ctx.has_context && !ctx.sentence_start {
+            lang.following(&key).and_then(|row| row.first()).map(String::as_str)
+        } else { None };
+        let single = correct(typed, n, own, other, &fixable, &history, usual);
         match &joined {
-            // Over a fix to one word only when far likelier ("jesuis": je suis, not Jésus).
-            Some(j) if j.sure && !mid_word && (single.is_none() || best.is_some_and(|b| j.score >= b + JOIN_MARGIN)) => Some(j.word.clone()),
+            // A close call between single words isn't evidence for a split.
+            // Keep a known pair with just a missing separator eligible.
+            Some(j) if j.sure && !mid_word && (best.is_none_or(|b| j.score >= b + JOIN_MARGIN)
+                || single.is_none() && (best.is_some_and(|b| j.score > b - JOIN_MARGIN)
+                    || same_letters(typed, &j.word.replace(' ', "")))) => Some(j.word.clone()),
             // Two words far likelier, though not sure enough to put in: left as typed
             // ("quilfait" isn't "quittait"), the two words first in the bar.
             Some(j) if best.is_some_and(|b| j.score >= b + JOIN_MARGIN) => None,
@@ -856,6 +867,7 @@ fn join(lang: &Lang, typed: &str, keys: &Neighbours) -> Option<Joined> {
         for mark in ['-', '\''] {
             if let Some((w, la)) = &wa
                 && *la > listed
+                && w.chars().count() >= 2
                 && let Some(piece) = j.after.get(&format!("{mark}{fb}"))
             {
                 keep(format!("{w}{piece}"), la - EDIT_WEIGHT * JOIN_COST - PIECE, *la > common);
@@ -1004,8 +1016,63 @@ struct Scored<'a> {
     score: f32,
     logf: f32,
     cost: f32,
+    whole_cost: f32,
     completion: bool,
     word: &'a str,
+}
+
+// Space can prefer a single repair that keeps the letters: restore a
+// missing letter before the end, undo a swap or collapse a doubled tap.
+// Never use the bonus to displace a match missing just its accents or mark.
+fn rank_repairs(typed: &str, n: usize, scored: &mut [Scored]) {
+    if scored.iter().any(|c| c.whole_cost <= JOIN_COST) {
+        return;
+    }
+    // A swap and one extra key can give the same input. Don't turn a
+    // close call between those readings into an automatic replacement.
+    let extra = scored.iter().find(|c| c.whole_cost == 1.0 && c.word.chars().count() + 1 == n).map(|c| c.score);
+    let mut changed = false;
+    let mut simple = f32::NEG_INFINITY;
+    for c in scored.iter_mut().filter(|c| c.whole_cost <= 1.0) {
+        let len = c.word.chars().count();
+        let inserted = len == n + 1 && c.word.chars().all(char::is_alphabetic) && {
+            let mut letters = c.word.chars().flat_map(char::to_lowercase);
+            typed.chars().flat_map(char::to_lowercase).all(|x| letters.any(|y| x == y)) && letters.next().is_none()
+        };
+        let swap = c.whole_cost == SWAP && extra.is_none_or(|score| (score - c.score).abs() >= CLEAR);
+        let repeated = c.whole_cost == DOUBLED && len + 1 == n;
+        if inserted || swap || repeated {
+            c.score += REPAIR_BONUS;
+            changed = true;
+        }
+        if inserted || c.whole_cost <= SWAP {
+            simple = simple.max(c.score);
+        }
+    }
+    // A cheap fuzzy prefix can hide a second edit ("msyo" matches the
+    // start of "mayor"). Charge for the ending against a credible single
+    // edit ("mayo"). Leave isolated two-error repairs available.
+    for c in scored.iter_mut().filter(|c| c.completion && c.whole_cost > 1.0 && c.word.chars().count() == n + 1) {
+        let overlap = if c.whole_cost > edit_limit(n) { REPAIR_BONUS + CLEAR } else { CLEAR };
+        if c.score <= simple + overlap {
+            c.score = c.logf - EDIT_WEIGHT * c.whole_cost - FAR_WEIGHT * (c.whole_cost - 1.0);
+            c.cost = c.whole_cost;
+            c.completion = false;
+            changed = true;
+        }
+    }
+    if changed {
+        scored.sort_by(|a, b| b.score.total_cmp(&a.score));
+    }
+}
+
+fn edit_limit(n: usize) -> f32 {
+    match n {
+        0..=2 => JOIN_COST,
+        3..=4 => 1.0,
+        5..=7 => 1.6,
+        _ => 2.0,
+    }
 }
 
 /// About the 5000th commonest word.
@@ -1064,7 +1131,7 @@ fn own_logf(lang: &Lang, typed: &str) -> Option<f32> {
 /// in. A word common there ("the" while on French) changes only to a
 /// spelling about as common here or more ("deja" → déjà, though "deja"
 /// is Spanish too).
-fn correct(typed: &str, n: usize, own: Option<f32>, other: Option<f32>, scored: &[Scored], history: &History) -> Option<String> {
+fn correct(typed: &str, n: usize, own: Option<f32>, other: Option<f32>, scored: &[Scored], history: &History, usual: Option<&str>) -> Option<String> {
     let pick = |w: &str| Some(with_case(typed, w)).filter(|w| w != typed);
     // Blocked only when the other language's word is clearly the commoner
     // ("the" over "thé"); near-equal ones go to the language being typed
@@ -1107,19 +1174,14 @@ fn correct(typed: &str, n: usize, own: Option<f32>, other: Option<f32>, scored: 
             if blocked(best.logf) || (elsewhere && best.cost > 0.3) {
                 return None;
             }
-            let limit: f32 = match n {
-                1..=2 => 0.3,
-                3..=4 => 1.0,
-                5..=7 => 1.6,
-                // A long word has room for two whole slips ("enviorment", "accomadation").
-                _ => 2.0,
-            };
+            let limit = edit_limit(n);
             // Use what the owner keeps (including accepted corrections) to
             // choose between equally close fixes. Never make a more distant
             // edit, interrupt a completion or change a known word for this.
             let mut preferred = best;
             let mut priority = (0, 0);
-            if other.is_none() && !best.completion && best.cost <= limit.min(1.0) {
+            let close = !elsewhere && !best.completion && best.cost <= limit.min(1.0);
+            if close && (other.is_none() || usual.is_some()) {
                 for c in scored.iter().filter(|c| !c.completion && c.cost == best.cost) {
                     let weight = history.priority(c.word);
                     if weight > priority {
@@ -1128,16 +1190,30 @@ fn correct(typed: &str, n: usize, own: Option<f32>, other: Option<f32>, scored: 
                     }
                 }
             }
+            // A strong previous-word match can settle a close tie without
+            // personal history. Compare like edits, including substitutions
+            // on either side of the boundary between neighbouring keys.
+            let context = usual.filter(|_| close && priority == (0, 0) && best.cost > JOIN_COST).and_then(|word| {
+                let expected = spelling_key(word);
+                scored.iter().take_while(|c| best.score - c.score <= AFTER_USUAL).find(|c| {
+                    let substitution = best.cost == SLIP && c.cost == 1.0 && c.word.chars().count() == n;
+                    !c.completion && (c.cost == best.cost || substitution) && spelling_key(c.word) == expected
+                })
+            });
+            if let Some(c) = context {
+                preferred = c;
+            }
             // A personal lead settles equal edits in either dictionary order.
             // Keep the original confidence margin against other edits.
-            let margin = if best.cost > 1.6 { FAR_CLEAR } else { 0.5 };
+            let margin = if best.cost > 1.6 { FAR_CLEAR } else { CLEAR };
             let lower = preferred.word.to_lowercase();
             for c in scored.iter().take_while(|c| preferred.score - c.score < margin) {
-                if c.completion || c.cost > limit || c.word.to_lowercase() == lower {
+                if c.completion && (best.whole_cost <= JOIN_COST || c.word.chars().count() != n + 1 || c.whole_cost > limit)
+                    || c.cost > limit || c.word.to_lowercase() == lower {
                     continue;
                 }
                 let rival = if c.cost == best.cost {
-                    priority == (0, 0) || history.priority(c.word) >= priority
+                    context.is_none() && (priority == (0, 0) || history.priority(c.word) >= priority)
                 } else {
                     best.score - c.score < margin
                 };
