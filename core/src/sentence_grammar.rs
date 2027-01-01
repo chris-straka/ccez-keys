@@ -13,8 +13,100 @@ fn parts(text: &str) -> Vec<String> {
     text.to_lowercase().split(['\'', '’']).filter(|p| !p.is_empty()).map(str::to_owned).collect()
 }
 
+/// "en entrant" as one unit, with UTF-16 offsets in the line.
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct GerundPhrase {
+    pub text: String,
+    pub start: u32,
+    pub en: String,
+    pub en_start: u32,
+    pub verb: String,
+    pub verb_start: u32,
+}
+
+/// The phrase's English, from what each half means in this sentence. Empty
+/// when they don't join ("en courant" is just "running").
+#[uniffi::export]
+pub fn gerund_gloss(en: String, verb: String) -> String {
+    let en = en.trim().to_lowercase();
+    let verb = verb.trim();
+    let doing = verb.split_whitespace().next().is_some_and(|w| w.len() > 4 && w.ends_with("ing"));
+    if doing && matches!(en.as_str(), "while" | "by" | "when" | "upon" | "on" | "through" | "without") {
+        format!("{en} {verb}")
+    } else {
+        String::new()
+    }
+}
+
+/// Where a form stands as a word of its own: "en" in "Il entend en entrant"
+/// is not the start of "entend". Falls back to any match, for writing
+/// without spaces. UTF-16, or -1.
+#[uniffi::export]
+pub fn form_start(line: String, form: String) -> i32 {
+    if form.is_empty() {
+        return -1;
+    }
+    let chars: Vec<char> = line.chars().collect();
+    let want: Vec<char> = form.chars().collect();
+    let same = |a: char, b: char| a == b || a.to_lowercase().eq(b.to_lowercase())
+        || matches!((a, b), ('\'', '’') | ('’', '\''));
+    let found = || (0..(chars.len() + 1).saturating_sub(want.len()))
+        .filter(|&i| want.iter().zip(&chars[i..]).all(|(a, b)| same(*a, *b)));
+    let letter = |c: Option<&char>| c.is_some_and(|c| c.is_alphanumeric());
+    let alone = |&i: &usize| !(i > 0 && letter(chars.get(i - 1))) && !letter(chars.get(i + want.len()));
+    found().find(alone).or_else(|| found().next())
+        .map_or(-1, |i| chars[..i].iter().map(|c| c.len_utf16() as i32).sum())
+}
+
 #[uniffi::export]
 impl Engine {
+    /// Every gerund in the line, so a tap on either half can show the whole.
+    pub fn sentence_gerunds(&self, lang: String, line: String) -> Vec<GerundPhrase> {
+        if lang != "fr" {
+            return Vec::new();
+        }
+        let tokens = self.learn.tokens(&lang, &line);
+        let mut starts = Vec::with_capacity(tokens.len());
+        let mut at = 0;
+        for t in &tokens {
+            starts.push(at);
+            at += t.text.encode_utf16().count() as u32;
+        }
+        (0..tokens.len()).filter_map(|i| {
+            let verb = gerund_verb(&tokens, i, |v| self.participle(v))?;
+            Some(GerundPhrase {
+                text: tokens[i..=verb].iter().map(|t| t.text.as_str()).collect(),
+                start: starts[i],
+                en: tokens[i].text.clone(),
+                en_start: starts[i],
+                verb: tokens[verb].text.clone(),
+                verb_start: starts[verb],
+            })
+        }).collect()
+    }
+
+    /// Grammar for a card that shows its sentence. The form in the line
+    /// decides ("retire" is the present, not the infinitive). What belongs to
+    /// the word itself, such as gender or transitivity, comes from the heading.
+    pub fn prompt_grammar(&self, lang: String, line: String, form: String, word: String, heading: Vec<String>) -> Vec<String> {
+        let Ok(start) = u32::try_from(form_start(line.clone(), form.clone())) else { return heading };
+        let same = form.to_lowercase() == word.to_lowercase();
+        let mut labels = self.sentence_grammar(lang, line, start, word);
+        if labels.is_empty() && same {
+            return heading;
+        }
+        const GENDER: [&str; 3] = ["masculine", "feminine", "neuter"];
+        let gendered = labels.iter().any(|l| GENDER.contains(&l.as_str()));
+        for label in heading {
+            let own = matches!(label.as_str(), "transitive" | "intransitive" | "reflexive" | "noun")
+                || GENDER.contains(&label.as_str()) && !gendered;
+            if own && !labels.contains(&label) {
+                labels.push(label);
+            }
+        }
+        labels
+    }
+
     /// `start` is the word's UTF-16 offset in the line. `head` is the
     /// dictionary word the sentence lookup settled on, or "" while unknown.
     /// Empty when the sentence can't decide between two readings.
@@ -26,7 +118,7 @@ impl Engine {
             at += t.text.encode_utf16().count() as u32;
             here == start && t.word
         }) else { return Vec::new() };
-        if lang == "fr" && gerund(&tokens, i, |verb| self.learn.card(&lang, verb, "").is_some_and(|c| is_participle(&c))) {
+        if lang == "fr" && gerund(&tokens, i, |v| self.participle(v)) {
             return vec!["gerund".into()];
         }
         // Asking for the headword would return its own entry, without the form.
@@ -34,32 +126,49 @@ impl Engine {
     }
 }
 
-/// The participle half of a dictionary note, whichever way it is worded.
-fn is_participle(card: &Card) -> bool {
-    card.meanings.iter().filter_map(|m| dictionary_form(m)).any(|(form, _)| form.contains("present participle"))
+impl Engine {
+    fn participle(&self, verb: &str) -> bool {
+        self.learn.card("fr", verb, "").is_some_and(|card| {
+            card.meanings.iter().filter_map(|m| dictionary_form(m)).any(|(form, _)| form.contains("present participle"))
+        })
+    }
 }
 
 /// Both halves of "en entrant" are the gerund, so either one shows it.
 fn gerund(tokens: &[StripWord], i: usize, participle: impl Fn(&str) -> bool) -> bool {
-    // After an elided pronoun it is the pronoun "en" ("s'en allant"), but
-    // "qu'en entrant" still opens a gerund.
-    let is_en = |i: usize| {
-        let mut before = tokens[..i].iter().filter(|t| t.word).flat_map(|t| parts(&t.text)).collect::<Vec<_>>();
-        let mut own = parts(&tokens[i].text);
-        if own.pop().as_deref() != Some("en") { return false }
-        before.append(&mut own);
-        !before.last().is_some_and(|p| matches!(p.as_str(), "s" | "m" | "t" | "n" | "l" | "d" | "j" | "y"))
-    };
-    let between = |parts: &[String]| parts.iter().all(|p| BETWEEN.contains(&p.as_str()));
-    let gap = |t: &StripWord| if t.word { between(&parts(&t.text)) } else { t.text.chars().all(|c| c.is_whitespace() || matches!(c, '\'' | '’')) };
-    let verb = |t: &StripWord| {
-        let mut parts = if t.word { parts(&t.text) } else { Vec::new() };
-        parts.pop().is_some_and(|v| v.ends_with("ant") && between(&parts) && participle(&v))
-    };
-    if is_en(i) {
-        return tokens[i + 1..].iter().find(|t| !gap(t)).is_some_and(verb);
+    if gerund_verb(tokens, i, &participle).is_some() {
+        return true;
     }
-    verb(&tokens[i]) && (0..i).rev().find(|&j| is_en(j) || !gap(&tokens[j])).is_some_and(is_en)
+    // Nearest "en" first. Anything but a pronoun between ends the search.
+    (0..i).rev().take_while(|&j| between(&tokens[j]) || opens(tokens, j)).any(|j| gerund_verb(tokens, j, &participle) == Some(i))
+}
+
+/// The participle that the "en" at `i` opens, if it opens one.
+fn gerund_verb(tokens: &[StripWord], i: usize, participle: impl Fn(&str) -> bool) -> Option<usize> {
+    if !opens(tokens, i) {
+        return None;
+    }
+    let j = (i + 1..tokens.len()).find(|&j| !between(&tokens[j]))?;
+    let mut verb = if tokens[j].word { parts(&tokens[j].text) } else { return None };
+    let last = verb.pop()?;
+    (last.ends_with("ant") && verb.iter().all(|p| BETWEEN.contains(&p.as_str())) && participle(&last)).then_some(j)
+}
+
+/// A gap or pronoun that may stand inside the phrase.
+fn between(t: &StripWord) -> bool {
+    if t.word { parts(&t.text).iter().all(|p| BETWEEN.contains(&p.as_str())) }
+    else { t.text.chars().all(|c| c.is_whitespace() || matches!(c, '\'' | '’')) }
+}
+
+/// "en" the preposition. After an elided pronoun it is the pronoun ("s'en
+/// allant"), but "qu'en entrant" still opens a gerund.
+fn opens(tokens: &[StripWord], i: usize) -> bool {
+    let mut own = if tokens[i].word { parts(&tokens[i].text) } else { return false };
+    if own.pop().as_deref() != Some("en") {
+        return false;
+    }
+    let before = own.pop().or_else(|| tokens[..i].iter().rev().find(|t| t.word).and_then(|t| parts(&t.text).pop()));
+    !before.is_some_and(|p| matches!(p.as_str(), "s" | "m" | "t" | "n" | "l" | "d" | "j" | "y"))
 }
 
 fn labels(lang: &str, text: &str, head: &str, mut card: Card) -> Vec<String> {
@@ -171,6 +280,51 @@ manteau	["",[["noun","m",["coat"]]],[]]
             assert!(g(line, word, 0).is_empty(), "{line}");
         }
         assert_eq!(g("Il en parlait, mangeant.", "mangeant", 0), ["present participle"]);
+    }
+
+    #[test]
+    fn a_gerund_is_one_phrase_with_one_meaning() {
+        let e = engine("phrase", "fr", FRENCH);
+        let phrases = |line: &str| e.sentence_gerunds("fr".into(), line.into()).into_iter()
+            .map(|p| (p.text, p.start, p.verb, p.verb_start)).collect::<Vec<_>>();
+        assert_eq!(phrases("Il retire son manteau en entrant."), [("en entrant".into(), 22, "entrant".into(), 25)]);
+        assert_eq!(phrases("🙂 En se levant, il lit en mangeant."),
+            [("En se levant".into(), 3, "levant".into(), 9), ("en mangeant".into(), 24, "mangeant".into(), 27)]);
+        assert!(phrases("Il en parlait, mangeant.").is_empty());
+        let gloss = |en: &str, verb: &str| gerund_gloss(en.into(), verb.into());
+        assert_eq!(gloss("while", "coming in"), "while coming in");
+        assert_eq!(gloss("By", "working"), "by working");
+        assert_eq!(gloss("at a run", "running"), "");
+        assert_eq!(gloss("while", "enter"), "");
+        assert_eq!(gloss("while", "sing"), "");
+    }
+
+    #[test]
+    fn a_form_is_found_as_a_whole_word() {
+        let at = |line: &str, form: &str| form_start(line.into(), form.into());
+        assert_eq!(at("Il entend son ami en entrant.", "en"), 18);
+        assert_eq!(at("🙂 En entrant.", "en"), 3);
+        assert_eq!(at("저는 한국에 가요.", "한국"), 3);
+        assert_eq!(at("私は猫が好き。", "猫"), 2);
+        assert_eq!(at("Il l’ouvre.", "l'ouvre"), 3);
+        assert_eq!(at("Il part.", "venir"), -1);
+        assert_eq!(at("Il part.", ""), -1);
+    }
+
+    #[test]
+    fn a_sentence_card_describes_the_form_in_its_line() {
+        let e = engine("prompt", "fr", FRENCH);
+        let g = |line: &str, form: &str, word: &str, heading: &[&str]| e.prompt_grammar("fr".into(), line.into(), form.into(), word.into(),
+            heading.iter().map(|s| s.to_string()).collect());
+        let line = "Il retire son manteau en entrant.";
+        assert_eq!(g(line, "retire", "retirer", &["infinitive", "transitive"]), ["singular", "present", "transitive"]);
+        assert_eq!(g(line, "en", "en", &["preposition", "pronoun"]), ["gerund"]);
+        assert_eq!(g(line, "manteau", "manteau", &["masculine", "noun"]), ["masculine", "noun"]);
+        assert_eq!(g("Les maisons.", "maisons", "maison", &["feminine", "noun"]), ["plural", "feminine", "noun"]);
+        assert_eq!(g(line, "son", "son", &["masculine"]), ["masculine"]);
+        // An unlisted form never claims to be the infinitive.
+        assert!(g("Il chantonne.", "chantonne", "chantonner", &["infinitive"]).is_empty());
+        assert_eq!(g("", "", "manger", &["infinitive"]), ["infinitive"]);
     }
 
     #[test]
