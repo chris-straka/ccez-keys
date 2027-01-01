@@ -9,6 +9,7 @@ pub mod convert;
 pub mod gloss;
 mod home;
 mod senses;
+mod sentence_grammar;
 pub mod layout;
 pub mod learn;
 pub mod log;
