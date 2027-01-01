@@ -435,7 +435,7 @@ fn backup(dir: &std::path::Path) -> Result<String, String> {
         .output()
         .map_err(|e| format!("adb didn't run: {e}"))?;
     let body = String::from_utf8_lossy(&out.stdout).into_owned();
-    let v: serde_json::Value = serde_json::from_str(&body).map_err(|_| format!("the keyboard didn't send a backup: {}", body.chars().take(200).collect::<String>()))?;
+    let v: serde_json::Value = serde_json::from_str(&body).map_err(|_| "the keyboard didn't send a valid backup")?;
     if v.get("ccez-keys-backup").and_then(|n| n.as_i64()) != Some(1) {
         return Err("not a ccez-keys backup".into());
     }

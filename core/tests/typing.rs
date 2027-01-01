@@ -48,8 +48,23 @@ fn fix(e: &Engine, lang: &str, typed: &str) -> Option<String> {
 fn french_accents_come_back() {
     let e = engine(&["fr"]);
     assert_eq!(fix(&e, "fr", "deja").as_deref(), Some("déjà"));
+    assert_eq!(fix(&e, "fr", "déja").as_deref(), Some("déjà"));
+    assert_eq!(fix(&e, "fr", "faigué").as_deref(), Some("fatigué"));
+    assert_eq!(fix(&e, "fr", "fiidèle").as_deref(), Some("fidèle"));
+    assert_eq!(fix(&e, "fr", "éécole").as_deref(), Some("école"));
     assert_eq!(fix(&e, "fr", "tres").as_deref(), Some("très"));
     assert_eq!(fix(&e, "fr", "francais").as_deref(), Some("français"));
+}
+
+#[test]
+fn explicit_accents_stay_on_their_letters() {
+    let e = engine(&["fr", "es"]);
+    // Same mark count, different mark or letter. A slip can also remove a mark.
+    for (lang, typed) in [("fr", "prés"), ("fr", "pre\u{301}s"), ("es", "rió"),
+        ("es", "tituló"), ("es", "cuñado"), ("es", "comí")] {
+        assert_eq!(fix(&e, lang, typed), None, "{typed}");
+    }
+    assert!(e.suggest("fr".into(), "prés".into()).words.iter().any(|w| w == "près"));
 }
 
 #[test]
@@ -126,13 +141,15 @@ fn spanish_and_english() {
 #[test]
 fn own_words_stop_being_corrected() {
     let e = engine(&["fr"]);
-    assert!(fix(&e, "fr", "Tchoupi").is_some() || true);
-    e.learn("fr".into(), "".into(), "Tchoupi".into(), false);
-    e.learn("fr".into(), "".into(), "Tchoupi".into(), false);
-    assert_eq!(fix(&e, "fr", "Tchoupi"), None);
+    assert_eq!(fix(&e, "fr", "bonjoru").as_deref(), Some("bonjour"));
+    e.learn("fr".into(), "".into(), "bonjoru".into(), false);
+    assert_eq!(fix(&e, "fr", "bonjoru").as_deref(), Some("bonjour"));
+    e.learn("fr".into(), "".into(), "bonjoru".into(), false);
+    assert_eq!(fix(&e, "fr", "bonjoru"), None);
     // Undoing a correction trusts the word at once.
-    e.learn("fr".into(), "".into(), "ptdr".into(), true);
-    assert_eq!(fix(&e, "fr", "ptdr"), None);
+    assert_eq!(fix(&e, "fr", "maisom").as_deref(), Some("maison"));
+    e.learn("fr".into(), "".into(), "maisom".into(), true);
+    assert_eq!(fix(&e, "fr", "maisom"), None);
 }
 
 #[test]
@@ -150,6 +167,122 @@ fn sentence_starts_learn_separately_from_other_words() {
     assert!(e.predict("fr".into(), "".into()).is_empty());
     assert!(!e.remove_word("fr".into(), "Bonjour".into()));
     assert_eq!(first("fr"), ["Bonjour", "je", "tu"]);
+}
+
+#[test]
+fn accent_sensitive_context_survives_reordering_and_reload() {
+    let e = engine_with_next(&["fr", "es"]);
+    let next = |l: &str, word: &str| e.predict(l.into(), word.into());
+    for (lang, previous, want) in [
+        ("fr", "a", "été"), ("fr", "À", "la"), ("fr", "a\u{300}", "la"),
+        ("fr", "ou", "pas"), ("fr", "où", "est"),
+        ("es", "tu", "padre"), ("es", "Tú", "eres"), ("es", "el", "mundo"), ("es", "él", "es"),
+    ] {
+        assert_eq!(next(lang, previous)[0], want);
+    }
+    let rows = "tú\teres no\ntu\tpadre madre\nél\tes\nel\tmundo";
+    for table in [rows.to_string(), rows.lines().rev().collect::<Vec<_>>().join("\n")] {
+        assert_eq!(e.load_next("es".into(), table), 4);
+        assert_eq!(next("es", "tu")[0], "padre");
+        assert_eq!(next("es", "tú")[0], "eres");
+    }
+    for (a, b) in [("él", "quiere"), ("el", "queso")] {
+        for _ in 0..4 { e.learn("es".into(), a.into(), b.into(), false); }
+    }
+    assert!(e.unload("es".into()));
+    e.load_words("es".into(), include_str!("../../data/words/es.txt").into());
+    e.load_next("es".into(), rows.into());
+    for (a, b) in [("él", "quiere"), ("el", "queso")] {
+        assert_eq!(next("es", a)[0], b);
+        assert_eq!(e.suggest_in("es".into(), "qu".into(), format!("{a} qu")).words[0], b);
+    }
+    e.load_words("vi".into(), "tôi\ntối\ntồi".into());
+    e.load_next("vi".into(), include_str!("../../data/next/vi.txt").into());
+    assert_eq!(next("vi", "tôi")[0], "không");
+    assert_eq!(next("vi", "tối")[0], "nay");
+    assert_eq!(next("vi", "tồi")[0], "tệ");
+}
+
+#[test]
+fn an_unmarked_alias_needs_one_clear_meaning() {
+    let e = engine(&[]);
+    e.load_words("fr".into(), "déjà\ncôté\ncoté\nsur\nsûr".into());
+    e.load_next("fr".into(), "déjà\tvu\ncôté\tgauche\ncoté\ten\nsûr\tque".into());
+    let next = |word: &str| e.predict("fr".into(), word.into());
+    assert_eq!(next("deja"), ["vu"]);
+    assert!(next("cote").is_empty());
+    assert!(next("sur").is_empty());
+}
+
+#[test]
+fn old_folded_pairs_are_weak_only_when_ambiguous() {
+    let dir = std::env::temp_dir().join(format!("keys-pairs-{}", rand_suffix()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("user-es.json"), r#"{"words":{},"next":{"tu":{"eres":7},"mi":{"libro":5}}}"#).unwrap();
+    let e = Engine::new(dir.to_string_lossy().into());
+    let load = || {
+        e.load_words("es".into(), "tu\ntú\nmi\npadre\neres\nlibro".into());
+        e.load_next("es".into(), "tu\tpadre\ntú\teres\nmi\tcasa".into());
+    };
+    load();
+    assert_eq!(e.predict("es".into(), "tu".into())[0], "padre");
+    assert_eq!(e.predict("es".into(), "mi".into())[0], "libro");
+    for _ in 0..3 { e.learn("es".into(), "tu".into(), "hermano".into(), false); }
+    assert!(e.unload("es".into()));
+    load();
+    assert_eq!(e.predict("es".into(), "tu".into())[0], "hermano");
+    assert_eq!(e.predict("es".into(), "tú".into())[0], "eres");
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn deliberate_undo_covers_sentence_capitals_after_reload() {
+    let e = engine(&["de"]);
+    let fix = |word: &str| e.suggest_in("de".into(), word.into(), word.into()).correction;
+    assert_eq!(fix("Mochte").as_deref(), Some("Möchte"));
+    e.learn("de".into(), "\n".into(), "Mochte".into(), true);
+    assert_eq!(fix("Mochte"), None);
+    assert!(e.unload("de".into()));
+    e.load_words("de".into(), include_str!("../../data/words/de.txt").into());
+    assert_eq!(fix("Mochte"), None);
+    assert_eq!(fix("mochte"), None);
+}
+
+#[test]
+fn deleting_a_prediction_covers_apostrophe_styles() {
+    let e = engine(&["fr"]);
+    let prev = "motfactice";
+    for word in ["d'azurif", "d’azurif"] {
+        e.learn("fr".into(), prev.into(), word.into(), true);
+        e.learn("fr".into(), word.into(), "ici".into(), false);
+    }
+    assert_eq!(e.predict("fr".into(), prev.into()).len(), 1);
+    assert!(e.remove_word("fr".into(), "D’azurif".into()));
+    assert!(e.unload("fr".into()));
+    e.load_words("fr".into(), include_str!("../../data/words/fr.txt").into());
+    for _ in 0..3 { e.learn("fr".into(), prev.into(), "d'azurif".into(), false); }
+    for p in [prev, "d'azurif", "d’azurif"] {
+        assert!(e.predict("fr".into(), p.into()).is_empty());
+    }
+}
+
+#[test]
+fn sensitive_words_never_become_context_or_completions() {
+    let e = engine_with_next(&["fr"]);
+    for marker in ["MarqueFictivePourESSAI", "FictifToutSimple123"] {
+        assert!(ccez_keys_core::text::looks_secret(marker.into()));
+        for strong in [false, false, true] {
+            e.learn("fr".into(), "salut".into(), marker.into(), strong);
+            e.learn("fr".into(), marker.into(), "plumif".into(), strong);
+        }
+        assert!(!e.remove_word("fr".into(), marker.into()));
+        assert!(!e.backup_words().unwrap()["user-fr.json"].to_lowercase().contains(&marker.to_lowercase()));
+        assert!(e.unload("fr".into()));
+        e.load_words("fr".into(), include_str!("../../data/words/fr.txt").into());
+        assert!(e.knows_word("fr".into(), "plumif".into()));
+        assert!(!e.predict("fr".into(), "salut".into()).iter().any(|w| w == marker));
+        assert!(!e.suggest("fr".into(), marker[..4].into()).words.iter().any(|w| w == marker));
+    }
 }
 
 #[test]
@@ -248,6 +381,20 @@ fn swiping_french_words() {
     assert_eq!(e.swipe("fr".into(), "bvcxonjhgfdsoiuyr".into()).first().map(String::as_str), Some("bonjour"));
     assert_eq!(e.swipe("fr".into(), "mjhgfdsaqsdfghijuytrezaasdfghjklmnbvcxwqsdfghjklmo".into()).len() <= 4, true);
     assert_eq!(e.swipe("fr".into(), "mertcvbgfdsi".into()).first().map(String::as_str), Some("merci"));
+    for (path, word) in [("jaime", "j'aime"), ("aujourdhui", "aujourd'hui"), ("peutetre", "peut-être")] {
+        assert!(e.swipe("fr".into(), path.into()).iter().any(|w| w == word), "{path}");
+    }
+}
+
+#[test]
+fn swipes_follow_dedicated_keys() {
+    let e = engine(&["ru"]);
+    for (word, other) in [("чай", "чаи"), ("мой", "мои"), ("рай", "раи")] {
+        assert!(e.swipe("ru".into(), word.into()).iter().any(|w| w == word), "{word}");
+        assert!(!e.swipe("ru".into(), other.into()).iter().any(|w| w == word), "{other}");
+    }
+    assert!(e.swipe("ru".into(), "мои\u{306}".into()).iter().any(|w| w == "мой"));
+    assert!(e.swipe("ru".into(), "еще".into()).iter().any(|w| w == "ещё"));
 }
 
 #[test]
@@ -975,6 +1122,9 @@ fn offers_a_likely_pair_with_a_missed_space_and_nearby_keys() {
 #[test]
 fn cursor_offers_whole_word_fixes_even_for_valid_spellings() {
     let e = engine(&["fr", "de"]);
+    let german = |left: &str| e.corrections_at("de".into(), format!("das {left}"), left.into(), "us".into());
+    assert!(german("ha").iter().any(|w| w == "Haus"));
+    assert!(!german("Ha").iter().any(|w| w == "Haus"));
     let edits = |left: &str, right: &str| e.corrections_at("fr".into(), left.into(), left.into(), right.into());
     for (left, right, expected) in [
         ("bon", "our", "bonjour"),

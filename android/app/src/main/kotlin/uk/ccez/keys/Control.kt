@@ -69,16 +69,20 @@ class Control : ContentProvider() {
             "/backup" -> {
                 Thread {
                     runCatching { android.os.ParcelFileDescriptor.AutoCloseOutputStream(write).use { it.write(Backup.export(app).toByteArray()) } }
-                        .onFailure { app.log("error", "backup", "error" to it.toString()) }
+                        .onFailure { app.log("error", "backup", "error" to it.javaClass.simpleName) }
                 }.start()
                 return read
             }
             "/restore" -> {
                 Thread {
-                    val text = runCatching { android.os.ParcelFileDescriptor.AutoCloseInputStream(read).use { it.readBytes().decodeToString() } }
+                    val text = runCatching { android.os.ParcelFileDescriptor.AutoCloseInputStream(read).use { it.readBytes().decodeToString(throwOnInvalidSequence = true) } }
                     val said = text.mapCatching { Backup.import(app, it) }
                     said.onSuccess { app.log("info", "restore", "result" to it) }
-                        .onFailure { app.log("error", "restore", "error" to it.toString()) }
+                        .onFailure {
+                            // JSON exceptions may include the backup itself. The CLI reads this event.
+                            val error = if (it is Backup.WriteFailed) "Restore stopped partway. Check storage" else "Invalid backup"
+                            app.log("error", "restore", "error" to error)
+                        }
                     // Once anything is written, at once afresh: the old state still in
                     // memory would otherwise be saved back over what was restored.
                     // A backup that didn't check out changed nothing: no restart.
@@ -155,7 +159,7 @@ class Control : ContentProvider() {
                 "forget" -> {
                     val parts = (arg ?: error("forget needs: lang word")).split(' ').filter { it.isNotEmpty() }
                     if (parts.size < 2) error("forget needs: lang word")
-                    val had = engine.forget(parts[0], parts.drop(1).joinToString(" "))
+                    val had = engine.forgetChecked(parts[0], parts.drop(1).joinToString(" "))
                     app.ensureWords(parts[0])
                     if (had) "forgot" else "not learned"
                 }
@@ -219,7 +223,7 @@ class Control : ContentProvider() {
         } catch (e: KeysException.Bad) {
             out.putString("error", b64(e.v1))
         } catch (e: Exception) {
-            app.log("error", "control", "method" to method, "error" to e.toString())
+            app.log("error", "control", "method" to method, "error" to e.javaClass.simpleName)
             out.putString("error", b64(e.message ?: e.toString()))
         }
         return out

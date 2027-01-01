@@ -172,10 +172,16 @@ Keys learns separately in each language. After two uses, a word moves
 ahead of unfamiliar completions. A pair you use twice takes priority
 when you type the first word again. Keys also learns how you start
 sentences. It uses the built-in rankings for unfamiliar words and ties.
+Accents distinguish words in these pairs. For example, `tu` and `tú`
+get separate Spanish predictions. Space can add missing accents and
+keeps the marks you typed.
 
 If you undo an autocorrection with Backspace, only the spelling you
-restored gets credit. Keys keeps the counts on your device and includes
-them in Keys backups. It skips passwords and fields that disable learning.
+restored gets credit, even at the start of a new sentence. Keys keeps
+the counts on your device and includes them in Keys backups. It skips
+passwords and fields that disable learning. Keys also checks words and
+their context for strings that resemble secrets before learning them.
+It filters older word histories on load and backup.
 
 Tapping a Keys suggestion gives one keyboard tick when **Vibrate** is on.
 One or two suggestions use the whole space between the two buttons.

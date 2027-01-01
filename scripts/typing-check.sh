@@ -27,14 +27,24 @@ check() { # lang, typed, expected, name
   scripts/tools type "$2" || { echo "FAIL $4: could not type"; fail=$((fail+1)); return; }
   sleep "${WAIT:-1.5}"
   got=$(field)
-  if [ "$got" = "$3" ]; then echo "ok   $4"; pass=$((pass+1)); else echo "FAIL $4: got [$got] want [$3]"; fail=$((fail+1)); fi
+  if [ "$got" = "$3" ]; then echo "ok   $4"; pass=$((pass+1)); else echo "FAIL $4"; fail=$((fail+1)); fi
+}
+# An undo teaches the keyboard. Use a fresh spelling for each case and
+# check that the mark actually corrected it before trying Backspace.
+check_mark() {
+  check fr "$1," "$2, " "$5 (before undo)"
+  if scripts/tools type "$3" && sleep "${WAIT:-1.5}" && [ "$(field)" = "$4" ]; then
+    echo "ok   $5"; pass=$((pass+1))
+  else
+    echo "FAIL $5"; fail=$((fail+1))
+  fi
 }
 # The test field is a field for writing: its first letter takes a capital.
 check en "teh dog " "The dog " "autocorrect"
 check en "teh ⌫" "Teh" "backspace undoes a correction"
-check fr "bonjuor,⌫" "Bonjuor," "backspace undoes a correction made by a mark"
-check fr "bonjuor, ⌫" "Bonjuor," "and after a space typed anyway"
-check fr "bonjuor,⌫⌫" "Bonjuor" "a second backspace takes the mark"
+check_mark "bonjuor" "Bonjour" "⌫" "Bonjuor," "backspace undoes a correction made by a mark"
+check_mark "maisom" "Maison" " ⌫" "Maisom," "and after a space typed anyway"
+check_mark "bonjoru" "Bonjour" "⌫⌫" "Bonjoru" "a second backspace takes the mark"
 check en "hello a" "Hello a" "fast typing keeps words whole"
 check en "hi  " "Hi. " "double space"
 check en "swim ⌫ming " "Swimming " "letters after a word go on with it"

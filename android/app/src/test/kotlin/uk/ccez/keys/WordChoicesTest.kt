@@ -27,4 +27,11 @@ class WordChoicesTest {
         val s = Suggestions(listOf("UE", "une", "un"), "UE", true, true)
         assertEquals(listOf("une", "UE", "un"), wordChoices("ue", s, null).visible(null))
     }
+
+    @Test fun germanCapitalsSurviveWithAutocorrectOffAndAnEmoji() {
+        val s = Suggestions(listOf("Haus", "hause", "haushalt"), null, true, false)
+        assertEquals(listOf("Haus", "haus", "🏠"), wordChoices("haus", s, "🏠").visible(null))
+        assertEquals(listOf("Haus", "haus", "hause"), wordChoices("haus", s, null).visible(null))
+        assertEquals(listOf("haus", "Haus", "🏠"), wordChoices("haus", s.copy(correction = "Haus"), "🏠").visible(null))
+    }
 }

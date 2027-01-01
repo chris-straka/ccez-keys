@@ -1,3 +1,17 @@
+# Android suggestions and word history, 2027-01-01
+
+- Preserve accents in next-word context, including personal pairs and
+  missing spaces. Keep the same ranking when the source rows change order.
+  Treat older counts for ambiguous spellings as weak evidence.
+- Preserve explicit marks on Space and remember a spelling restored with
+  Backspace across sentence capitals. Keep dictionary capitals tappable.
+- Check the cursor and original text before replacing words or applying
+  a sentence fix. Keep punctuation in place. Learn the final swipe choice
+  and distinguish letters with their own keys.
+- Skip sensitive tokens on both sides of learned pairs. Filter older
+  histories before indexing or exporting. Include pending learning in
+  backups, retry failed saves and protect unreadable histories.
+
 # Android corrections, 2027-01-01
 
 - Backspace right after a mark takes back the correction it made and keeps

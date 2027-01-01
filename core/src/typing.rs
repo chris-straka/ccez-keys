@@ -6,6 +6,7 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 use serde::{Deserialize, Serialize};
+use unicode_normalization::UnicodeNormalization;
 
 use crate::words::{Lexicon, Neighbours, SLIP, fold, with_case};
 
@@ -17,12 +18,16 @@ const COMPLETION_PENALTY: f32 = 0.4;
 /// Each edit past the first, on top of EDIT_WEIGHT.
 const FAR_WEIGHT: f32 = 3.0;
 
-#[derive(Default, Serialize, Deserialize)]
+#[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct UserWords {
     /// Words typed that the lists lack, with how often they were kept.
     pub words: HashMap<String, u32>,
-    /// Folded previous word → next word → times.
+    /// Previous spelling → next word → times.
     pub next: HashMap<String, HashMap<String, u32>>,
+    /// Earlier files dropped accents from the previous word.
+    #[serde(default)]
+    pub(crate) exact_context: bool,
     /// Words of the lists the owner typed (as the lists spell them), with
     /// how often: the ones used most are offered sooner.
     #[serde(default)]
@@ -40,8 +45,10 @@ pub struct Lang {
     english: bool,
     pub lex: Lexicon,
     pub user: UserWords,
-    /// Folded previous word → the words likely next, commonest first (data/next).
+    /// Previous spelling → the words likely next, commonest first (data/next).
     pub next: HashMap<String, Vec<String>>,
+    /// Only unambiguous unmarked aliases. Never overwrite an actual row.
+    next_aliases: HashMap<String, String>,
     /// Words always put right, whatever the other languages say (lower case →
     /// right): "im" → I'm in English, though "im" is German.
     pub fixes: HashMap<String, String>,
@@ -95,9 +102,68 @@ impl Lang {
     pub fn new(code: &str, lex: Lexicon, mut user: UserWords) -> Self {
         // Older keyboards allowed blocking even the dictionary's own words.
         user.removed.retain(|w| !lex.dictionary_word(w));
-        let mut lang = Lang { english: code == "en", lex, user, next: HashMap::new(), fixes: fixes(code), joins: Joins::default() };
+        if user.next.is_empty() {
+            user.exact_context = true;
+        }
+        let mut lang = Lang { english: code == "en", lex, user, next: HashMap::new(), next_aliases: HashMap::new(), fixes: fixes(code), joins: Joins::default() };
         lang.index_personal();
         lang
+    }
+
+    pub(crate) fn set_next(&mut self, rows: HashMap<String, Vec<String>>) {
+        let mut aliases = HashMap::new();
+        let mut ambiguous = HashSet::new();
+        for word in rows.keys() {
+            let bare = fold(word);
+            if bare == *word {
+                continue;
+            }
+            if rows.contains_key(&bare) || aliases.insert(bare.clone(), word.clone()).is_some() {
+                ambiguous.insert(bare);
+            }
+        }
+        for key in &ambiguous {
+            aliases.remove(key);
+        }
+        // Old pairs cannot tell "tu" from "tú". Keep those counts as
+        // weak evidence once, leaving all unambiguous counts intact.
+        if !self.user.exact_context {
+            for (key, row) in &mut self.user.next {
+                if ambiguous.contains(key) {
+                    for count in row.values_mut() {
+                        *count = (*count).min(1);
+                    }
+                }
+            }
+            // Move an old count back to its sole marked spelling only
+            // when the unmarked key isn't a word in its own right.
+            for (bare, marked) in &aliases {
+                if self.user.next.contains_key(bare) && !self.user.next.contains_key(marked)
+                    && !self.lex.knows(bare) && let Some(row) = self.user.next.remove(bare)
+                {
+                    self.user.next.insert(marked.clone(), row);
+                }
+            }
+            self.user.exact_context = true;
+        }
+        self.next_aliases = aliases;
+        self.next = rows;
+    }
+
+    fn following(&self, key: &str) -> Option<&Vec<String>> {
+        self.next.get(key).or_else(|| {
+            let alias = self.next_aliases.get(key)?;
+            if self.lex.knows(key) { None } else { self.next.get(alias) }
+        })
+    }
+
+    /// A sentence capital can be supplied by the keyboard. Preserve an
+    /// exact dictionary match when multiple case variants really exist.
+    fn learned_spelling(&self, word: &str) -> Option<&str> {
+        let key = spelling_key(word);
+        let mut same = self.lex.same_folded(word).filter(|e| spelling_key(&e.word) == key).peekable();
+        let first = same.peek().copied();
+        same.find(|e| &*e.word == word).or(first).map(|e| &*e.word)
     }
 
     fn index_personal(&mut self) {
@@ -128,7 +194,7 @@ impl Lang {
     /// weak evidence, even when the contraction is a useful suggestion.
     fn its_choice(&self, key: &str, history: &History) -> Choice {
         use Choice::*;
-        let next = self.next.get(key).map(Vec::as_slice).unwrap_or_default();
+        let next = self.following(key).map(Vec::as_slice).unwrap_or_default();
         if matches!(key, "\n" | "if" | "when" | "because" | "whether" | "that" |
             "think" | "know" | "hope" | "guess" | "sure") || next.iter().any(|w| w == "it's")
         {
@@ -163,7 +229,7 @@ impl Lang {
             _ => return None,
         };
         let start = key == "\n";
-        let next = self.next.get(key).is_some_and(|row| row.iter().any(|w| w == word));
+        let next = self.following(key).is_some_and(|row| row.iter().any(|w| w == word));
         let clause = matches!(key, "think" | "hope" | "guess" | "sure" | "glad" | "know" | "bet" | "maybe" |
             "assume" | "believe" | "suppose" | "realize" | "thought" | "said" | "says");
         let subject = clause || matches!(key, "if" | "when" | "because" | "whether" | "that" | "unless" | "while" | "since");
@@ -260,7 +326,7 @@ impl Lang {
     }
 
     pub(crate) fn removed(&self, word: &str) -> bool {
-        !self.user.removed.is_empty() && self.user.removed.contains(&word.to_lowercase())
+        !self.user.removed.is_empty() && self.user.removed.contains(&spelling_key(word))
     }
 }
 
@@ -319,6 +385,27 @@ impl Context {
 /// Personal counts live in the existing per-language word file. A single
 /// occurrence is weak evidence. Repeated pairs outrank overall usage.
 impl UserWords {
+    /// Existing histories can contain a token as a word, a continuation
+    /// or a lowercased context. Remove all three before indexing or export.
+    pub(crate) fn sanitize(&mut self) {
+        let mut blocked = HashSet::new();
+        let mut safe = |word: &String, _: &mut u32| {
+            if crate::text::secret(word) {
+                blocked.insert(fold(word));
+                return false;
+            }
+            true
+        };
+        self.words.retain(&mut safe);
+        self.used.retain(&mut safe);
+        for row in self.next.values_mut() {
+            row.retain(&mut safe);
+        }
+        self.next.retain(|key, row| !row.is_empty() && !crate::text::secret(key)
+            && key.chars().count() <= 40 && (blocked.is_empty() || !blocked.contains(&fold(key))));
+        self.removed = self.removed.iter().filter(|w| !crate::text::secret(w)).map(|w| spelling_key(w)).collect();
+    }
+
     fn uses(&self, word: &str) -> u32 {
         self.words.get(word).or_else(|| self.used.get(word)).copied().unwrap_or(0)
     }
@@ -326,9 +413,9 @@ impl UserWords {
 
 /// Compare punctuation variants without stripping accents or changing
 /// the spelling that the user sees.
-fn spelling_key(word: &str) -> String {
+pub(crate) fn spelling_key(word: &str) -> String {
     let lower = word.to_lowercase();
-    if lower.is_ascii() { lower } else { lower.replace(['’', '‘', 'ʼ'], "'") }
+    if lower.is_ascii() { lower } else { lower.nfc().map(|c| match c { '’' | '‘' | 'ʼ' => '\'', _ => c }).collect() }
 }
 
 struct History<'a> {
@@ -408,7 +495,7 @@ fn context_bonus(lang: &Lang, ctx: &Context, history: &History, key: &str, word:
     let mut b: f32 = 0.0;
     if history.after.contains_key(&lower) {
         b += AFTER_MINE;
-    } else if lang.next.get(key).is_some_and(|n| n.iter().any(|w| spelling_key(w) == lower)) {
+    } else if lang.following(key).is_some_and(|n| n.iter().any(|w| spelling_key(w) == lower)) {
         b += AFTER_USUAL;
     }
     if ctx.near.contains(&lower) {
@@ -422,7 +509,7 @@ fn context_bonus(lang: &Lang, ctx: &Context, history: &History, key: &str, word:
 fn context_words<'a>(lang: &'a Lang, ctx: &Context, key: &str, typed: &str) -> Vec<&'a crate::words::Entry> {
     let t = fold(typed);
     let mut out: Vec<&crate::words::Entry> = Vec::new();
-    let after = lang.user.next.get(key).into_iter().flat_map(|n| n.keys()).chain(lang.next.get(key).into_iter().flatten());
+    let after = lang.user.next.get(key).into_iter().flat_map(|n| n.keys()).chain(lang.following(key).into_iter().flatten());
     for w in after.chain(ctx.near.iter()) {
         let f = fold(w);
         if f.len() <= t.len() || !f.starts_with(&t) {
@@ -491,7 +578,7 @@ fn rank(lang: &Lang, others: &[&Lang], typed: &str, ctx: &Context, keys: &Neighb
     let plural = own.is_none() && !lang.removed(typed) && lang.regular_plural(typed);
     let exact = own.is_none() && !lang.removed(typed) && lang.lex.exact_only(typed);
     let typed_known = own.is_some() || plural || exact || others.iter().any(|o| o.knows(typed));
-    let key = if ctx.sentence_start { "\n".to_string() } else { fold(&ctx.prev) };
+    let key = if ctx.sentence_start { "\n".to_string() } else { spelling_key(&ctx.prev) };
     let history = History::new(&lang.user, &key);
     let mut scored: Vec<Scored> = lang
         .lex
@@ -539,7 +626,9 @@ fn rank(lang: &Lang, others: &[&Lang], typed: &str, ctx: &Context, keys: &Neighb
     ranked.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| b.1.total_cmp(&a.1)).then_with(|| a.2.cmp(b.2)));
     // A fix taken back (backspace after it) teaches the word as typed: trusted from then on.
     let literal_only = lang.literal_only(typed);
-    let taught = !literal_only && lang.user.uses(typed) >= ACCEPT;
+    let taught = !literal_only && (lang.user.uses(typed) >= ACCEPT ||
+        (!lang.user.used.is_empty() || !lang.user.words.is_empty()) &&
+        lang.learned_spelling(typed).is_some_and(|w| lang.user.uses(w) >= ACCEPT));
     let (mut words, choice) = lang.english_choices(ctx, &key, typed, &history);
     let prefer_first = literal_only || choice != Choice::Keep;
     let keep_typed = !words.is_empty() && choice != Choice::Correct;
@@ -598,8 +687,15 @@ fn rank(lang: &Lang, others: &[&Lang], typed: &str, ctx: &Context, keys: &Neighb
         words.truncate(4);
     }
     if editing {
-        let mut seen = HashSet::from([spelling_key(typed)]);
-        words.retain(|w| seen.insert(spelling_key(w)));
+        // A dictionary capital can be the whole fix ("haus" → "Haus").
+        // Still hide the original spelling, including apostrophe variants.
+        let literal = spelling_key(typed);
+        let lower = typed.starts_with(char::is_lowercase);
+        let mut seen = HashSet::new();
+        words.retain(|w| {
+            let key = spelling_key(w);
+            (key != literal || lower && w.starts_with(char::is_uppercase)) && seen.insert(key)
+        });
         words.truncate(3);
     }
     // Keep the first single-word match. A less certain pair is a tap
@@ -627,12 +723,25 @@ fn rank(lang: &Lang, others: &[&Lang], typed: &str, ctx: &Context, keys: &Neighb
         // "épervier" stays, though "l'épervier" is one letter away.
         let marks = |w: &str| w.contains(['-', '\'', '’']);
         let bare = |w: &str| fold(w).replace(['-', '\''], "");
-        let fixable: Vec<Scored> = if marks(typed) {
+        let mut fixable: Vec<Scored> = if marks(typed) {
             scored.clone()
         } else {
             let t = fold(typed);
             scored.iter().filter(|c| !marks(c.word) || bare(c.word) == t).cloned().collect()
         };
+        // A typo can match two forms of the same word equally closely.
+        // In "faigué" the explicit é rules out "fatigue" as a rival of
+        // "fatigué". Keep the ordinary confidence check against other words.
+        if !typed_known && !typed.is_ascii() && let Some(top) = fixable.first()
+            && !top.completion && !keeps_marks(typed, top.word, false)
+        {
+            let bare = fold(top.word);
+            let cost = top.cost;
+            let same = |c: &Scored| !c.completion && c.cost == cost && fold(c.word) == bare;
+            if fixable.iter().any(|c| same(c) && keeps_marks(typed, c.word, false)) {
+                fixable.retain(|c| !same(c) || keeps_marks(typed, c.word, false));
+            }
+        }
         let single = correct(typed, n, own, other, &fixable, &history);
         let mid_word = scored.first().is_some_and(|c| c.completion && c.word.chars().count() >= n + 2);
         match &joined {
@@ -644,9 +753,38 @@ fn rank(lang: &Lang, others: &[&Lang], typed: &str, ctx: &Context, keys: &Neighb
             _ => single,
         }
     };
-    // LTL isn't a slip for LOL. DONT still becomes DON'T.
-    let correction = correction.filter(|f| !all_capitals(typed) || same_letters(typed, f));
+    // Check the actual replacement, including joined words and rare-word fixes.
+    let correction = correction.filter(|f| (!all_capitals(typed) || same_letters(typed, f)) && keeps_marks(typed, f, typed_known));
     Suggestions { words, correction, typed_known, prefer_first }
+}
+
+/// Keep explicit marks in place in a known word. In a typo, repairing a
+/// missed, swapped or doubled letter can move the marked letter with it.
+fn keeps_marks(typed: &str, replacement: &str, known: bool) -> bool {
+    if typed.is_ascii() {
+        return true;
+    }
+    fn marks(word: &str) -> impl Iterator<Item = (usize, char, char)> + '_ {
+        use unicode_normalization::char::is_combining_mark;
+        let mut index = 0;
+        let mut base = ' ';
+        word.nfd().flat_map(char::to_lowercase).filter_map(move |c| {
+            if is_combining_mark(c) {
+                return Some((index, base, c));
+            }
+            if c.is_alphabetic() {
+                index += 1;
+                base = c;
+            }
+            None
+        })
+    }
+    if known || same_letters(typed, replacement) {
+        let mut proposed = marks(replacement);
+        marks(typed).all(|mark| proposed.any(|other| other == mark))
+    } else {
+        marks(typed).all(|(_, base, mark)| marks(replacement).any(|(_, b, m)| b == base && m == mark))
+    }
 }
 
 /// Two words typed as one, as the language writes them.
@@ -740,13 +878,7 @@ fn join(lang: &Lang, typed: &str, keys: &Neighbours) -> Option<Joined> {
             if j.space && *la > listed && *lb > listed && short_ok(a, *la) && short_ok(b, *lb) {
                 // Put in on space only when the second is known to follow the first
                 // (Tatoeba's or the owner's): "le vais" from "levais" is not.
-                let follows = {
-                    let key = fold(x);
-                    let lower = y.to_lowercase();
-                    lang.next.get(&key).is_some_and(|n| n.iter().any(|w| w.to_lowercase() == lower))
-                        || lang.user.next.get(&key).is_some_and(|n| n.keys().any(|w| w.to_lowercase() == lower))
-                };
-                let sure = follows && *la > very_common && *lb > very_common && typed.chars().count() >= 4;
+                let sure = follows(lang, x, y) && *la > very_common && *lb > very_common && typed.chars().count() >= 4;
                 keep(format!("{x} {y}"), la + lb - EDIT_WEIGHT * SPACE_COST, sure);
             }
         }
@@ -763,15 +895,18 @@ fn join(lang: &Lang, typed: &str, keys: &Neighbours) -> Option<Joined> {
             && short_ok(a, *la)
             && short_ok(rest.as_str(), lb)
         {
-            let key = fold(x);
-            let lower = y.to_lowercase();
-            let follows = lang.next.get(&key).is_some_and(|n| n.iter().any(|w| w.to_lowercase() == lower))
-                || lang.user.next.get(&key).is_some_and(|n| n.keys().any(|w| w.to_lowercase() == lower));
-            let sure = follows && *la > very_common && lb > very_common && typed.chars().count() >= 5;
+            let sure = follows(lang, x, &y) && *la > very_common && lb > very_common && typed.chars().count() >= 5;
             keep(format!("{x} {y}"), la + lb - EDIT_WEIGHT * SPACE_SLIP, sure);
         }
     }
     best
+}
+
+fn follows(lang: &Lang, first: &str, second: &str) -> bool {
+    let key = spelling_key(first);
+    let lower = spelling_key(second);
+    lang.following(&key).is_some_and(|n| n.iter().any(|w| spelling_key(w) == lower))
+        || lang.user.next.get(&key).is_some_and(|n| n.keys().any(|w| spelling_key(w) == lower))
 }
 
 /// A key above Space and a nearby key in either or both words. Only try
@@ -795,7 +930,7 @@ fn slipped_pair(lang: &Lang, typed: &str, keys: &Neighbours) -> Option<String> {
             if first.logf < RARE || lang.removed(&first.word) {
                 continue;
             }
-            let Some(next) = lang.next.get(&fold(&first.word)) else { continue };
+            let Some(next) = lang.following(&spelling_key(&first.word)) else { continue };
             for (rank, second) in next.iter().enumerate() {
                 let end = fold(second);
                 // Backspace may have taken the final letter too.
@@ -956,15 +1091,6 @@ fn correct(typed: &str, n: usize, own: Option<f32>, other: Option<f32>, scored: 
             if blocked(near.logf) {
                 return None;
             }
-            // An accent typed is meant (a long press): never taken away
-            // ("mesuré" stays, though "mesure" is commoner).
-            let marks = |w: &str| {
-                use unicode_normalization::UnicodeNormalization;
-                w.nfd().filter(|c| ('\u{300}'..='\u{36f}').contains(c)).count()
-            };
-            if marks(near.word) < marks(typed) {
-                return None;
-            }
             if near.logf >= own + MUCH_COMMONER {
                 return pick(near.word);
             }
@@ -1026,15 +1152,18 @@ fn correct(typed: &str, n: usize, own: Option<f32>, other: Option<f32>, scored: 
 
 /// Drops `word` from the owner's words, and from what followed other words.
 pub fn forget(user: &mut UserWords, word: &str) -> bool {
-    let lower = word.to_lowercase();
-    forget_matching(user, word, |w| w.to_lowercase() == lower)
+    let lower = spelling_key(word);
+    forget_matching(user, word, |w| spelling_key(w) == lower)
 }
 
 fn forget_matching(user: &mut UserWords, word: &str, matches: impl Fn(&str) -> bool) -> bool {
     let before = user.words.len() + user.used.len();
     user.words.retain(|w, _| !matches(w));
     user.used.retain(|w, _| !matches(w));
-    let mut changed = user.next.remove(&fold(word)).is_some();
+    let mut changed = user.next.remove(&spelling_key(word)).is_some();
+    if !user.exact_context {
+        changed |= user.next.remove(&fold(word)).is_some();
+    }
     for next in user.next.values_mut() {
         let n = next.len();
         next.retain(|w, _| !matches(w));
@@ -1047,11 +1176,11 @@ fn forget_matching(user: &mut UserWords, word: &str, matches: impl Fn(&str) -> b
 /// Forget a personal suggestion, including the lower-case spelling behind
 /// a capitalised prediction at the start of a sentence.
 pub fn remove(lang: &mut Lang, code: &str, word: &str) -> bool {
-    if word.is_empty() || lang.lex.dictionary_word(word) {
+    if word.is_empty() || crate::text::secret(word) || lang.lex.dictionary_word(word) {
         return false;
     }
-    let lower = word.to_lowercase();
-    let matches = |w: &str| if w.is_ascii() { w.eq_ignore_ascii_case(&lower) } else { w.to_lowercase() == lower };
+    let lower = spelling_key(word);
+    let matches = |w: &str| if w.is_ascii() { w.eq_ignore_ascii_case(&lower) } else { spelling_key(w) == lower };
     // Some built-in predictions are absent from the ranked word list.
     let predictions = lang.fixes.values().chain(lang.next.values().flatten());
     if starters(code).split_whitespace().chain(predictions.map(String::as_str)).any(matches) {
@@ -1067,10 +1196,10 @@ pub fn remove(lang: &mut Lang, code: &str, word: &str) -> bool {
 /// it, or picked it as typed: trusted at once (and back in the
 /// suggestions if it was taken out).
 pub fn learn(lang: &mut Lang, prev: &str, word: &str, strong: bool) {
-    if lang.literal_only(word) || !word.chars().any(|c| c.is_alphabetic()) || word.chars().count() > 40 {
+    if lang.literal_only(word) || !word.chars().any(|c| c.is_alphabetic()) || word.chars().count() > 40 || crate::text::secret(word) {
         return;
     }
-    let lower = word.to_lowercase();
+    let lower = spelling_key(word);
     if lang.user.removed.contains(&lower) {
         if !strong {
             return;
@@ -1079,13 +1208,9 @@ pub fn learn(lang: &mut Lang, prev: &str, word: &str, strong: bool) {
     }
     // Count a capital supplied by the start of a sentence under the same
     // spelling as the rest of the owner's uses, including learned words.
-    let (spelling, is_new) = {
-        let mut same = lang.lex.same_folded(word).filter(|e| e.word.to_lowercase() == lower).peekable();
-        let first = same.peek().copied();
-        let found = same.find(|e| &*e.word == word).or(first);
-        let spelling = found.map(|e| e.word.to_string()).unwrap_or_else(|| word.to_string());
-        (spelling, first.is_none() && !lang.lex.exact_only(word))
-    };
+    let found = lang.learned_spelling(word);
+    let is_new = found.is_none() && !lang.lex.exact_only(word);
+    let spelling = found.unwrap_or(word).to_string();
     let is_new = is_new || lang.user.words.contains_key(&spelling);
     let counts = if is_new { &mut lang.user.words } else { &mut lang.user.used };
     let n = counts.entry(spelling.clone()).or_default();
@@ -1097,9 +1222,8 @@ pub fn learn(lang: &mut Lang, prev: &str, word: &str, strong: bool) {
         trim_counts(&mut lang.user.used, USED_KEEP);
         lang.index_personal();
     }
-    let prev = fold(prev);
-    if !prev.is_empty() {
-        let next = lang.user.next.entry(prev).or_default();
+    if !prev.is_empty() && prev.chars().count() <= 40 && !crate::text::secret(prev) {
+        let next = lang.user.next.entry(spelling_key(prev)).or_default();
         let n = next.entry(word.to_string()).or_default();
         *n = n.saturating_add(1);
         if next.len() > 64 {
@@ -1155,13 +1279,16 @@ pub fn starters(code: &str) -> &'static str {
 /// before), then the language's usual ones. A newline represents the start
 /// of a sentence; an empty string still means unknown context.
 pub fn predict(lang: &Lang, code: &str, prev: &str) -> Vec<String> {
-    let key = fold(prev);
+    if crate::text::secret(prev) {
+        return vec![];
+    }
+    let key = spelling_key(prev);
     let history = History::new(&lang.user, &key);
     // Preserve the sentence list order for ties with no personal evidence.
     let mut out: Vec<String> = if prev == "\n" {
         starters(code).split_whitespace().map(String::from).collect()
     } else {
-        lang.next.get(&key).cloned().unwrap_or_default()
+        lang.following(&key).cloned().unwrap_or_default()
     };
     if let Some(row) = lang.user.next.get(&key) {
         let mut mine: Vec<_> = row.keys().cloned().collect();
@@ -1189,6 +1316,6 @@ pub fn parse_next(text: &str) -> HashMap<String, Vec<String>> {
     text.lines()
         .filter(|l| !l.starts_with('#'))
         .filter_map(|l| l.split_once('\t'))
-        .map(|(prev, next)| (fold(prev), next.split(' ').filter(|w| !w.is_empty()).map(String::from).collect()))
+        .map(|(prev, next)| (spelling_key(prev), next.split_whitespace().map(String::from).collect()))
         .collect()
 }

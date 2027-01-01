@@ -62,6 +62,8 @@ class App : Application() {
 
     /** Languages with words in memory, least recently used first. */
     private val loaded = LinkedHashSet<String>()
+    @Volatile var dictionaryVersion = 0
+        private set
 
     /** A language's word list, once. Safe from any thread. */
     @Synchronized
@@ -71,8 +73,12 @@ class App : Application() {
         // At most six word lists (about 6 MB each): the oldest goes.
         while (loaded.size > 6) {
             val old = loaded.first { it != lang && it != engine.currentLanguage() }
+            if (!engine.unload(old)) {
+                log("warn", "words-unload-deferred")
+                break
+            }
             loaded.remove(old)
-            engine.unload(old)
+            dictionaryVersion++
         }
         if (engine.loaded(lang)) return
         val started = System.nanoTime()
@@ -87,7 +93,17 @@ class App : Application() {
         val n = engine.loadWords(lang, text + "\n" + extra + "\n" + joined)
         // The words likely next (from Tatoeba), where there are some.
         runCatching { assets.open("next/$lang.txt").bufferedReader().readText() }.getOrNull()?.let { engine.loadNext(lang, it) }
+        dictionaryVersion++
         log("info", "words", "lang" to lang, "count" to n.toLong(), "ms" to (System.nanoTime() - started) / 1_000_000)
+    }
+
+    /** Writes are ordered in the core, including a retry of any failed save. */
+    fun saveWords(onSaved: ((Boolean) -> Unit)? = null) {
+        scope.launch {
+            val saved = engine.save()
+            if (!saved) log("warn", "words-save-deferred")
+            if (onSaved != null) kotlinx.coroutines.withContext(Dispatchers.Main) { onSaved(saved) }
+        }
     }
 
     private val flags = java.util.concurrent.ConcurrentHashMap<String, Boolean>()

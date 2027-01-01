@@ -56,7 +56,11 @@ internal fun wordChoices(typed: String, s: Suggestions, emoji: String?): Bar.Wor
     val middle = mid.choiceKey()
     val literal = typed.choiceKey()
     val rest = s.words.filterNot { it.choiceKey() == middle }
+    // A German noun can differ from the literal input only by its capital.
+    // Keep this option in the left slot even when an emoji fills the right.
+    val capitalized = s.words.firstOrNull { it != typed && it.equals(typed, ignoreCase = true) }
     val left = when {
+        !s.preferFirst && mid == typed && capitalized != null -> capitalized
         s.preferFirst && middle == literal -> rest.firstOrNull()
         s.preferFirst -> rest.firstOrNull { it.choiceKey() == literal } ?: typed
         s.correction != null || !s.typedKnown && mid != typed -> typed
@@ -277,11 +281,13 @@ class Typist(private val service: KeysService, private val ui: UiState) : Keyboa
     // A correction is provisional until the chance to undo it ends. [after] is
     // what ended the word: a space, or a mark and the space put in after it.
     private data class PendingFix(
-        val typed: String, val replacement: String, val language: String, val previous: String?, val after: String = " ",
+        val typed: String, val replacement: String, val language: String, val previous: String?,
+        val after: String = " ", val end: Int? = null,
     )
     private var fix: PendingFix? = null
 
     private fun keepFix() {
+        keepSwipe()
         val pending = fix ?: return
         fix = null
         if (pending.previous != null && learnsHere()) {
@@ -364,6 +370,7 @@ class Typist(private val service: KeysService, private val ui: UiState) : Keyboa
         numeric = cls == InputType.TYPE_CLASS_NUMBER || cls == InputType.TYPE_CLASS_PHONE || cls == InputType.TYPE_CLASS_DATETIME
         rawKeys = info.inputType == InputType.TYPE_NULL
         sentenceCaps = uk.ccez.keys.core.sentenceCapitals(info.inputType, info.imeOptions, info.hintText?.toString().orEmpty())
+        lastSpaceAt = 0L
         swiped = null
         page = if (cls == InputType.TYPE_CLASS_NUMBER || cls == InputType.TYPE_CLASS_PHONE || cls == InputType.TYPE_CLASS_DATETIME) Page.SYMBOLS else Page.LETTERS
         clearWord()
@@ -506,7 +513,7 @@ class Typist(private val service: KeysService, private val ui: UiState) : Keyboa
         ui.bar = Bar.Buttons
         autoSpace = false
         swiped = null
-        engine.save()
+        app.saveWords()
     }
 
     /** A setting can change the bar and what Space will do to an unfinished word. */
@@ -611,7 +618,14 @@ class Typist(private val service: KeysService, private val ui: UiState) : Keyboa
     }
 
     /** The last swiped word, while a pick from the bar may still replace it. */
-    private var swiped: String? = null
+    private data class Swipe(val text: String, val gap: String, val lang: String, val prev: String?, val end: Int?)
+    private var swiped: Swipe? = null
+
+    private fun keepSwipe() {
+        val choice = swiped ?: return
+        swiped = null
+        if (choice.prev != null && learnsHere()) learn(choice.lang, choice.prev, choice.text, false)
+    }
 
     override fun onSwipe(path: String) {
         if (ui.ask != null || password || rawKeys) return
@@ -624,10 +638,11 @@ class Typist(private val service: KeysService, private val ui: UiState) : Keyboa
         var w = words[0]
         if (shift != Shift.OFF) w = w.replaceFirstChar { it.uppercase() }
         val prev = prevWord(0)
-        ic.commitText((if (before.isNotEmpty() && !before[0].isWhitespace()) " " else "") + w + " ", 1)
-        if (learnsHere()) learn(lang, prev, w, false)
-        lastSpaceAt = SystemClock.uptimeMillis()
-        swiped = w
+        val gap = spaceAfterPick(ic.getTextAfterCursor(1, 0)?.firstOrNull(), noSpaces())
+        val lead = if (!noSpaces() && before.isNotEmpty() && !before[0].isWhitespace()) " " else ""
+        if (!ic.commitText(lead + w + gap, 1)) return
+        lastSpaceAt = if (gap.isEmpty()) 0L else SystemClock.uptimeMillis()
+        swiped = Swipe(w, gap, lang, prev.takeIf { learnsHere() }, selectionNow().caretPosition())
         if (shift == Shift.ONCE) setShift(Shift.OFF)
         noticeLanguage(w)
         // The strip, tips and capitals as after any word; then the swipe's other words in the bar.
@@ -635,7 +650,7 @@ class Typist(private val service: KeysService, private val ui: UiState) : Keyboa
         updateBar()
         ui.bar = Bar.Words(words.getOrNull(1), w, words.getOrNull(2))
         ui.face = null
-        autoSpace = true
+        autoSpace = gap.isNotEmpty()
     }
 
     override fun onRepeat(key: Key, heldMs: Long) {
@@ -681,7 +696,7 @@ class Typist(private val service: KeysService, private val ui: UiState) : Keyboa
         acted()
         deleting = key.kind == KeyKind.BACKSPACE
         ui.tools = false
-        swiped = null
+        if (key.kind == KeyKind.BACKSPACE) swiped = null else if (key.kind !in PAGE_KEYS) keepSwipe()
         if (key.kind != KeyKind.BACKSPACE) romajiSwitch = null
         if (key.kind != KeyKind.BACKSPACE) lastFace = null
         // Changing pages types nothing, nor does a space where one was put in already.
@@ -835,9 +850,10 @@ class Typist(private val service: KeysService, private val ui: UiState) : Keyboa
             jamo.setLength(0)
             jamoBase = ""
             telexRaw.setLength(0)
-            if (word.isEmpty()) resumeWord(ic)
-            word.append(t)
-            ic.setComposingText(word, 1)
+            if (word.isNotEmpty() || !resumeWord(ic, t)) {
+                if (ic.setComposingText(word.toString() + t, 1)) word.append(t)
+                else if (word.isEmpty()) ic.commitText(t, 1)
+            }
             if (shift == Shift.ONCE) setShift(Shift.OFF)
             updateBar()
             return
@@ -851,8 +867,9 @@ class Typist(private val service: KeysService, private val ui: UiState) : Keyboa
         val spaced = !joining && text.length == 1 && !noCorrect && !numeric && !noSpaces() &&
             uk.ccez.keys.core.spaceAfterMark(ic.getTextBeforeCursor(CachedInput.READ, 0)?.toString().orEmpty() + t)
         val ending = if (spaced) "$t " else t
-        ic.commitText(ending, 1)
-        fix = fix?.copy(after = ending)
+        if (ic.commitText(ending, 1)) {
+            fix = fix?.copy(after = ending, end = selectionNow().caretPosition())
+        } else keepFix()
         if (shift == Shift.ONCE) setShift(Shift.OFF)
         autoSpace = spaced
         updateShift()
@@ -863,16 +880,18 @@ class Typist(private val service: KeysService, private val ui: UiState) : Keyboa
      * Letters typed right after a word (the cursor put back at its end) go on
      * with it: "swim" + "m" is "swimm", and the bar offers "swimming".
      */
-    private fun resumeWord(ic: InputConnection) {
-        if (noSpaces()) return
+    private fun resumeWord(ic: InputConnection, addition: String): Boolean {
+        if (noSpaces()) return false
         val before = ic.getTextBeforeCursor(40, 0)?.toString().orEmpty()
         val tail = before.takeLastWhile(::isWordChar)
-        if (tail.isEmpty() || tail.length >= 40) return
-        // Not inside a word (letters after the cursor too): that stays as it is.
-        val after = ic.getTextAfterCursor(1, 0)?.toString().orEmpty()
-        if (after.isNotEmpty() && isWordChar(after[0])) return
-        ic.deleteSurroundingText(tail.length, 0)
-        word.append(tail)
+        if (tail.isEmpty() || tail.length >= 40) return false
+        val after = ic.getTextAfterCursor(1, 0) ?: return false
+        if (after.isNotEmpty() && isWordChar(after[0])) return false
+        val end = selectionNow().caretPosition() ?: return false
+        if (!ic.replaceAtCaret(end, tail, replacement = tail + addition, composing = true)) return false
+        word.append(tail).append(addition)
+        resumedEnd = end + addition.length
+        return true
     }
 
     /** After a word we spaced ourselves, ".,!?" go before that space. */
@@ -975,7 +994,7 @@ class Typist(private val service: KeysService, private val ui: UiState) : Keyboa
     /** Ordered with the text before in mind (the word before, the paragraph). */
     private fun suggestFor(typed: String): Suggestions {
         val before = ic?.getTextBeforeCursor(CachedInput.READ, 0)?.toString().orEmpty()
-        val key = "${app.settingsVersion.value}\u0000$lang\u0000$before"
+        val key = "${app.settingsVersion.value}\u0000${app.dictionaryVersion}\u0000$lang\u0000$before"
         val suggestions = lastSuggest?.takeIf { it.first == key && it.second == typed }?.third
             ?: engine.suggestIn(lang, typed, before).also { lastSuggest = Triple(key, typed, it) }
         // Let a spelling restored with Backspace survive the next Space,
@@ -1006,7 +1025,7 @@ class Typist(private val service: KeysService, private val ui: UiState) : Keyboa
         } else w
         engine.learn(l, prev, own, strong)
         // On disk now and then too, not only when the keyboard closes (Android may end it first).
-        if (strong || ++learned % 25 == 0) app.scope.launch { engine.save() }
+        if (strong || ++learned % 25 == 0) app.saveWords()
     }
     private var learned = 0
 
@@ -1042,15 +1061,16 @@ class Typist(private val service: KeysService, private val ui: UiState) : Keyboa
         }
         if (word.isNotEmpty()) {
             endWord(correct = true, undoable = true)
-            ic.commitText(" ", 1)
+            if (ic.commitText(" ", 1)) {
+                fix = fix?.copy(end = selectionNow().caretPosition())
+            } else keepFix()
         } else if (autoSpace && ic.getTextBeforeCursor(2, 0)?.toString()?.let { it.length == 2 && it[1] == ' ' && it[0] in AUTO_SPACED } == true) {
             // The space after a mark is there already.
         } else {
             val before = ic.getTextBeforeCursor(2, 0)?.toString().orEmpty()
-            if (app.flag("typing.double_space_period") && now - lastSpaceAt < 1000 && uk.ccez.keys.core.spaceMakesStop(before)) {
-                ic.deleteSurroundingText(1, 0)
-                ic.commitText(". ", 1)
-            } else {
+            val period = periodShortcut(lastSpaceAt, now, noCorrect || noLearn || numeric || noSpaces()) &&
+                app.flag("typing.double_space_period") && uk.ccez.keys.core.spaceMakesStop(before)
+            if (!period || !ic.replaceAtCaret(selectionNow().caretPosition(), " ", replacement = ". ")) {
                 ic.commitText(" ", 1)
             }
         }
@@ -1085,28 +1105,23 @@ class Typist(private val service: KeysService, private val ui: UiState) : Keyboa
             return
         }
         val f = fix
-        fix = null
         if (f != null && word.isEmpty()) {
-            val (typed, fixed) = f
-            val tail = fixed + f.after
-            if (ic.getTextBeforeCursor(tail.length, 0)?.toString() == tail) {
-                ic.deleteSurroundingText(tail.length, 0)
-                val mark = f.after.trimEnd()
+            val mark = f.after.trimEnd()
+            val end = selectionNow().caretPosition()
+            if (ic.replaceAtCaret(end, f.replacement + f.after, expectedEnd = f.end,
+                    replacement = f.typed + mark, composing = mark.isEmpty())) {
+                fix = null
                 if (mark.isEmpty()) {
-                    word.append(typed)
-                    resumed = typed
-                    ic.setComposingText(word, 1)
-                } else {
-                    // The mark was meant: only the word and the space we added go back.
-                    ic.commitText(typed + mark, 1)
-                    updateShift()
-                }
+                    word.append(f.typed)
+                    resumed = f.typed
+                } else updateShift()
                 Stats.undone.incrementAndGet()
-                if (f.previous != null && learnsHere()) learn(f.language, f.previous, typed, true)
+                if (f.previous != null && learnsHere()) learn(f.language, f.previous, f.typed, true)
                 buzz(HapticFeedbackConstants.CONTEXT_CLICK)
                 updateBar()
                 return
             }
+            keepFix()
         }
         if (telexRaw.isNotEmpty()) {
             telexRaw.setLength(telexRaw.length - 1)
@@ -1145,16 +1160,10 @@ class Typist(private val service: KeysService, private val ui: UiState) : Keyboa
                 val it = BreakIterator.getCharacterInstance()
                 it.setText(before)
                 val start = it.preceding(before.length).coerceAtLeast(0)
-                ic.deleteSurroundingText(before.length - start, 0)
+                val deleted = ic.deleteSurroundingText(before.length - start, 0)
                 // Back onto a word (its space deleted): it's being typed again, with its corrections offered.
-                if (before.substring(start) == " " && !noCorrect && !numeric && !converting()) {
-                    resumeWord(ic)
-                    if (word.isNotEmpty()) {
-                        resumed = word.toString()
-                        ic.setComposingText(word, 1)
-                        resumedEnd = selectionNow()?.first ?: -1
-                    }
-                }
+                if (deleted && before.substring(start) == " " && !noCorrect && !numeric && !converting() &&
+                    resumeWord(ic, "")) resumed = word.toString()
             }
         }
         updateShift()
@@ -1248,42 +1257,51 @@ class Typist(private val service: KeysService, private val ui: UiState) : Keyboa
     /** A cell tapped: that word, then a space. */
     fun pick(text: String, isTyped: Boolean) {
         val ic = ic ?: return
+        if (password || editor !== service.currentInputEditorInfo) return
+        ic.forget()
+        val swipe = swiped
+        swiped = null
         keepFix()
         tick()
         Stats.picks.incrementAndGet()
         acted()
         lastFace = null
+        if (swipe != null) {
+            val end = selectionNow().caretPosition()
+            if (ic.replaceAtCaret(end, swipe.text + swipe.gap, expectedEnd = swipe.end,
+                    replacement = text + swipe.gap)) {
+                if (swipe.prev != null && learnsHere()) learn(swipe.lang, swipe.prev, text, true)
+            } else if (swipe.prev != null && learnsHere()) learn(swipe.lang, swipe.prev, swipe.text, false)
+            updateShift()
+            updateBar()
+            return
+        }
         colon?.let { name ->
             colon = null
-            if (word.toString() == name && ic.getTextBeforeCursor(name.length + 1, 0)?.toString() == ":$name") {
-                ic.beginBatchEdit()
-                ic.setComposingText("", 1)
-                ic.deleteSurroundingText(1, 0)
-                ic.commitText(text, 1)
-                ic.endBatchEdit()
+            if (word.toString() == name && ic.replaceAtCaret(selectionNow().caretPosition(), ":$name", replacement = text)) {
                 clearWord()
                 updateShift()
-                updateBar()
-                return
             }
+            updateBar()
+            return
         }
         runsInto?.let { after ->
             runsInto = null
-            if (word.isNotEmpty() && ic.getTextAfterCursor(after.length, 0)?.toString() == after) {
-                val prev = prevWord(word.length)
-                ic.beginBatchEdit()
-                ic.setComposingText("", 1)
-                // The word's end goes, and a space after it, so the cursor lands after the word and one space.
-                val space = ic.getTextAfterCursor(after.length + 1, 0)?.toString()?.getOrNull(after.length) == ' '
-                ic.deleteSurroundingText(0, after.length + if (space) 1 else 0)
-                ic.commitText("$text ", 1)
-                ic.endBatchEdit()
+            val next = ic.getTextAfterCursor(after.length + 1, 0)?.getOrNull(after.length)
+            val prev = prevWord(word.length)
+            // Move past a single existing space, preserving other separators.
+            val existing = if (next == ' ') " " else ""
+            val gap = spaceAfterPick(next, noSpaces())
+            if (word.isNotEmpty() && (next == null || !isWordChar(next)) &&
+                ic.replaceAtCaret(selectionNow().caretPosition(), word.toString(), after + existing, text + gap + existing)) {
                 clearWord()
+                autoSpace = gap.isNotEmpty()
+                lastSpaceAt = if (autoSpace) SystemClock.uptimeMillis() else 0L
                 if (learnsHere()) learn(lang, prev, text, true)
                 updateShift()
-                updateBar()
-                return
             }
+            updateBar()
+            return
         }
         // A fix for the word the cursor was put in: it takes that word's place.
         around?.let { (before, after) ->
@@ -1296,27 +1314,12 @@ class Typist(private val service: KeysService, private val ui: UiState) : Keyboa
                 updateBar()
                 return
             }
-            ic.beginBatchEdit()
-            ic.deleteSurroundingText(before.length, after.length)
-            ic.commitText(text, 1)
-            ic.endBatchEdit()
-            if (learnsHere()) learn(lang, prevWord(text.length), text, true)
-            updateShift()
+            if (ic.replaceAtCaret(selectionNow().caretPosition(), before, after, text)) {
+                if (learnsHere()) learn(lang, prevWord(text.length), text, true)
+                updateShift()
+            }
             updateBar()
             return
-        }
-        // After a swipe: the bar's other words replace the one put in.
-        swiped?.let { w ->
-            swiped = null
-            val tail = "$w "
-            if (ic.getTextBeforeCursor(tail.length, 0)?.toString() == tail) {
-                ic.deleteSurroundingText(tail.length, 0)
-                ic.commitText("$text ", 1)
-                // The word picked is the one meant (the swiped one was learned already).
-                if (learnsHere()) learn(lang, prevWord(text.length + 1), text, true)
-                updateBar()
-                return
-            }
         }
         // Thai: the pick takes the last word's place; the words before it stay.
         val head = lastWordOf(word.toString()).first
@@ -1324,12 +1327,17 @@ class Typist(private val service: KeysService, private val ui: UiState) : Keyboa
         // A prediction right after a word (no space yet) gets one; Japanese,
         // Chinese and Thai take none.
         val gap = if (word.isEmpty() && !noSpaces()) ic.getTextBeforeCursor(1, 0)?.toString()?.lastOrNull()?.takeIf(::isWordChar)?.let { " " } ?: "" else ""
-        ic.commitText(if (noSpaces()) head + text else "$gap$text ", 1)
+        val tail = spaceAfterPick(ic.getTextAfterCursor(1, 0)?.firstOrNull(), noSpaces())
+        if (!ic.getSelectedText(0).isNullOrEmpty() ||
+            word.isNotEmpty() && ic.getTextBeforeCursor(word.length, 0)?.toString() != word.toString() ||
+            !ic.commitText(head + gap + text + tail, 1)) {
+            updateBar()
+            return
+        }
         clearWord()
-        fix = null
         if (learnsHere()) learn(lang, prev, text, isTyped)
-        lastSpaceAt = SystemClock.uptimeMillis()
-        autoSpace = !noSpaces()
+        autoSpace = tail.isNotEmpty()
+        lastSpaceAt = if (autoSpace) SystemClock.uptimeMillis() else 0L
         updateShift()
         updateBar()
     }
@@ -1347,10 +1355,11 @@ class Typist(private val service: KeysService, private val ui: UiState) : Keyboa
             return
         }
         if (text == bar.typed) dismissedTyped = text
-        app.scope.launch { engine.save() }
         lastSuggest = null
         updateBar()
-        ui.suggestionNotice = UiState.SuggestionNotice("Deleted")
+        app.saveWords { saved ->
+            ui.suggestionNotice = UiState.SuggestionNotice(if (saved) "Deleted" else "Couldn’t save deletion")
+        }
     }
 
     private fun toast(text: String) = runCatching { android.widget.Toast.makeText(service, text, android.widget.Toast.LENGTH_SHORT).show() }
@@ -1412,7 +1421,6 @@ class Typist(private val service: KeysService, private val ui: UiState) : Keyboa
     fun paste(text: String) {
         acted()
         lastFace = null
-        swiped = null
         autoSpace = false
         keepFix()
         buzz(HapticFeedbackConstants.KEYBOARD_TAP)
@@ -1739,7 +1747,9 @@ class Typist(private val service: KeysService, private val ui: UiState) : Keyboa
         // A quick tap back into an earlier word can arrive within the
         // usual grace period for a key's own selection notification.
         val movedBack = !deleting && newStart in 0 until oldStart && newStart == newEnd
-        val ours = !movedBack && SystemClock.uptimeMillis() - actedAt < 400
+        val anchored = fix?.end ?: swiped?.end
+        val ours = !movedBack && newStart == newEnd && (anchored == null || newStart == anchored) &&
+            SystemClock.uptimeMillis() - actedAt < 400
         if (composing) {
             // Late news of an edit before the word was taken up again: the app has it composing, the cursor at its end.
             val end = if (composingEnd != -1) composingEnd else resumedEnd
@@ -1749,7 +1759,7 @@ class Typist(private val service: KeysService, private val ui: UiState) : Keyboa
             // The cursor moved away from the word: keep it as typed.
             ic?.finishComposingText()
             clearWord()
-        } else if (ours || candStart != -1) {
+        } else if (ours || candStart != -1 && newStart == newEnd && anchored == null) {
             // The app may have changed the text after our key (a message sent on
             // enter empties the field): capitals for what's there now, at once.
             // (Not just after a new line: the app may not have it yet, and it's counted on.)
@@ -1758,6 +1768,7 @@ class Typist(private val service: KeysService, private val ui: UiState) : Keyboa
         }
         // The cursor really moved: what was about the last word no longer applies.
         editingWord = newStart >= 0 && newStart == newEnd
+        lastSpaceAt = 0L
         keepFix()
         lastFace = null
         autoSpace = false
@@ -1771,33 +1782,36 @@ class Typist(private val service: KeysService, private val ui: UiState) : Keyboa
     /** The sentence being typed (the rule is the core's: text.rs, tested there). */
     private fun sentence(): String = uk.ccez.keys.core.sentenceOf(ic?.getTextBeforeCursor(300, 0)?.toString().orEmpty())
 
-    /** The sentence before the cursor swapped for `text` (held strip flag). */
-    fun replaceSentence(text: String, of: String? = null) {
-        if (noLearn) return
-        val ic = ic ?: return
+    /** A strip replacement must still match this field and the sentence that produced it. */
+    fun replaceSentence(text: String, of: String): Boolean {
+        if (noLearn || editor == null || service.currentInputEditorInfo !== editor || !service.isInputViewShown) return false
+        val ic = ic ?: return false
+        ic.forget()
+        val end = selectionNow().caretPosition() ?: return false
+        val before = ic.getTextBeforeCursor(300, 0)?.toString() ?: return false
+        val original = uk.ccez.keys.core.sentenceOf(before)
+        if (original.isEmpty() || original.trim() != of.trim()) return false
+        val at = before.lastIndexOf(original)
+        if (at < 0 || !ic.replaceAtCaret(end, before.substring(at),
+                replacement = text + before.substring(at + original.length))) return false
         acted()
-        val s = sentence()
-        if (s.isEmpty()) return
-        // Only the translation of the sentence as it stands (not an older one still showing).
-        if (of != null && of.trim() != s.trim()) return
-        val before = ic.getTextBeforeCursor(300, 0)?.toString().orEmpty()
-        val at = before.lastIndexOf(s)
-        if (at < 0) return
         clearWord()
-        ic.finishComposingText()
-        ic.deleteSurroundingText(before.length - at, 0)
-        ic.commitText(text + before.substring(at + s.length).takeWhile { it == ' ' }, 1)
+        fix = null
+        swiped = null
+        autoSpace = false
         buzz(HapticFeedbackConstants.CONTEXT_CLICK)
         updateShift()
         updateBar()
+        return true
     }
 
-    /** The tip's fix put in place of the sentence. */
+    /** Record a correction only when the editor accepted it. */
     fun applyTip() {
         val t = ui.tip ?: return
         ui.tip = null
-        if (!noLearn) engine.noteMistake(t.lang, t.sentence, t.fix.text, t.fix.why)
-        replaceSentence(t.fix.text)
+        if (aiField && lang == t.lang && replaceSentence(t.fix.text, of = t.sentence)) {
+            engine.noteMistake(t.lang, t.sentence, t.fix.text, t.fix.why)
+        }
     }
 
     /** Private searches have a local, read-only line. No password or secret gets a preview. */

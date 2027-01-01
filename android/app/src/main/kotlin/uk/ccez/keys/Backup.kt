@@ -13,7 +13,7 @@ import java.io.File
  */
 object Backup {
     /** Writing failed partway: some of the backup is in place. */
-    class WriteFailed(cause: Throwable) : Exception("restore stopped partway: $cause", cause)
+    class WriteFailed(cause: Throwable) : Exception("Restore stopped partway", cause)
 
     private val PREFS = listOf("app-languages", "faces", "widget-later")
     /** Files in the core's folder that are the owner's (dictionaries and logs aren't). */
@@ -21,9 +21,17 @@ object Backup {
 
     private fun dir(ctx: Context) = File(ctx.filesDir, "keys")
 
-    fun export(ctx: Context): String {
+    @Synchronized
+    fun export(ctx: App): String {
+        // The active field can have edits that have never been saved. The core
+        // also filters old histories for languages that aren't in memory.
         val files = JSONObject()
-        dir(ctx).listFiles()?.filter { FILE.matches(it.name) }?.sortedBy { it.name }?.forEach { files.put(it.name, it.readText()) }
+        ctx.engine.backupWords().forEach { (name, data) -> files.put(name, data) }
+        val entries = dir(ctx).listFiles() ?: error("Couldn’t read backup files")
+        for (file in entries) {
+            if (file.name.startsWith("user-") || !FILE.matches(file.name)) continue
+            files.put(file.name, ctx.engine.checkedBackupFile(file.name, file.readText()))
+        }
         val prefs = JSONObject()
         for (name in PREFS) {
             val p = JSONObject()
@@ -48,40 +56,48 @@ object Backup {
     }
 
     /** Puts a backup back (what it holds replaces what's here); the keyboard then starts afresh to read it. */
-    fun import(ctx: Context, json: String): String {
+    @Synchronized
+    fun import(ctx: App, json: String): String {
         // All of it read and checked first: a bad backup changes nothing.
         val o = JSONObject(json)
         require(o.optInt("ccez-keys-backup") == 1) { "not a ccez-keys backup" }
         val files = o.getJSONObject("files")
         val write = files.keys().asSequence().filter { FILE.matches(it) }.associateWith { name ->
-            // Text, really (org.json would turn a number into one), and a .json file whole JSON.
-            val v = files.get(name) as? String ?: error("$name isn't text")
-            if (name.endsWith(".json")) require(runCatching { org.json.JSONTokener(v).nextValue() is JSONObject }.getOrDefault(false)) { "$name isn't a JSON object" }
-            v
+            val data = files.get(name) as? String ?: error("Invalid file")
+            ctx.engine.checkedBackupFile(name, data)
         }
         require(write.isNotEmpty()) { "nothing to restore" }
-        val prefs = o.optJSONObject("prefs") ?: JSONObject()
+        val prefs = if (o.has("prefs")) o.getJSONObject("prefs") else JSONObject()
         val groups = PREFS.mapNotNull { name ->
-            val p = prefs.optJSONObject(name) ?: return@mapNotNull null
+            if (!prefs.has(name)) return@mapNotNull null
+            val p = prefs.getJSONObject(name)
             name to p.keys().asSequence().map { k ->
                 val v = p.getJSONObject(k)
+                require(v.length() == 1)
                 k to when {
-                    v.has("s") -> v.get("s") as? String ?: error("$name.$k isn't text")
-                    v.has("b") -> v.get("b") as? Boolean ?: error("$name.$k isn't true or false")
-                    v.has("i") -> (v.get("i") as? Number)?.toInt() ?: error("$name.$k isn't a number")
-                    v.has("l") -> (v.get("l") as? Number)?.toLong() ?: error("$name.$k isn't a number")
-                    v.has("f") -> (v.get("f") as? Number)?.toFloat() ?: error("$name.$k isn't a number")
-                    else -> error("$name.$k has no value")
+                    v.has("s") -> v.get("s") as? String ?: error("Invalid text")
+                    v.has("b") -> v.get("b") as? Boolean ?: error("Invalid boolean")
+                    v.has("i") -> v.get("i") as? Int ?: error("Invalid integer")
+                    v.has("l") -> v.get("l").let { value ->
+                        when (value) {
+                            is Int -> value.toLong()
+                            is Long -> value
+                            else -> error("Invalid integer")
+                        }
+                    }
+                    v.has("f") -> (v.get("f") as? Number)?.toFloat() ?: error("Invalid number")
+                    else -> error("Invalid preference")
                 }
             }.toList()
         }
         // Then written, each file whole (written aside, moved into place).
+        ctx.engine.beginRestore()
         try {
             write(ctx, write, groups)
         } catch (e: Exception) {
             throw WriteFailed(e)
         }
-        return "restored ${write.size} files and ${groups.size} settings groups from ${o.optString("version")}"
+        return "restored ${write.size} files and ${groups.size} settings groups"
     }
 
     private fun write(ctx: Context, write: Map<String, String>, groups: List<Pair<String, List<Pair<String, Any>>>>) {
@@ -102,7 +118,7 @@ object Backup {
                     is Float -> e.putFloat(k, v)
                 }
             }
-            e.commit()
+            check(e.commit()) { "Couldn’t restore preferences" }
         }
     }
 }

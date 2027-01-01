@@ -8,6 +8,7 @@ pub mod ai;
 pub mod convert;
 pub mod gloss;
 mod home;
+mod history;
 mod senses;
 mod sentence_grammar;
 pub mod layout;
@@ -30,7 +31,7 @@ pub mod typing;
 pub mod word_sync;
 pub mod words;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -55,15 +56,20 @@ pub enum KeysError {
 
 /// Written whole or not at all: a kill mid-write (an update installing)
 /// would otherwise leave a cut file, read back as empty settings or words.
-fn write_safely(path: &std::path::Path, text: impl AsRef<[u8]>) {
+fn write_safely(path: &std::path::Path, text: impl AsRef<[u8]>) -> std::io::Result<()> {
     let tmp = path.with_extension("tmp");
-    if fs::write(&tmp, text).is_ok() {
-        let _ = fs::rename(&tmp, path);
+    let result = fs::write(&tmp, text).and_then(|_| fs::rename(&tmp, path));
+    if result.is_err() {
+        let _ = fs::remove_file(tmp);
     }
+    result
 }
 
 struct State {
     langs: HashMap<String, typing::Lang>,
+    dirty: HashSet<String>,
+    unreadable: HashSet<String>,
+    restoring: bool,
     keys: HashMap<String, words::Neighbours>,
     settings: settings::Settings,
     current: String,
@@ -105,6 +111,8 @@ pub struct Engine {
     converters: Mutex<HashMap<String, convert::Index>>,
     /// Converters being read from disk now.
     loading: Mutex<std::collections::HashSet<String>>,
+    // Serialize personal-history snapshots and writes. Always take this before state.
+    history_io: Mutex<()>,
     state: Mutex<State>,
 }
 
@@ -256,9 +264,6 @@ impl Engine {
         self.dir.join(format!("convert-{lang}.v2.tsv"))
     }
 
-    fn save_settings(&self, s: &settings::Settings) {
-        write_safely(&self.dir.join("settings.json"), s.to_json());
-    }
 }
 
 #[uniffi::export]
@@ -282,7 +287,11 @@ impl Engine {
             loading: Mutex::new(std::collections::HashSet::new()),
             layouts: layout::Layouts::load(),
             dir,
-            state: Mutex::new(State { langs: HashMap::new(), keys: HashMap::new(), settings, current }),
+            history_io: Mutex::new(()),
+            state: Mutex::new(State {
+                langs: HashMap::new(), keys: HashMap::new(), settings, current,
+                dirty: HashSet::new(), unreadable: HashSet::new(), restoring: false,
+            }),
         };
         {
             let mut s = engine.lock();
@@ -302,29 +311,45 @@ impl Engine {
     /// data/joined/<lang>.txt). Returns how many words.
     pub fn load_words(&self, lang: String, text: String) -> u32 {
         let lex = words::Lexicon::from_ranked(&text);
-        let user: typing::UserWords = fs::read_to_string(self.user_path(&lang)).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
         let n = lex.len() as u32;
         let keys = self.layouts.neighbours(&lang);
-        let mut l = typing::Lang::new(&lang, lex, user);
-        l.joins = typing::Joins::parse(&lang, &text);
-        for w in typing::starters(&lang).split_whitespace().chain(l.fixes.values().map(String::as_str)) {
-            l.user.removed.remove(&w.to_lowercase());
-        }
+        let joins = typing::Joins::parse(&lang, &text);
+        let _io = self.history_lock();
+        let (user, changed, unreadable) = match history::read(&self.user_path(&lang)) {
+            Ok((user, changed)) => (user, changed, false),
+            Err(_) => (typing::UserWords::default(), false, true),
+        };
         let mut s = self.lock();
+        // Reloading a dictionary must not discard edits still awaiting a save.
+        let user = if let Some(previous) = s.langs.remove(&lang) {
+            previous.user
+        } else {
+            if unreadable { s.unreadable.insert(lang.clone()); }
+            if changed { s.dirty.insert(lang.clone()); }
+            user
+        };
+        let blocked = user.removed.len();
+        let mut l = typing::Lang::new(&lang, lex, user);
+        l.joins = joins;
+        for w in typing::starters(&lang).split_whitespace().chain(l.fixes.values().map(String::as_str)) {
+            l.user.removed.remove(&typing::spelling_key(w));
+        }
+        if blocked != l.user.removed.len() { s.dirty.insert(lang.clone()); }
         s.langs.insert(lang.clone(), l);
         s.keys.insert(lang, keys);
         n
     }
 
-    /// Frees a language's words (saving the owner's own first).
-    pub fn unload(&self, lang: String) {
+    /// Leave the language in memory on failure so the next save can retry.
+    pub fn unload(&self, lang: String) -> bool {
+        let _io = self.history_lock();
+        if !self.flush_history(Some(&lang)) { return false; }
         let mut s = self.lock();
-        if let Some(l) = s.langs.remove(&lang) {
-            if let Ok(t) = serde_json::to_string(&l.user) {
-                write_safely(&self.user_path(&lang), t);
-            }
-        }
+        if s.dirty.contains(&lang) { return false; } // learned during the write
+        s.langs.remove(&lang);
+        s.unreadable.remove(&lang);
         s.keys.remove(&lang);
+        true
     }
 
     pub fn loaded(&self, lang: String) -> bool {
@@ -343,8 +368,11 @@ impl Engine {
     }
 
     pub fn set_current_language(&self, lang: String) {
-        write_safely(&self.dir.join("current-language"), &lang);
-        self.lock().current = lang;
+        let mut s = self.lock();
+        if !s.restoring && write_safely(&self.dir.join("current-language"), &lang).is_err() {
+            self.log.write("warn", "language-save-failed", "{}");
+        }
+        s.current = lang;
     }
 
     /// One step along the space bar's languages (1 forward, -1 back).
@@ -418,7 +446,9 @@ impl Engine {
         if s.langs.iter().any(|(code, l)| code != &lang && l.lex.dictionary_word(&word)) {
             return false;
         }
-        s.langs.get_mut(&lang).is_some_and(|l| typing::remove(l, &lang, &word))
+        let removed = s.langs.get_mut(&lang).is_some_and(|l| typing::remove(l, &lang, &word));
+        if removed { s.dirty.insert(lang); }
+        removed
     }
 
     /// The language the last words were written in, when it isn't
@@ -502,13 +532,17 @@ impl Engine {
     pub fn load_next(&self, lang: String, text: String) -> u32 {
         let next = typing::parse_next(&text);
         let n = next.len() as u32;
-        if let Some(l) = self.lock().langs.get_mut(&lang) {
-            if !l.user.removed.is_empty() {
+        let mut s = self.lock();
+        if let Some(l) = s.langs.get_mut(&lang) {
+            let blocked = l.user.removed.len();
+            if blocked > 0 {
                 for w in next.values().flatten() {
-                    l.user.removed.remove(&w.to_lowercase());
+                    l.user.removed.remove(&typing::spelling_key(w));
                 }
             }
-            l.next = next;
+            let migrating = !l.user.exact_context;
+            l.set_next(next);
+            if migrating || blocked != l.user.removed.len() { s.dirty.insert(lang); }
         }
         n
     }
@@ -517,7 +551,7 @@ impl Engine {
     pub fn swipe(&self, lang: String, path: String) -> Vec<String> {
         let s = self.lock();
         let Some(l) = s.langs.get(&lang) else { return vec![] };
-        swipe::decode(&l.lex, &path, 4).into_iter().filter(|w| !l.removed(w)).collect()
+        swipe::decode(&l.lex, &path, 4, &self.layouts.layout(&lang, Page::Letters)).into_iter().filter(|w| !l.removed(w)).collect()
     }
 
     /// Words that followed `prev` before. A newline means a sentence start.
@@ -535,38 +569,41 @@ impl Engine {
         let mut s = self.lock();
         if let Some(l) = s.langs.get_mut(&lang) {
             typing::learn(l, &prev, &word, strong);
+            s.dirty.insert(lang);
         }
     }
 
-    /// Forgets a word the owner's typing taught `lang` (and what followed it).
-    /// The list is unloaded: load it again for the change to show. True when it was there.
+    /// Rust convenience for callers that only need to know if a word was forgotten.
     pub fn forget(&self, lang: String, word: String) -> bool {
-        let mut s = self.lock();
-        let Some(mut l) = s.langs.remove(&lang) else {
-            let mut user: typing::UserWords = fs::read_to_string(self.user_path(&lang)).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
-            let had = typing::forget(&mut user, &word);
-            if had {
-                if let Ok(t) = serde_json::to_string(&user) {
-                    write_safely(&self.user_path(&lang), t);
-                }
-            }
-            return had;
-        };
-        let had = typing::forget(&mut l.user, &word);
-        if let Ok(t) = serde_json::to_string(&l.user) {
-            write_safely(&self.user_path(&lang), t);
-        }
-        had
+        self.forget_checked(lang, word).unwrap_or(false)
     }
 
-    /// Writes the owner's words to disk (the keyboard calls it when a field closes).
-    pub fn save(&self) {
-        let s = self.lock();
-        for (lang, l) in &s.langs {
-            if let Ok(t) = serde_json::to_string(&l.user) {
-                write_safely(&self.user_path(lang), t);
-            }
-        }
+    /// Report a storage failure separately from an absent word to the CLI.
+    pub fn forget_checked(&self, lang: String, word: String) -> Result<bool, KeysError> {
+        self.forget_history(&lang, &word)
+    }
+
+    /// A failed snapshot stays dirty for a subsequent retry.
+    pub fn save(&self) -> bool {
+        let _io = self.history_lock();
+        self.flush_history(None)
+    }
+
+    /// Include in-flight edits and sanitize history even for unloaded languages.
+    pub fn backup_words(&self) -> Result<HashMap<String, String>, KeysError> {
+        self.history_snapshot()
+    }
+
+    /// Check every file before the first restore write.
+    pub fn checked_backup_file(&self, name: String, text: String) -> Result<String, KeysError> {
+        history::checked_file(&name, text)
+    }
+
+    /// Android restarts the process after restore. Drain earlier writers and
+    /// prevent queued saves from replacing restored files with the old state.
+    pub fn begin_restore(&self) {
+        let _io = self.history_lock();
+        self.lock().restoring = true;
     }
 
     pub fn settings_json(&self) -> String {
@@ -609,8 +646,12 @@ impl Engine {
     pub fn set_setting(&self, key: String, value: String) -> Result<String, KeysError> {
         let v: serde_json::Value = serde_json::from_str(&value).unwrap_or(serde_json::Value::String(value));
         let mut s = self.lock();
-        s.settings.set(&key, v.clone()).map_err(KeysError::Bad)?;
-        self.save_settings(&s.settings);
+        let mut settings = settings::Settings { values: s.settings.values.clone() };
+        settings.set(&key, v.clone()).map_err(KeysError::Bad)?;
+        if s.restoring || write_safely(&self.dir.join("settings.json"), settings.to_json()).is_err() {
+            return Err(KeysError::Bad("Couldn’t save settings".into()));
+        }
+        s.settings = settings;
         let langs = self.typing_languages_of(&s.settings);
         if !langs.contains(&s.current) {
             s.current = langs[0].clone();

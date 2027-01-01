@@ -2,18 +2,43 @@
 //! over, in order, read as the likeliest word that starts on the first,
 //! ends on the last, and whose letters all lie along the way.
 
+use std::collections::HashSet;
+
+use unicode_normalization::UnicodeNormalization;
+
+use crate::layout::Layout;
 use crate::words::{Lexicon, fold};
 
+/// Trace only the letters a finger can cross. A dedicated key (Russian
+/// й) stays distinct, while a held variant (ё) uses its base key.
+fn trace(word: &str, keys: &HashSet<char>, out: &mut Vec<char>) {
+    out.clear();
+    for c in word.nfc().flat_map(char::to_lowercase) {
+        if matches!(c, '\'' | '’' | '‘' | 'ʼ' | '-') {
+            continue;
+        }
+        if c.is_ascii() || keys.contains(&c) {
+            out.push(c);
+        } else {
+            out.extend(fold(c.encode_utf8(&mut [0; 4])).chars());
+        }
+    }
+}
+
 /// Up to `n` words for a swipe that passed over `path` (letters, in order).
-pub fn decode(lex: &Lexicon, path: &str, n: usize) -> Vec<String> {
-    let p: Vec<char> = path.chars().collect();
+pub fn decode(lex: &Lexicon, path: &str, n: usize, layout: &Layout) -> Vec<String> {
+    let keys: HashSet<_> = layout.rows.iter().flat_map(|r| &r.keys)
+        .flat_map(|k| k.text.chars()).filter(|c| c.is_alphabetic()).collect();
+    let mut p = Vec::new();
+    trace(path, &keys, &mut p);
     if p.len() < 2 {
         return vec![];
     }
     let (first, last) = (p[0], p[p.len() - 1]);
     let mut scored: Vec<(f32, &str)> = Vec::new();
+    let mut w = Vec::new();
     for (id, e) in lex.entries.iter().enumerate() {
-        let w: Vec<char> = fold(&e.word).chars().collect();
+        trace(&e.word, &keys, &mut w);
         if w.len() < 2 || w[0] != first || w[w.len() - 1] != last {
             continue;
         }

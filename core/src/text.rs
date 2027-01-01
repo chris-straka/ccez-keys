@@ -299,6 +299,10 @@ pub fn ai_allowed(input_type: i32, ime_options: i32) -> bool {
 /// or a known key prefix.
 #[uniffi::export]
 pub fn looks_secret(text: String) -> bool {
+    secret(&text)
+}
+
+pub(crate) fn secret(text: &str) -> bool {
     const PREFIXES: &[&str] = &["sk-", "sk_", "pk_", "ghp_", "gho_", "ghs_", "github_pat_", "xox", "AKIA", "AIza", "eyJ", "glpat-", "-----BEGIN"];
     text.split_whitespace().any(|t| {
         let t = t.trim_matches(|c: char| "\"'`,;()[]{}<>".contains(c));
