@@ -365,6 +365,19 @@ fn english_dont_does_not_come_back_from_old_counts_or_switch_to_french() {
 }
 
 #[test]
+fn words_in_capitals_keep_their_letters() {
+    let e = engine_with_next(&["en", "fr"]);
+    for (lang, typed) in [("en", "LTL"), ("en", "TEH"), ("fr", "SNCG"), ("fr", "BONJUOR")] {
+        let s = e.suggest_in(lang.into(), typed.into(), typed.into());
+        assert_eq!(s.correction, None, "{typed}");
+    }
+    // Still offered, for a tap.
+    assert!(!e.suggest_in("fr".into(), "BONJUOR".into(), "BONJUOR".into()).words.is_empty());
+    assert_eq!(fix(&e, "fr", "bonjuor").as_deref(), Some("bonjour"));
+    assert_eq!(fix(&e, "fr", "FRANCAIS").as_deref(), Some("FRANÇAIS"));
+}
+
+#[test]
 fn english_its_depends_on_the_sentence() {
     let e = engine_with_next(&["en", "fr"]);
     let suggest = |word: &str, before: &str| e.suggest_in("en".into(), word.into(), before.into());

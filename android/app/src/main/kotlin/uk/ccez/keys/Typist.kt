@@ -223,8 +223,11 @@ class Typist(private val service: KeysService, private val ui: UiState) : Keyboa
     /** A key typed now takes its capital: shift is on and the letters are up (π on the symbols page stays π). */
     private val caps get() = shift != Shift.OFF && page == Page.LETTERS
     private var lastSpaceAt = 0L
-    // A Space correction is provisional until the chance to undo it ends.
-    private data class PendingFix(val typed: String, val replacement: String, val language: String, val previous: String?)
+    // A correction is provisional until the chance to undo it ends. [after] is
+    // what ended the word: a space, or a mark and the space put in after it.
+    private data class PendingFix(
+        val typed: String, val replacement: String, val language: String, val previous: String?, val after: String = " ",
+    )
     private var fix: PendingFix? = null
 
     private fun keepFix() {
@@ -623,7 +626,9 @@ class Typist(private val service: KeysService, private val ui: UiState) : Keyboa
         swiped = null
         if (key.kind != KeyKind.BACKSPACE) romajiSwitch = null
         if (key.kind != KeyKind.BACKSPACE) lastFace = null
-        if (key.kind != KeyKind.BACKSPACE) keepFix()
+        // Changing pages types nothing, nor does a space where one was put in already.
+        val silent = key.kind in PAGE_KEYS || key.kind == KeyKind.SPACE && autoSpace && word.isEmpty()
+        if (key.kind != KeyKind.BACKSPACE && !silent) keepFix()
         when (key.kind) {
             KeyKind.CHAR -> type(if (shift != Shift.OFF && key.alt.isNotEmpty()) key.alt else key.text)
             KeyKind.SHIFT -> {
@@ -782,12 +787,14 @@ class Typist(private val service: KeysService, private val ui: UiState) : Keyboa
         // A separator within a sender address must not correct the first
         // part of the name or add a space after a dot.
         val joining = text.length == 1 && text[0] in "._+@" && currentEmail(ic, text) != null
-        endWord(correct = !joining, joiningEmail = joining)
+        endWord(correct = !joining, joiningEmail = joining, undoable = true)
         val t = if (caps && text.length == 1) text.uppercase() else text
         // A space after . , ! ? and what closes ) ] } " (not in addresses, numbers, or scripts without spaces).
         val spaced = !joining && text.length == 1 && !noCorrect && !numeric && !noSpaces() &&
             uk.ccez.keys.core.spaceAfterMark(ic.getTextBeforeCursor(CachedInput.READ, 0)?.toString().orEmpty() + t)
-        ic.commitText(if (spaced) "$t " else t, 1)
+        val ending = if (spaced) "$t " else t
+        ic.commitText(ending, 1)
+        fix = fix?.copy(after = ending)
         if (shift == Shift.ONCE) setShift(Shift.OFF)
         autoSpace = spaced
         updateShift()
@@ -1020,12 +1027,19 @@ class Typist(private val service: KeysService, private val ui: UiState) : Keyboa
         fix = null
         if (f != null && word.isEmpty()) {
             val (typed, fixed) = f
-            val tail = fixed + " "
+            val tail = fixed + f.after
             if (ic.getTextBeforeCursor(tail.length, 0)?.toString() == tail) {
                 ic.deleteSurroundingText(tail.length, 0)
-                word.append(typed)
-                resumed = typed
-                ic.setComposingText(word, 1)
+                val mark = f.after.trimEnd()
+                if (mark.isEmpty()) {
+                    word.append(typed)
+                    resumed = typed
+                    ic.setComposingText(word, 1)
+                } else {
+                    // The mark was meant: only the word and the space we added go back.
+                    ic.commitText(typed + mark, 1)
+                    updateShift()
+                }
                 Stats.undone.incrementAndGet()
                 if (f.previous != null && learnsHere()) learn(f.language, f.previous, typed, true)
                 buzz(HapticFeedbackConstants.CONTEXT_CLICK)
@@ -1835,6 +1849,7 @@ class Typist(private val service: KeysService, private val ui: UiState) : Keyboa
             InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD,
         )
         /** Marks a space goes in after (text.rs, space_after_mark). */
+        private val PAGE_KEYS = setOf(KeyKind.SYMBOLS, KeyKind.MORE, KeyKind.LETTERS, KeyKind.SHIFT)
         private const val AUTO_SPACED = ".,!?)]}»”’\""
         private const val SENTENCE_START = "\n"
         private val SENTENCE_MARKS = setOf('。', '！', '？', '؟', '।')

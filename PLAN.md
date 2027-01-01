@@ -1,3 +1,10 @@
+# Android corrections, 2027-01-01
+
+- Backspace right after a mark takes back the correction it made and keeps
+  the mark (`LOL? ` goes back to `LTL?`). After Space it works as before.
+- Never change the letters of a word in capitals. Accents, hyphens and
+  apostrophes still go in (`DONT`, `FRANCAIS`). Other words stay in the bar.
+
 # Android personal suggestions, 2026-12-31
 
 - Rank completions by repeated word pairs, then by personal word counts

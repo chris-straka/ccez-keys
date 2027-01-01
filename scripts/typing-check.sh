@@ -32,6 +32,9 @@ check() { # lang, typed, expected, name
 # The test field is a field for writing: its first letter takes a capital.
 check en "teh dog " "The dog " "autocorrect"
 check en "teh ⌫" "Teh" "backspace undoes a correction"
+check fr "bonjuor,⌫" "Bonjuor," "backspace undoes a correction made by a mark"
+check fr "bonjuor, ⌫" "Bonjuor," "and after a space typed anyway"
+check fr "bonjuor,⌫⌫" "Bonjuor" "a second backspace takes the mark"
 check en "hello a" "Hello a" "fast typing keeps words whole"
 check en "hi  " "Hi. " "double space"
 check en "swim ⌫ming " "Swimming " "letters after a word go on with it"

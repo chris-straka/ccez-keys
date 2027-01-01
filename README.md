@@ -192,7 +192,8 @@ together. Tap the suggestion to replace the typo.
 In English, the middle choice favors `don't` for `dont` and `it's` at the
 start of a sentence. `Its` stays beside it. Typing `Id` offers both `I'd`
 and `ID`. With Autocorrect off, Space keeps what you typed. With it on,
-Backspace immediately after Space undoes the change for that word.
+Backspace immediately after Space, or after the mark that ended the word,
+undoes the change for that word. Words in capitals keep their letters.
 
 The face key opens the [emoji picker](docs/layout.html#emoji). Its tabs
 take the place of suggestions between Paste and Settings, leaving room for

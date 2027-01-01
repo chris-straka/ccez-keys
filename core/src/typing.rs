@@ -251,6 +251,17 @@ fn leave_alone(typed: &str) -> bool {
         || typed.chars().skip(1).any(|c| c.is_uppercase()) && !typed.chars().all(|c| !c.is_lowercase())
 }
 
+/// Written all in capitals (LTL, NATO): most often an abbreviation.
+fn all_capitals(typed: &str) -> bool {
+    typed.chars().filter(|c| c.is_uppercase()).count() >= 2 && !typed.chars().any(|c| c.is_lowercase())
+}
+
+/// The same letters, apart from accents, hyphens and apostrophes.
+fn same_letters(a: &str, b: &str) -> bool {
+    let bare = |w: &str| fold(w).replace(['-', '\'', '’'], "");
+    bare(a) == bare(b)
+}
+
 /// `others` are the other languages typed in: a word known in any of
 /// them is never corrected.
 pub fn suggest(lang: &Lang, others: &[&Lang], typed: &str, keys: &Neighbours, autocorrect: bool) -> Suggestions {
@@ -508,6 +519,8 @@ fn rank(lang: &Lang, others: &[&Lang], typed: &str, ctx: &Context, keys: &Neighb
             _ => single,
         }
     };
+    // LTL isn't a slip for LOL. DONT still becomes DON'T.
+    let correction = correction.filter(|f| !all_capitals(typed) || same_letters(typed, f));
     Suggestions { words, correction, typed_known, prefer_first }
 }
 
