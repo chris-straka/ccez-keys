@@ -176,8 +176,10 @@ For a selection shared without context, send just the selection.
 - A pause never ends a sentence (2027-01-01). Read alone, "if my" and
   "voice is being" came back as "if my..." and "Voices being". Cohere now
   hears each phrase together with the ones before it and may revise them.
-  Start afresh after 30 seconds of speech, a 20-second silence or a spoken
-  correction, or when the phone would need over two seconds. Edits stay.
+  Start afresh after 30 seconds of audio, a 20-second silence or a spoken
+  correction, or when the phone would need over two seconds. Decide once per
+  phrase: changing halfway repeated the words on screen (0.1.483). Edits stay.
+  If rereading adds nothing, read the new phrase alone, so no words are lost.
   `keys log` has `dictation-phrase` with lengths and timing, never words.
 - Make whispers visible on the waveform before transcription starts.
   Use measured levels only, with a logarithmic display scale above room

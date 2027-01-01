@@ -480,10 +480,13 @@ class Voice(
                 var transcribed = 0
                 // Lengths only, never words: shows whether a later pass cut the draft.
                 var shown = 0
-                fun track(words: String, final: Boolean) {
+                var group = 0
+                fun track(words: String, next: Int, final: Boolean) {
+                    if (next != group) shown = 0
+                    group = next
                     if (shown - words.length > 12)
                         app.log("info", "dictation-shrank", "from" to shown, "to" to words.length, "final" to final)
-                    shown = if (final) 0 else words.length
+                    shown = words.length
                 }
                 for (item in capture.phrases) {
                     if (item == null) {
@@ -492,7 +495,7 @@ class Voice(
                             if (recording === capture && capture.previews) capture.sound.takePreview(phrase) else null
                         } ?: continue
                         val partial = decoder.preview(snapshot) ?: continue
-                        track(partial.words, final = false)
+                        track(partial.words, partial.group, final = false)
                         withContext(Dispatchers.Main) {
                             if (live !== draft || recording !== capture || capture.sound.phrasesStarted != phrase)
                                 return@withContext
@@ -510,7 +513,7 @@ class Voice(
                     if (!heard && result?.added == false) continue
                     val words = result?.words
                     if (target == null) {
-                        track(words.orEmpty(), final = true)
+                        track(words.orEmpty(), result?.group ?: -1, final = true)
                         app.log("info", "dictation-phrase", "audio_ms" to item.clip.pcm.size / 32,
                             "ms" to SystemClock.elapsedRealtime() - began, "chars" to words.orEmpty().length,
                             "group" to (result?.group ?: -1), "heard" to heard)

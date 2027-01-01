@@ -922,9 +922,12 @@ class Typist(private val service: KeysService, private val ui: UiState) : Keyboa
             ?: engine.suggestIn(lang, typed, before).also { lastSuggest = Triple(key, typed, it) }
         // Let a spelling restored with Backspace survive the next Space,
         // even when the contraction will lead again in a new word.
-        return if (suggestions.preferFirst && typed == resumed) {
-            suggestions.copy(correction = null, preferFirst = false, typedKnown = true)
-        } else suggestions
+        return when {
+            typed != resumed -> suggestions
+            suggestions.preferFirst -> suggestions.copy(correction = null, preferFirst = false, typedKnown = true)
+            // Backspace only took back a space. A dictated name stays as it was said.
+            else -> suggestions.copy(correction = null)
+        }
     }
 
     /**

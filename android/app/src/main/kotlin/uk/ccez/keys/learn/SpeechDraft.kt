@@ -10,6 +10,8 @@ internal class SpeechDraft(private val lang: String) {
     private var latestRaw = ""
     private var boundary: EditBoundary? = null
     private var group = 0
+    /** The last words of this group the decoder finished with. */
+    private var settled = ""
     var text = ""
         private set
 
@@ -141,6 +143,7 @@ internal class SpeechDraft(private val lang: String) {
     fun settle(words: String, group: Int) {
         enter(group)
         rewrite(words)
+        settled = words
     }
 
     private fun rewrite(words: String) {
@@ -150,13 +153,17 @@ internal class SpeechDraft(private val lang: String) {
     }
 
     private fun enter(next: Int) {
-        if (next != group) commit()
+        if (next == group) return
+        // A preview still on screen belongs to the phrase about to be written.
+        rewrite(settled)
+        commit()
         group = next
     }
 
     /** Nothing said later changes the draft so far. */
     fun commit() {
         unedited?.commit()
+        settled = ""
         stable = text
         boundary = null
         latestRaw = ""

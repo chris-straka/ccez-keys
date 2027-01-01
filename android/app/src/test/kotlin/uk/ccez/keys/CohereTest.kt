@@ -10,6 +10,7 @@ import uk.ccez.keys.learn.CohereModel
 import uk.ccez.keys.learn.matchesModel
 import uk.ccez.keys.learn.RecordedSpeech
 import uk.ccez.keys.learn.SpeechClip
+import uk.ccez.keys.learn.SpeechDraft
 
 class CohereTest {
     @get:Rule val folder = TemporaryFolder()
@@ -44,7 +45,8 @@ class CohereTest {
             cohere = {
                 when (++attempts) {
                     1 -> "Bonsoir."
-                    2 -> ""
+                    // Noise, read with the phrase before it and then alone.
+                    2, 3 -> ""
                     else -> null
                 }
             },
@@ -52,12 +54,12 @@ class CohereTest {
             whisper = { assertSame(pcm, it); "Salut." },
         )
         assertEquals("Bonsoir.", decoder.hear(audio)?.words)
-        assertEquals("", decoder.hear(audio)?.words)
+        decoder.hear(audio)!!.let { assertEquals("Bonsoir.", it.words); assertFalse(it.added) }
         assertEquals(0, switches)
         assertEquals("Salut.", decoder.hear(audio)?.words)
         assertEquals("Salut.", decoder.hear(audio)?.words)
         assertEquals(1, switches)
-        assertEquals(3, attempts)
+        assertEquals(4, attempts)
     }
 
     @Test fun previewFailureDoesNotSwitchOrTranscribeTwice() = runBlocking {
@@ -106,7 +108,7 @@ class CohereTest {
     }
 
     @Test fun noiseAfterAPhraseAddsNoWords() = runBlocking {
-        val replies = ArrayDeque(listOf("On arrive.", "On arrive"))
+        val replies = ArrayDeque(listOf("On arrive.", "On arrive", ""))
         val decoder = RecordedSpeech({ replies.removeFirst() }, true, { fail() }, { error("Whisper") })
         assertTrue(decoder.hear(clip(1, 2))!!.added)
         assertFalse(decoder.hear(clip(3, 4))!!.added)
@@ -130,9 +132,74 @@ class CohereTest {
         sizes.clear()
         var now = 0L
         val slow = RecordedSpeech({ sizes.add(it.size); now += it.size * 40_000L; "mot ${sizes.size}" }, true, { fail() }, { error("Whisper") }, { now })
-        val second = SpeechClip(ByteArray(32_000), 0)
+        val second = SpeechClip(ByteArray(5 * 32_000), 0)
         slow.hear(second)
         slow.hear(second)
-        assertEquals(listOf(32_000, 32_000), sizes)
+        assertEquals(listOf(5 * 32_000, 5 * 32_000), sizes)
+    }
+
+    /** Ten phrases of random length through the real decoder and draft, with
+     * previews. Each byte stands for one word, so nothing can hide. */
+    private fun dictate(seed: Int, slow: Boolean = false, fails: Int = -1): Pair<String, String> = runBlocking {
+        val random = java.util.Random(seed.toLong())
+        val second = 32_000
+        var now = 0L
+        var calls = 0
+        // Every second of audio holds one numbered word.
+        fun read(pcm: ByteArray) = pcm.indices.step(second).filter { pcm[it] != 0.toByte() }
+            .joinToString(" ") { "w${(pcm[it].toInt() and 255)}" }
+        val decoder = RecordedSpeech({
+            now += it.size * if (slow) 9_000L else 500L
+            if (++calls == fails) null else read(it)
+        }, true, {}, { read(it) }, { now })
+        val draft = SpeechDraft("fr")
+        var word = 0
+        repeat(10) {
+            val seconds = 2 + random.nextInt(11)
+            val pcm = ByteArray(seconds * second)
+            for (i in 0 until seconds) pcm[i * second] = (++word).toByte()
+            for (shown in 1 until seconds step 2)
+                decoder.preview(SpeechClip(pcm.copyOf(shown * second), 0))?.let { draft.preview(it.words, it.group) }
+            decoder.hear(SpeechClip(pcm, 0))!!.let { draft.settle(it.words, it.group) }
+        }
+        (1..word).joinToString(" ") { "w$it" } to draft.text
+    }
+
+    @Test fun nothingIsRepeatedOrLostAcrossPhrases() {
+        for (seed in 0 until 200) for (slow in listOf(false, true)) for (fails in listOf(-1, 9, 23)) {
+            val (said, written) = dictate(seed, slow, fails)
+            assertEquals("seed $seed slow $slow fails $fails", said, written)
+        }
+    }
+
+    @Test fun aRereadThatAddsNothingNeverCostsWords() = runBlocking {
+        // The joint pass comes back empty, unchanged or shorter.
+        for (joint in listOf("", "On arrive.", "On")) {
+            val decoder = RecordedSpeech({
+                when (it.toList()) {
+                    listOf<Byte>(1, 2) -> "On arrive."
+                    listOf<Byte>(3, 4) -> "Peut-être demain."
+                    else -> joint
+                }
+            }, true, { fail() }, { error("Whisper") })
+            val draft = SpeechDraft("fr")
+            decoder.hear(clip(1, 2))!!.let { draft.settle(it.words, it.group) }
+            draft.preview("On arrive. Peut", 0)
+            val next = decoder.hear(clip(3, 4, heard = false))!!
+            assertTrue(next.added)
+            draft.settle(next.words, next.group)
+            assertEquals("On arrive. Peut-être demain.", draft.text)
+        }
+    }
+
+    @Test fun noiseRemovesItsPreviewButKeepsWhatWasSaid() = runBlocking {
+        val decoder = RecordedSpeech({ if (it[0] == 1.toByte() && it.size == 2) "On arrive." else "" }, true, { fail() }, { error("Whisper") })
+        val draft = SpeechDraft("fr")
+        decoder.hear(clip(1, 2))!!.let { draft.settle(it.words, it.group) }
+        draft.preview("On arrive. Euh", 0)
+        val noise = decoder.hear(clip(3, 4))!!
+        assertFalse(noise.added)
+        draft.settle(noise.words, noise.group)
+        assertEquals("On arrive.", draft.text)
     }
 }

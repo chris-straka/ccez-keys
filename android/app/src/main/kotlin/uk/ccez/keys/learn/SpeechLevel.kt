@@ -173,8 +173,9 @@ internal class Heard(val words: String, val group: Int, val added: Boolean = wor
 
 /** A pause for thought is not the end of a sentence. Read alone, "if my" and
  * "voice is being" come back as "if my..." and "Voices being". So Cohere hears
- * a phrase together with the ones before it, up to [LONGEST] and only while the
- * phone can do that in about [BUDGET].
+ * a phrase together with the ones before it, while that is short and quick.
+ * Reading again may improve earlier words. It may never lose or repeat any:
+ * when it adds nothing, the phrase is read alone instead.
  *
  * A live Android recognizer can't replay a captured phrase. Retry the same PCM
  * with offline Whisper on failure only. An empty clean transcript is valid.
@@ -189,7 +190,11 @@ internal class RecordedSpeech(
     private var group = 0
     private var before = ByteArray(0)
     private var said = ""
-    private var nanosPerByte = 0.0
+    /** Settled by a phrase's first decode. Changing it halfway would leave
+     * the words already shown in one group and write them again in the next. */
+    private var decided = false
+    /** Nanoseconds per byte of the last long decodes. One slow pass is no trend. */
+    private val speeds = ArrayDeque<Double>()
 
     private fun audio(clip: SpeechClip) = if (detectsSpeech) clip.pcm else clip.heardOnly()
 
@@ -202,14 +207,23 @@ internal class RecordedSpeech(
     }
 
     private fun withEarlier(pcm: ByteArray): ByteArray {
-        val size = before.size + pcm.size
-        if (size > LONGEST || size * nanosPerByte > BUDGET) close()
+        if (!decided) {
+            val size = before.size + pcm.size
+            if (size > LONGEST || size * (speeds.minOrNull() ?: 0.0) > BUDGET) close()
+            decided = true
+        }
         return if (before.isEmpty()) pcm else before + pcm
     }
 
     private suspend fun timed(recognize: suspend (ByteArray) -> String?, pcm: ByteArray): String? {
         val from = clock()
-        return recognize(pcm)?.also { nanosPerByte = (clock() - from).toDouble() / pcm.size.coerceAtLeast(1) }
+        val words = recognize(pcm) ?: return null
+        // A short clip is mostly fixed cost and says little about a long one.
+        if (pcm.size >= TELLING) {
+            speeds.addLast((clock() - from).toDouble() / pcm.size)
+            if (speeds.size > 3) speeds.removeFirst()
+        }
+        return words
     }
 
     suspend fun preview(clip: SpeechClip): Heard? {
@@ -218,24 +232,28 @@ internal class RecordedSpeech(
         return Heard(words, group)
     }
 
-    suspend fun hear(clip: SpeechClip): Heard? {
+    suspend fun hear(clip: SpeechClip): Heard? = try {
+        final(clip)
+    } finally {
+        decided = false
+    }
+
+    private suspend fun final(clip: SpeechClip): Heard? {
         cohere?.let { recognize ->
-            val pcm = audio(clip) ?: return Heard("", group)
+            val pcm = audio(clip) ?: return Heard(said, group, added = false)
             // Usually silence. Don't read the earlier phrases again for it.
-            if (!clip.heard && before.isNotEmpty() && recognize(pcm)?.isBlank() == true) {
-                val silent = Heard(said, group, added = false)
-                close()
-                return silent
-            }
+            var alone = if (clip.heard) null else recognize(pcm)
+            if (alone?.isBlank() == true) return nothingNew()
             val all = withEarlier(pcm)
-            timed(recognize, all)?.let { words ->
-                val heard = Heard(words, group, added = letters(words) != letters(said))
-                // Noise alone is no context. Neither is a pass that lost everything.
-                if (words.isNotBlank()) {
-                    before = all
-                    said = words
-                }
-                return heard
+            if (before.isNotEmpty()) {
+                val words = timed(recognize, all)
+                if (words != null && letters(words) > letters(said)) return keep(all, words)
+            }
+            if (alone == null) alone = timed(recognize, pcm)
+            if (alone != null) {
+                if (alone.isBlank()) return nothingNew()
+                close()
+                return keep(pcm, alone)
             }
             close()
             cohere = null
@@ -244,19 +262,27 @@ internal class RecordedSpeech(
         return whisper(clip.heardOnly() ?: return Heard("", group))?.let { Heard(it, group++) }
     }
 
+    /** Silence or noise. What was said stands. */
+    private fun nothingNew() = Heard(said, group, added = false).also { close() }
+
+    private fun keep(pcm: ByteArray, words: String): Heard {
+        before = pcm
+        said = words
+        return Heard(words, group)
+    }
+
     /** A word spoken again on its own, not part of the sentence around it. */
     suspend fun correct(clip: SpeechClip): String? {
         close()
-        val words = hear(clip)?.words
-        if (words.isNullOrBlank()) return words
-        close()
-        return words
+        return hear(clip)?.words.also { close() }
     }
 
-    private fun letters(text: String) = text.filter(Char::isLetterOrDigit).lowercase()
+    private fun letters(text: String) = text.count(Char::isLetterOrDigit)
 
     private companion object {
-        const val LONGEST = 30 * 16_000 * 2
+        const val SECOND = 16_000 * 2
+        const val LONGEST = 30 * SECOND
+        const val TELLING = 4 * SECOND
         const val BUDGET = 2e9
     }
 }
