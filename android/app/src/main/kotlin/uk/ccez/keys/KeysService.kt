@@ -186,6 +186,9 @@ class KeysService : InputMethodService(), LifecycleOwner, SavedStateRegistryOwne
         super.onStartInputView(info, restarting)
         Updater.typing()
         if (lifecycleRegistry.currentState != Lifecycle.State.DESTROYED) lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_RESUME)
+        // Compose moves between fields with a restart: only a field that was
+        // already asking is the same chat, reset after a message.
+        val opened = !restarting || !typist.listens
         typist.start(info, restarting)
         if (ui.password || ui.privatePreview) wordChanges.stop() else wordChanges.start()
         uk.ccez.keys.learn.WordSync.maybe()
@@ -193,6 +196,13 @@ class KeysService : InputMethodService(), LifecycleOwner, SavedStateRegistryOwne
             App.instance.pendingInsert = null
             typist.paste(t)
         }
+        if (opened) typist.listenIfAsked()
+    }
+
+    /** The chat's own microphone button, while the keys are already up. */
+    override fun onAppPrivateCommand(action: String?, data: Bundle?) {
+        super.onAppPrivateCommand(action, data)
+        if (action == LISTEN && isInputViewShown) typist.listenIfAsked()
     }
 
     override fun onFinishInputView(finishingInput: Boolean) {

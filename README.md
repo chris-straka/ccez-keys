@@ -105,6 +105,10 @@ During a countdown, **✓** inserts without sending and **×** discards.
 After you edit, a late result from the same phrase cannot start another
 countdown or send the draft. Only a new spoken phrase can do that.
 
+A chat in another `uk.ccez` app can open the keyboard already listening
+(`privateImeOptions = "uk.ccez.keys.listen"`, on an empty field with a Send
+action). There **✓** sends, and **×** brings the keys.
+
 [Tap a word in the draft](docs/layout.html#dictation-live) while dictating.
 You can tap either side of a decimal separator to replace the whole number.
 Swipe sideways to see longer suggestions. The mic and keyboard stay

@@ -81,6 +81,13 @@ internal fun dictationSendAllowed(enabled: Boolean, privateField: Boolean, input
         (options and EditorInfo.IME_MASK_ACTION) == EditorInfo.IME_ACTION_SEND &&
         (options and EditorInfo.IME_FLAG_NO_ENTER_ACTION) == 0
 
+/** A chat field of the owner's own apps asks for the microphone as it opens.
+ * No other app can start one. */
+internal const val LISTEN = "uk.ccez.keys.listen"
+
+internal fun asksToListen(app: String?, options: String?): Boolean =
+    app?.startsWith("uk.ccez.") == true && options.orEmpty().split(',').any { it.trim() == LISTEN }
+
 /**
  * Turns keys into text: the word being typed stays "composing" (underlined
  * in the app) until a space or a mark ends it, and then it's corrected if
@@ -98,6 +105,7 @@ class Typist(private val service: KeysService, private val ui: UiState) : Keyboa
         service,
         onState = { v -> ui.voice = v; ui.panel = if (v != null) Panel.VOICE else if (ui.panel == Panel.VOICE) Panel.KEYS else ui.panel },
         canAutoSend = ::canAutoSend,
+        doneSends = ::doneSends,
         onText = ::dictated,
     )
 
@@ -127,14 +135,30 @@ class Typist(private val service: KeysService, private val ui: UiState) : Keyboa
         if (password || noLearn) voice.close() else voice.leave(saver())
     }
 
-    private fun canAutoSend(): Boolean {
+    private fun canAutoSend() = canSend(DictationSend.current() != DictationSend.MANUAL)
+
+    /** The tick is Send in a chat that opened the microphone. */
+    private fun doneSends() = canSend(listens)
+
+    private fun canSend(enabled: Boolean): Boolean {
         val info = editor ?: return false
-        if (!dictationSendAllowed(DictationSend.current() != DictationSend.MANUAL, noLearn, info.inputType, info.imeOptions) ||
+        if (!dictationSendAllowed(enabled, noLearn, info.inputType, info.imeOptions) ||
             service.currentInputEditorInfo !== info || !service.isInputViewShown) return false
+        return fieldEmpty()
+    }
+
+    /** Don't submit an existing message, a selection, or a field we can't inspect. */
+    private fun fieldEmpty(): Boolean {
         val connection = service.currentInputConnection ?: return false
-        // Don't submit an existing message, a selection, or a field we can't inspect.
         return connection.getTextBeforeCursor(1, 0)?.isEmpty() == true &&
             connection.getTextAfterCursor(1, 0)?.isEmpty() == true && connection.getSelectedText(0).isNullOrEmpty()
+    }
+
+    val listens get() = editor?.let { asksToListen(it.packageName, it.privateImeOptions) } == true && !password && !noLearn
+
+    /** Opens a chat on the microphone. Its ✓ sends; × brings the keys. */
+    fun listenIfAsked() {
+        if (listens && ui.voice == null && app.flag("buttons.mic") && voice.allowed() && fieldEmpty()) voice.start(currentLanguage())
     }
 
     /** Dictated text, spaced and capitalised like typed text. */

@@ -195,6 +195,9 @@ For a selection shared without context, send just the selection.
 
 # Android dictation, 2026-12-29
 
+- Open the chats of our own apps on the microphone (owner, 2027-01-01: "I
+  think it should open up the microphone thing for it"). The field asks with
+  `uk.ccez.keys.listen`, only from a `uk.ccez.` package, and ✓ sends there.
 - Use icons for actions throughout dictation and word editing. Give
   each icon an accessible name. Keep the mic state and suggestions readable.
 - Start tapped dictation at keyboard height, including the suggestion
@@ -218,7 +221,8 @@ For a selection shared without context, send just the selection.
   after a complete phrase. Default to manual insertion.
   Cancel it on new speech, a word tap, a field change, an error or a
   manual action. A delayed final for speech already started at edit time
-  must not arm either mode. A checkmark always inserts without sending. Never fall
+  must not arm either mode. A checkmark inserts without sending, except in a chat
+  of our own that opened on the microphone. Never fall
   back to an Enter keystroke.
 - Use the space bar's language and keep speech offline. The main mic
   prefers Cohere Transcribe 2 Nano word for word when enabled, supported

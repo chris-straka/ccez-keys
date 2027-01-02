@@ -90,6 +90,16 @@ class VoiceTest {
         }
     }
 
+    @Test fun onlyOurOwnAppsCanOpenTheKeyboardListening() {
+        assertTrue(asksToListen("uk.ccez.tube", LISTEN))
+        assertTrue(asksToListen("uk.ccez.tube", "nm, $LISTEN"))
+        assertFalse(asksToListen("uk.ccez.tube", null))
+        assertFalse(asksToListen("uk.ccez.tube", "$LISTEN.not"))
+        assertFalse(asksToListen("com.example.chat", LISTEN))
+        assertFalse(asksToListen("uk.ccezz", LISTEN))
+        assertFalse(asksToListen(null, LISTEN))
+    }
+
     @Test fun aDelayedFinalCannotRearmAutoSendAfterEditing() {
         val gate = PhraseSendGate()
         assertFalse(gate.allows(0, 0))

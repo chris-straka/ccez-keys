@@ -109,6 +109,7 @@ class Voice(
     private val ctx: Context,
     private val onState: (VoiceState?) -> Unit,
     private val canAutoSend: () -> Boolean,
+    private val doneSends: () -> Boolean,
     private val onText: (String, List<SpokenChoice>, Boolean) -> Unit,
 ) {
     companion object {
@@ -171,6 +172,8 @@ class Voice(
     private var leaving: (() -> Unit)? = null
     /** The field was reset after Done. It may be another one now, so ask again. */
     private var confirm = false
+    /** Done was tapped, not a pause, a released hold or the time limit. */
+    private var done = false
     private var rms = 0f
     private var lastRms = 0L
 
@@ -746,14 +749,16 @@ class Voice(
         if (text.isBlank()) return problem("none")
         if (confirm) return problem("error")
         val choices = live?.choices.orEmpty()
+        val sends = send || done && doneSends()
         finish()
-        onText(text, choices, send)
+        onText(text, choices, sends)
     }
 
     fun stopListening() {
         cancelSend()
         val current = state ?: return
         if (current.phase == VoicePhase.FINISHING) return
+        done = true
         recording?.let { submit(it); return }
         val r = recognizer
         // Done between two phrases, during a model check or after a recognizer error.
@@ -783,6 +788,7 @@ class Voice(
         live = null
         capture = null
         confirm = false
+        done = false
         detach = null
         val r = recognizer
         recognizer = null
